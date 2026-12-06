@@ -1125,8 +1125,13 @@ function dcs.groupNamesWithPrefix(prefix)
   if type(prefix) ~= "string" or prefix == "" or not coalition or not coalition.getGroups then return out end
   for _, sideId in ipairs({ 0, 1, 2 }) do
     for _, g in ipairs(coalition.getGroups(sideId, Group.Category.GROUND) or {}) do
-      local name = g.getName and g:getName()
-      if type(name) == "string" and name:sub(1, #prefix) == prefix and g:isExist() then
+      -- getGroups can return a group DCS has already removed. getName then throws
+      -- "Group doesn't exist" and that abort stops the rest of startup.
+      local ok, name = pcall(function()
+        if not g:isExist() then return nil end
+        return g:getName()
+      end)
+      if ok and type(name) == "string" and name:sub(1, #prefix) == prefix then
         out[#out + 1] = name
       end
     end
@@ -1570,11 +1575,11 @@ function dcs.snapshotGround()
   end
   for _, sideId in ipairs({ 0, 1, 2 }) do
     for _, g in ipairs(coalition.getGroups(sideId, Group.Category.GROUND) or {}) do
-      pushGroup(g, "vehicle")
+      pcall(pushGroup, g, "vehicle")
     end
     if Group.Category.SHIP then
       for _, g in ipairs(coalition.getGroups(sideId, Group.Category.SHIP) or {}) do
-        pushGroup(g, "ship")
+        pcall(pushGroup, g, "ship")
       end
     end
     for _, s in ipairs(coalition.getStaticObjects(sideId) or {}) do

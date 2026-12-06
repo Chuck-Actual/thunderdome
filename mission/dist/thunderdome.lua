@@ -1955,7 +1955,13 @@ function world.capture()
   end
   local objects = {}
   for _, obj in ipairs(roster) do
-    if not world.excluded(obj.name) then
+    local fatUnit = false
+    if CTD.logistics and CTD.logistics.isFatCow then
+      for _, unit in ipairs(obj.units or {}) do
+        if CTD.logistics.isFatCow(unit.name) then fatUnit = true end
+      end
+    end
+    if not world.excluded(obj.name) and not fatUnit then
       if world.farpOwned(obj.name) then obj.origin = "farp"
       elseif state.baseline[obj.name] then obj.origin = "baseline"
       else obj.origin = "runtime" end
@@ -2358,6 +2364,7 @@ end
 
 function logistics.isServiceHumvee(unit)
   local name = unit.name or ""
+  if logistics.isFatCow(name) then return false end
   if string.find(name, "CTD_TPL_", 1, true) or string.find(name, "#", 1, true) then return false end
   local kind = unit.typeName or ""
   if kind == "Hummer" or kind == "M1025 HMMWV" then return true end
@@ -3322,19 +3329,60 @@ function logistics.hideRepairKit()
   end
 end
 
--- A Fat Cow adopted on an earlier launch has a crate label and a load zone. Drop that record.
--- The static stays until it is deleted in the Mission Editor.
+-- A Fat Cow adopted on an earlier launch has a crate label, a load zone, and a service Humvee
+-- named "<tent> Humvee" (the M1025). Remove the record and every live piece.
 function logistics.dropFatCowSites()
-  local dropped = {}
+  local names = {}
+  local function add(name)
+    if logistics.isFatCow(name) then names[name] = true end
+  end
   for name, farp in pairs(CTD.state.farps or {}) do
     if logistics.isFatCow(name) or (type(farp) == "table" and logistics.isFatCow(farp.label)) then
+      add(name)
+      add(name .. " Humvee")
       CTD.state.farps[name] = nil
       if CTD.state.padStock then CTD.state.padStock[name] = nil end
-      if CTD.dcs.removeDrawing then
-        CTD.dcs.removeDrawing("farp-stock-" .. name)
-        CTD.dcs.removeDrawing("pending-" .. name)
+    end
+  end
+  if CTD.dcs.staticObjects then
+    for _, static in ipairs(CTD.dcs.staticObjects()) do add(static.name) end
+  end
+  if CTD.dcs.snapshotGround then
+    for _, obj in ipairs(CTD.dcs.snapshotGround() or {}) do
+      add(obj.name)
+      for _, unit in ipairs(obj.units or {}) do add(unit.name) end
+    end
+  end
+  local saved = CTD.state.world
+  if saved and type(saved.objects) == "table" then
+    local kept = {}
+    for _, obj in ipairs(saved.objects) do
+      local fat = logistics.isFatCow(obj.name)
+      for _, unit in ipairs(obj.units or {}) do
+        if logistics.isFatCow(unit.name) then
+          fat = true
+          add(unit.name)
+        end
       end
-      dropped[#dropped + 1] = name
+      if fat then add(obj.name) else kept[#kept + 1] = obj end
+    end
+    saved.objects = kept
+  end
+  local dropped = {}
+  for name in pairs(names) do
+    dropped[#dropped + 1] = name
+    if CTD.dcs.destroyNamed then CTD.dcs.destroyNamed(name) end
+    if CTD.dcs.destroyUnit then CTD.dcs.destroyUnit(name) end
+    if CTD.dcs.destroyStatic then CTD.dcs.destroyStatic(name) end
+    if CTD.dcs.removeDrawing then
+      CTD.dcs.removeDrawing("farp-stock-" .. name)
+      CTD.dcs.removeDrawing("pending-" .. name)
+    end
+    if CTD.state.padStock then CTD.state.padStock[name] = nil end
+    if saved then
+      saved.seen = saved.seen or {}
+      saved.seen[name] = true
+      if saved.baseline then saved.baseline[name] = nil end
     end
   end
   table.sort(dropped)

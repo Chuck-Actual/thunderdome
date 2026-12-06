@@ -123,13 +123,13 @@ T.test("a roadblock spawns 4 to 12 mixed vehicles on the road, facing the farp",
   local plan = CTD.world.plan({ baseline = {}, objects = survivors }, {})
   T.eq(#plan.spawn, #names - 1, "a killed roadblock stays out of the save")
   for _, name in ipairs(names) do w.groups[name].alive = 0 end
-  CTD.dcs.mgrsGrid = function() return "YE72" end
+  CTD.dcs.mgrsGrid = function() return "WD04" end
   CTD.outposts.tickRoadblocks()
   CTD.outposts.tickRoadblocks()
   T.ok(CTD.state.roadblocks.CTD_ROADBLOCK_Petra.cleared)
   local told = 0
   for _, m in ipairs(w.messages) do
-    if m.text == 'Roadblock in "YE72" Grid was destroyed' then
+    if m.text == "Roadblock in WD04 was destroyed" then
       told = told + 1
       T.eq(m.side, "all", "everyone on the server sees it")
     end

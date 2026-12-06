@@ -295,7 +295,7 @@ function outposts.tickRoadblocks()
       if not alive then
         st.cleared = true
         if CTD.dcs.message then
-          CTD.dcs.message("all", string.format('Roadblock in "%s" Grid was destroyed', roadblockGrid(rb)), 20)
+          CTD.dcs.message("all", string.format("Roadblock in %s was destroyed", roadblockGrid(rb)), 20)
         end
       end
     end

@@ -492,11 +492,12 @@ CTD.config = {
     farp = { name = "FARP Crate", template = "CTD_TPL_BLUE_FARP_KIT" },
     mash = { name = "MASH Crate", template = "CTD_TPL_BLUE_MASH_KIT" },
     outpost = { name = "OUTPOST", template = "CTD_TPL_BLUE_OUTPOST_KIT", crates = 4, mass = 800 },
-    -- Three crates, loaded straight into the aircraft by CTLD. They are not the Chinook's cargo-bay load.
-    -- The build waits 20 seconds, then puts an invisible pad 25 m in front. It lasts 30 minutes on the ground.
+    -- One crate builds one Fat Cow. Get Crates loads that one crate into the CTLD hold, not the Chinook cargo bay.
+    -- A utility helicopter can repeat that until `aboard` crates are loaded, even when its normal crate limit is 1.
+    -- The build waits 20 seconds. The invisible pad is placed at the aircraft. The tent is `ahead` meters in front.
     uhRepair = {
-      name = "Fatcow Crate", template = "CTD_TPL_BLUE_UHREPAIR_KIT", crates = 3, mass = 300,
-      lifetime = 1800, buildSeconds = 20, ahead = 25,
+      name = "Fatcow Crate", template = "CTD_TPL_BLUE_UHREPAIR_KIT", crates = 1, mass = 300,
+      aboard = 3, lifetime = 1800, buildSeconds = 20, ahead = 25,
     },
     -- One physical general-supply crate. Returned at a FARP tent it adds `worth` to that FARP's count.
     -- The logistics menu offers batches of 1, 5, and 10 of these crates. Logistics Centers only.
@@ -508,6 +509,7 @@ CTD.config = {
   -- Troops weigh 100 kg each (wiki). Internal crate counts are the wiki "Carry Capacity" table.
   -- Only small crates load internally. A Humvee is 4 crates, so a Chinook (6) can haul one in a single trip.
   -- Huey and Black Hawk hold 1, the Hip holds 2, the Hind holds 1. Sling load is a separate single crate.
+  -- Fatcow crates are the exception. Any of these helicopters can hold 3, loaded one at a time.
   troopWeight = 100,
   airframes = {
     ["Mi-8MTV2"] = { crates = true, troops = true, cratelimit = 2, trooplimit = 12, length = 15, maxweight = 4000, csar = 12 },
@@ -1600,15 +1602,18 @@ function dcs.spawnFarpTent(name, point)
   return true
 end
 
--- Invisible pad plus the statics MOOSE uses to make a FARP operational: tent, fuel depot, ammo dump, windsock.
+-- The invisible pad sits at `point`, which is the building aircraft. Rearm and refuel reach about 100 m
+-- from that pad, and the support statics have to stay inside the same distance.
+-- The tent is 25 m ahead of the aircraft. Fuel, ammo, and the windsock sit beside that tent, clear of the fuselage.
 -- Type and shape: ENUMS.FARPObjectTypeNamesAndShape[INVISIBLE] is "Invisible FARP" / "invisiblefarp".
 -- InitFARP registers the ATC frequency the rearm radio calls. Dynamic spawn stays off.
--- The warehouse is empty of fuel until a Chinook unloads some. Shelf guns and rockets are filled like any FARP.
+-- A script-spawned FARP warehouse starts empty. This pad is not given the normal FARP shelf.
 function dcs.spawnFatcow(name, point, headingDeg, freq)
   if type(name) ~= "string" or name == "" or not SPAWNSTATIC or not COORDINATE then return nil end
   local vec = util.toVec2(point)
   local pad = COORDINATE:NewFromVec2(vec)
   local heading = headingDeg or 0
+  local ahead = (CTD.config.kits and CTD.config.kits.uhRepair and CTD.config.kits.uhRepair.ahead) or 25
   local helipad = SPAWNSTATIC:NewFromType("Invisible FARP", "Heliports", country.id.USA)
   helipad:InitShape("invisiblefarp")
   if CALLSIGN and CALLSIGN.FARP and radio and radio.modulation then
@@ -1617,10 +1622,10 @@ function dcs.spawnFatcow(name, point, headingDeg, freq)
   helipad:SpawnFromCoordinate(pad, heading, name)
   local pieces = { name }
   local services = {
-    { label = "Tent", typeName = "FARP Tent", shape = "PalatkaB", category = "Fortifications", dist = 40, bearing = 90 },
-    { label = "Fuel", typeName = "FARP Fuel Depot", shape = "GSM Rus", category = "Fortifications", dist = 48, bearing = 120 },
-    { label = "Ammo", typeName = "FARP Ammo Dump Coating", shape = "SetkaKP", category = "Fortifications", dist = 48, bearing = 60 },
-    { label = "Windsock", typeName = "Windsock", shape = "H-Windsock_RW", category = "Fortifications", dist = 55, bearing = 180 },
+    { label = "Tent", typeName = "FARP Tent", shape = "PalatkaB", category = "Fortifications", dist = ahead, bearing = 0 },
+    { label = "Fuel", typeName = "FARP Fuel Depot", shape = "GSM Rus", category = "Fortifications", dist = ahead + 11, bearing = 35 },
+    { label = "Ammo", typeName = "FARP Ammo Dump Coating", shape = "SetkaKP", category = "Fortifications", dist = ahead + 11, bearing = -35 },
+    { label = "Windsock", typeName = "Windsock", shape = "H-Windsock_RW", category = "Fortifications", dist = 40, bearing = 180 },
   }
   for _, piece in ipairs(services) do
     local spot = util.offset(vec, math.rad(heading + piece.bearing), piece.dist)
@@ -1635,14 +1640,23 @@ function dcs.spawnFatcow(name, point, headingDeg, freq)
       if not ok then util.log("Fat Cow piece %s failed: %s", objectName, tostring(err)) end
     end
   end
-  local function fill()
-    if dcs.restockPad then dcs.restockPad(name) end
-    if dcs.writePadStock then dcs.writePadStock(name, { fuelKg = 0, missiles = {} }) end
+  local function clear()
+    if dcs.emptyFatcow then dcs.emptyFatcow(name) end
   end
-  fill()
+  clear()
   -- The airbase sometimes appears a moment after the pad is created.
-  if CTD.after then CTD.after(2, fill) end
+  if CTD.after then CTD.after(2, clear) end
   return pieces
+end
+
+-- Jet fuel, gasoline, MW50, and diesel. A spawned pad has none until a delivery is added.
+function dcs.emptyFatcow(name)
+  local wh = dcs.farpWarehouse(name)
+  if not wh or not wh.setLiquidAmount then return false end
+  for liquid = 0, 3 do
+    pcall(function() wh:setLiquidAmount(liquid, 0) end)
+  end
+  return true
 end
 
 function dcs.spawnFarp(farp)
@@ -5539,6 +5553,15 @@ function ctld.installHooks(inst)
       ctld.reply(Group, "General supply is not a FARP. Drop it at a FARP tent and use Return crates to tent. Each crate adds 5.")
       return false
     end
+    if cargoName == ctld.fatcowName() then
+      local unitName = Unit and Unit.GetName and Unit:GetName()
+      for _, cow in pairs(ctld.fatCows) do
+        if cow.unitName == unitName then
+          ctld.reply(Group, "This aircraft already has a Fat Cow up. It ends when you lift off. Build the next crate after that.")
+          return false
+        end
+      end
+    end
     return true
   end
 
@@ -5604,7 +5627,20 @@ function ctld.fatcowName()
 end
 
 function ctld.fatcowCrates()
-  return ctld.fatcowKit().crates or 3
+  return ctld.fatcowKit().crates or 1
+end
+
+function ctld.fatcowAboardMax()
+  return ctld.fatcowKit().aboard or 3
+end
+
+function ctld.fatcowAboardCount(loaded)
+  local n = 0
+  for _, item in ipairs(loaded and loaded.Cargo or {}) do
+    local name = item.GetName and item:GetName() or item.Name
+    if name == ctld.fatcowName() then n = n + 1 end
+  end
+  return n
 end
 
 function ctld.fatcowMass()
@@ -5697,27 +5733,45 @@ function ctld.inLoadZone(inst, unit)
   return false
 end
 
--- Get Crates for this kit does not spawn statics beside the aircraft. The three crates go into
--- CTLD Loaded_Cargo, which is how a UH carries crates. The Chinook cargo bay stays free for warehouse fuel and ammunition.
+-- Get Crates for this kit does not spawn a static beside the aircraft. One crate goes into
+-- CTLD Loaded_Cargo, which is how a utility helicopter carries crates. The Chinook cargo bay stays free.
+-- The normal airframe crate limit does not apply. The hold stops at fatcowAboardMax, which is 3.
 function ctld.loadFatcowAboard(inst, group, unit, template, number)
   if ctld.airborne(inst, unit) then
-    ctld.reply(group, "Land in the logistics zone before taking Fatcow crates aboard.")
+    ctld.reply(group, "Land in the logistics zone before taking a Fatcow crate aboard.")
     return false
   end
   if not ctld.inLoadZone(inst, unit) then
-    ctld.reply(group, "Fatcow crates are picked up inside a logistics zone.")
+    ctld.reply(group, "A Fatcow crate is picked up inside a logistics zone.")
     return false
   end
   local loaded = ctld.loadedHold(inst, unit)
   if not loaded then return false end
   local caps = inst._GetUnitCapabilities and inst:_GetUnitCapabilities(unit) or {}
-  local limit = caps.cratelimit or 0
-  local room = limit - (loaded.Cratesloaded or 0)
-  local want = tonumber(number) or ctld.fatcowCrates()
-  if want < 1 then want = ctld.fatcowCrates() end
-  local take = math.min(want, math.max(room, 0))
-  -- An empty aircraft takes the whole three-crate kit. A Huey crate limit of 1 would otherwise leave two behind.
-  if take < want and (loaded.Cratesloaded or 0) == 0 then take = want end
+  if caps.crates == false or caps.cratelimit == 0 then
+    ctld.reply(group, "This aircraft cannot carry a Fatcow crate.")
+    return false
+  end
+  local have = ctld.fatcowAboardCount(loaded)
+  local maxAboard = ctld.fatcowAboardMax()
+  if have >= maxAboard then
+    ctld.reply(group, string.format("This aircraft already has %d Fatcow crates aboard. Each one builds its own Fat Cow.", maxAboard))
+    return false
+  end
+  local maxweight = caps.cargomaxweight or caps.maxweight
+  if type(maxweight) == "number" and maxweight > 0 then
+    local mass = (loaded.Troopsloaded or 0) * (CTD.config.troopWeight or 100)
+    for _, item in ipairs(loaded.Cargo) do
+      mass = mass + (item.GetMass and item:GetMass() or 0)
+    end
+    if mass + ctld.fatcowMass() > maxweight then
+      ctld.reply(group, "The aircraft is too heavy for another Fatcow crate.")
+      return false
+    end
+  end
+  -- One crate per selection, even when the menu asks for more.
+  local take = 1
+  if tonumber(number) and tonumber(number) < 1 then take = 0 end
   if take < 1 then
     ctld.reply(group, "The aircraft has no crate room left for a Fatcow crate.")
     return false
@@ -5725,13 +5779,11 @@ function ctld.loadFatcowAboard(inst, group, unit, template, number)
   if inst.CanGetCrates and not inst:CanGetCrates(group, unit, template or { GetName = ctld.fatcowName, GetCratesNeeded = ctld.fatcowCrates }, take, false, false) then
     return false
   end
-  for _ = 1, take do
-    loaded.Cargo[#loaded.Cargo + 1] = ctld.makeFatcowCargo(template)
-  end
+  loaded.Cargo[#loaded.Cargo + 1] = ctld.makeFatcowCargo(template)
   loaded.Cratesloaded = (loaded.Cratesloaded or 0) + take
   if inst._UpdateUnitCargoMass then pcall(inst._UpdateUnitCargoMass, inst, unit) end
   if inst._RefreshDropCratesMenu then pcall(inst._RefreshDropCratesMenu, inst, group, unit) end
-  ctld.reply(group, string.format("%d Fatcow crate%s aboard. They stay in the CTLD load, so the Chinook cargo bay can still take warehouse fuel and ammunition. Land and choose Unload Fatcow crate.", take, take == 1 and "" or "s"))
+  ctld.reply(group, string.format("Fatcow crate aboard (%d of %d). Each one builds its own Fat Cow. The Chinook cargo bay can still take warehouse fuel and ammunition. Land and choose Unload Fatcow crate.", have + 1, maxAboard))
   return true
 end
 
@@ -5769,7 +5821,7 @@ function ctld.unloadFatcowCrate(inst, group, unit)
     local name = item.GetName and item:GetName() or item.Name
     if name == ctld.fatcowName() then left = left + 1 end
   end
-  ctld.reply(group, string.format("Fatcow crate is on the ground behind the aircraft. %d still aboard. Build crates once all three are down. That build takes %d seconds.", left, ctld.fatcowBuildSeconds()))
+  ctld.reply(group, string.format("Fatcow crate is on the ground behind the aircraft. %d still aboard. Build crates. One crate is one Fat Cow, and that build takes %d seconds.", left, ctld.fatcowBuildSeconds()))
   return true
 end
 
@@ -5854,29 +5906,31 @@ function ctld.finishFatcow(group, unit)
   end
   local point = unit.GetVec2 and unit:GetVec2()
   local heading = unit.GetHeading and unit:GetHeading() or 0
-  local spot = ctld.pointAhead(point, heading, ctld.fatcowAhead())
-  if not spot or not CTD.dcs.spawnFatcow then
+  if not point or not CTD.dcs.spawnFatcow then
     ctld.reply(group, "Fat Cow was not placed.")
     return nil
   end
   local unitName = unit:GetName()
-  for name, cow in pairs(ctld.fatCows) do
-    if cow.unitName == unitName then ctld.removeFatcow(name, "replaced") end
+  for _, cow in pairs(ctld.fatCows) do
+    if cow.unitName == unitName then
+      ctld.reply(group, "This aircraft already has a Fat Cow up. It ends when you lift off. Build the next crate after that.")
+      return nil
+    end
   end
   local n = math.random(1000, 9999)
   local name = string.format("Fat Cow %d", n)
   local freq = ctld.fatcowFreq(n)
-  local pieces = CTD.dcs.spawnFatcow(name, spot, heading, freq)
+  local pieces = CTD.dcs.spawnFatcow(name, point, heading, freq)
   if not pieces then
     ctld.reply(group, "Fat Cow was not placed.")
     return nil
   end
   local now = CTD.dcs.now and CTD.dcs.now() or (timer and timer.getTime()) or 0
   ctld.fatCows[name] = {
-    name = name, x = spot.x, y = spot.y, unitName = unitName, freq = freq,
+    name = name, x = point.x, y = point.y, unitName = unitName, freq = freq,
     expiresAt = now + ctld.fatcowLifetime(), bornAt = now, pieces = pieces, shownMinute = nil,
   }
-  ctld.reply(group, string.format("Fat Cow is %d m ahead on %.1f AM, callsign Berlin. It lasts 30 minutes while this aircraft stays on the ground. Lifting off removes it. Unload warehouse fuel and ammunition beside it to stock the pad.", ctld.fatcowAhead(), freq))
+  ctld.reply(group, string.format("Fat Cow is under this aircraft on %.1f AM, callsign Berlin. The tent is %d m ahead. It lasts 30 minutes while this aircraft stays on the ground. Lifting off removes it. The pad is empty until fuel or ammunition is unloaded beside it.", freq, ctld.fatcowAhead()))
   ctld.watchFatcows()
   return ctld.fatCows[name]
 end

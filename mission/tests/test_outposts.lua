@@ -7,6 +7,10 @@ local function setup()
   }
   for i = 1, 3 do w.statics["container" .. i] = { side = "red", point = { x = i, y = 0 }, alive = true } end
   CTD.outposts.start()
+  -- The circle tests start from an empty circle. The zone's own vehicles are checked separately.
+  for _, g in pairs(w.groups) do
+    if g.alias:find("^Outpost ") then g.alive = 0 end
+  end
   return w
 end
 
@@ -160,6 +164,24 @@ T.test("a roadblock spawns 4 to 10 vehicles once and does not come back", functi
     if g.alias:find("Roadblock") and g.alive > 0 then again = again + 1 end
   end
   T.eq(again, 0)
+end)
+
+T.test("an empty outpost zone grows a static and vehicles inside the zone", function()
+  local w = T.fresh()
+  w.zones = { { name = "CTD_OUTPOST_EMPTY", point = { x = 0, y = 0 }, radius = 2000 } }
+  CTD.outposts.start()
+  T.ok(w.statics["CTD_OUTPOST_EMPTY static"] ~= nil)
+  T.eq(w.statics["CTD_OUTPOST_EMPTY static"].point.x, 0)
+  local n = 0
+  for _, g in pairs(w.groups) do
+    if g.alias:find("^Outpost ") and g.alive > 0 then
+      n = n + 1
+      T.ok(CTD.util.distance(g.pos, { x = 0, y = 0 }) <= 2000)
+      T.ok(CTD.util.distance(g.pos, { x = 0, y = 0 }) >= 40)
+    end
+  end
+  T.eq(n, CTD.outposts.defenderCount(2000))
+  T.ok(n >= CTD.config.outpost.defenderMin and n <= CTD.config.outpost.defenderMax)
 end)
 
 T.test("captured outposts stay captured after a restart", function()

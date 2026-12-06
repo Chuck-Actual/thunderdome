@@ -130,9 +130,23 @@ function fake.new()
     if name then w.groups[name].kind = kind; w.groups[name].side = "red" end
     return name
   end
+  function dcs.spawnRedStatic(name, typeName, _, point)
+    w.statics[name] = { side = "red", point = util.toVec2(point), alive = true, typeName = typeName }
+    return true
+  end
+  function dcs.spawnRedFarp(name, point)
+    w.statics[name] = { side = "red", point = util.toVec2(point), alive = true, typeName = "FARP" }
+    table.insert(w.farpsSpawned, name)
+    return true
+  end
   function dcs.spawnHeloLanding(template, from, to, alias)
     local n = spawnAir(template, from, alias, "halo")
-    if n then w.groups[n].routedTo = util.toVec2(to) end
+    if n then
+      local beside = util.offset(to, math.pi / 2, 150)
+      w.groups[n].routedTo = beside
+      w.groups[n].route = { "TakeOffParkingHot", "Land" }
+      w.groups[n].fromPad = util.toVec2(from)
+    end
     return n
   end
   function dcs.spawnAttackHelo(template, from, target, alias) return spawnAir(template, from, alias, "havoc") end

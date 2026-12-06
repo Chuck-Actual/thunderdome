@@ -243,8 +243,6 @@ CTD.config = {
   },
 
   templates = {
-    reinforcements = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_AAA", "CTD_TPL_RED_SAM", "CTD_TPL_RED_APC", "CTD_TPL_RED_ARTY" },
-    garrison = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_AAA", "CTD_TPL_RED_APC", "CTD_TPL_RED_INF" },
     paratroopers = { "CTD_TPL_RED_PARA_RPG", "CTD_TPL_RED_PARA_MANPADS" },
     repairHelo = "CTD_TPL_RED_MI26",
     attackHelo = "CTD_TPL_RED_MI28",
@@ -268,8 +266,16 @@ CTD.config = {
   },
 
   area = {
-    garrisonGroups = 3,
+    -- Used when the editor zone has no radius.
     radius = 3000,
+    -- One cluster per this many square kilometres. A bigger zone gets more clusters, up to the cap.
+    km2PerCluster = 30,
+    maxClusters = 16,
+    clusterMin = 2,
+    clusterMax = 6,
+    -- Vehicles in one cluster sit inside this many metres of the cluster centre.
+    clusterSpread = 120,
+    templates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
   },
 
   outpost = {
@@ -292,6 +298,12 @@ CTD.config = {
     columnStrela = "CTD_TPL_RED_SAM",
     -- No SAM template: that group is the Strela, and a Tor placed in it must not sit on a roadblock.
     roadblockTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
+    -- Starting vehicles around the outpost static. Denser than an AO, still capped.
+    defenderKm2 = 8,
+    defenderMin = 4,
+    defenderMax = 12,
+    staticType = "outpost_road",
+    staticCategory = "Fortifications",
   },
 
   redAir = {
@@ -557,6 +569,7 @@ CTD.state = CTD.state or {
   factories = {},
   outposts = {},
   roadblocks = {},
+  areas = {},
   farps = {},
   padStock = {},
   mashes = {},
@@ -1068,13 +1081,48 @@ function dcs.destroyWeapon(weapon)
   if weapon and weapon.isExist and weapon:isExist() then weapon:destroy() end
 end
 
+local function redCountry()
+  if country and country.id and country.id.RUSSIA then return country.id.RUSSIA end
+  return 0
+end
+
+function dcs.spawnRedStatic(name, typeName, category, point)
+  if dcs.objectExists(name) then return true end
+  local vec = util.toVec2(point)
+  local data = {
+    name = name,
+    type = typeName,
+    category = category or "Fortifications",
+    x = vec.x,
+    y = vec.y,
+    heading = 0,
+    dead = false,
+  }
+  local ok = pcall(coalition.addStaticObject, redCountry(), data)
+  return ok
+end
+
+-- A red pad the repair helicopter can lift from. Not a player dynamic-spawn slot.
+function dcs.spawnRedFarp(name, point)
+  if dcs.objectExists(name) then return true end
+  local pad = COORDINATE:NewFromVec2(util.toVec2(point))
+  local helipad = SPAWNSTATIC:NewFromType("FARP", "Heliports", redCountry())
+  helipad:InitShape("FARPS")
+  helipad:SpawnFromCoordinate(pad, 0, name)
+  return true
+end
+
+-- On the pad, engines running. First waypoint lifts off hot. Second is a landing beside the factory.
 function dcs.spawnHeloLanding(template, from, to, alias)
-  local g = airSpawn(template, alias, from, 150)
+  local sp = spawner(template, alias)
+  if not sp then return nil end
+  local ground = land.getHeight(util.toVec2(from))
+  local g = sp:SpawnFromVec3(vec3(from, ground))
   if not g then return nil end
-  local dest = COORDINATE:NewFromVec2(util.toVec2(to))
+  local beside = util.offset(to, math.pi / 2, 150)
   local route = {
-    COORDINATE:NewFromVec2(util.toVec2(from)):SetAltitude(150):WaypointAirTurningPoint("RADIO", 220, {}, "Depart"),
-    dest:SetAltitude(150):WaypointAirTurningPoint("RADIO", 220, { g:TaskLandAtVec2(util.toVec2(to), 900) }, "Land"),
+    COORDINATE:NewFromVec2(util.toVec2(from)):SetAltitude(ground):WaypointAirTakeOffParkingHot("RADIO", 150),
+    COORDINATE:NewFromVec2(beside):SetAltitude(ground):WaypointAirLanding(120, nil, nil, "Land"),
   }
   g:Route(route, 1)
   return g:GetName()
@@ -1715,6 +1763,11 @@ CTD.world = world
 -- Recreated by other campaign systems. Saving them here would spawn a second copy.
 local EXCLUDE_PREFIXES = {
   "Garrison ",
+  "Cluster ",
+  "Outpost ",
+  "Roadblock ",
+  "Column ",
+  "Replace ",
   "Convoy ",
   "Factory troops ",
   "Insurgents",
@@ -3247,6 +3300,55 @@ function outposts.bannedRoadblock(typeName)
   return false
 end
 
+function outposts.defenderCount(radius)
+  local km2 = math.pi * (radius / 1000) * (radius / 1000)
+  local n = math.floor(km2 / cfg().defenderKm2)
+  if n < cfg().defenderMin then n = cfg().defenderMin end
+  if n > cfg().defenderMax then n = cfg().defenderMax end
+  return n
+end
+
+function outposts.defenderPoint(o)
+  local radius = o.zoneRadius > 0 and o.zoneRadius or 80
+  local inner = math.max(40, radius * 0.25)
+  local outer = math.max(inner + 15, radius * 0.85)
+  local dist = inner + math.random() * (outer - inner)
+  return util.offset(o.point, math.random() * 2 * math.pi, dist)
+end
+
+function outposts.ensureStatic(o)
+  if #o.statics > 0 or outposts.status(o) == "captured" then return end
+  local name = o.name .. " static"
+  local typeName = cfg().staticType
+  local category = cfg().staticCategory
+  if not CTD.dcs.spawnRedStatic(name, typeName, category, o.point) then
+    util.log("outpost %s static failed to spawn", o.label)
+    return
+  end
+  local info = {
+    name = name,
+    country = 0,
+    data = { type = typeName, category = category, x = o.point.x, y = o.point.y, heading = 0 },
+  }
+  o.statics[#o.statics + 1] = info
+  outposts.staticOwner[name] = o
+end
+
+function outposts.seedDefenders(o)
+  if outposts.status(o) == "captured" then return end
+  local pool = cfg().replaceTemplates
+  local n = outposts.defenderCount(o.zoneRadius)
+  o.defenders = {}
+  for _ = 1, n do
+    local spot = outposts.defenderPoint(o)
+    local name = outposts.spawnOneAt(pool[math.random(#pool)], spot, 30, "Outpost " .. o.label)
+    if name then
+      CTD.dcs.holdGroup(name)
+      o.defenders[#o.defenders + 1] = name
+    end
+  end
+end
+
 function outposts.travelSeconds(from, to)
   local mps = cfg().convoyKph * 1000 / 3600
   local seconds = util.distance(from, to) / mps
@@ -3526,6 +3628,10 @@ end
 function outposts.start()
   outposts.discover()
   outposts.applySavedState()
+  for _, o in ipairs(outposts.list) do
+    outposts.ensureStatic(o)
+    outposts.seedDefenders(o)
+  end
   outposts.seedRoadblocks()
   CTD.events.on("dead", outposts.onDead)
   CTD.events.on("kill", outposts.onLoss)
@@ -3546,8 +3652,9 @@ CTD = CTD or {}
 
 local util = CTD.util
 
--- Enemy factories feed reinforcement convoys to the areas of operation (AOs) they supply.
--- Factory lifecycle: active -> destroyed (slower spawns, red smoke, Mi-26 repair flights) -> captured at the next restart
+-- Factories are destroyed, smoked, and rebuilt by an Mi-26 that lifts hot from a red FARP and lands beside the ruins.
+-- An AO seeds sparse clusters once. Those vehicles are not reinforced.
+-- Factory lifecycle: active -> destroyed (red smoke, Mi-26 repair flight) -> captured at the next restart
 -- if at least four blue ground units hold the ruins when the campaign is saved.
 local factories = { list = {}, byName = {}, areas = {}, staticOwner = {} }
 CTD.factories = factories
@@ -3619,63 +3726,62 @@ function factories.areaHeld(area)
   return true
 end
 
-function factories.supplierFor(area)
-  local best, bestDist
-  for _, f in ipairs(factories.list) do
-    if factories.status(f) ~= "captured" then
-      local d = util.distance(f.point, area.point)
-      if not bestDist or d < bestDist then best, bestDist = f, d end
-    end
-  end
-  return best
+local function areaState(name)
+  CTD.state.areas = CTD.state.areas or {}
+  CTD.state.areas[name] = CTD.state.areas[name] or {}
+  return CTD.state.areas[name]
 end
 
-local function pruneGroups(groups)
-  local alive = {}
-  for _, g in ipairs(groups) do
-    if CTD.dcs.groupAliveCount(g) > 0 then table.insert(alive, g) end
-  end
-  return alive
+function factories.clusterCount(radius)
+  local km2 = math.pi * (radius / 1000) * (radius / 1000)
+  local n = math.floor(km2 / CTD.config.area.km2PerCluster + 0.5)
+  if n < 1 then n = 1 end
+  if n > CTD.config.area.maxClusters then n = CTD.config.area.maxClusters end
+  return n
 end
 
-function factories.spawnGarrisons()
-  local tpl = CTD.config.templates.garrison
+function factories.spawnClusters()
+  local pool = CTD.config.area.templates
+  local spread = CTD.config.area.clusterSpread
   for _, area in ipairs(factories.areas) do
-    if factories.areaHeld(area) and factories.supplierFor(area) then
-      for i = 1, CTD.config.area.garrisonGroups do
-        local p = util.randomPointInCircle(area.point, area.radius * 0.8)
-        local g = CTD.dcs.spawnGroup(tpl[math.random(#tpl)], p, "Garrison " .. area.name)
-        if g then table.insert(area.groups, g) end
+    local st = areaState(area.name)
+    if not st.cleared and factories.areaHeld(area) then
+      local clusters = factories.clusterCount(area.radius)
+      for _ = 1, clusters do
+        local center = util.randomPointInCircle(area.point, area.radius * 0.7)
+        local n = math.random(CTD.config.area.clusterMin, CTD.config.area.clusterMax)
+        for _ = 1, n do
+          local spot = util.offset(center, math.random() * 2 * math.pi, math.random(20, spread))
+          local name = CTD.dcs.spawnOne(pool[math.random(#pool)], spot, "Cluster " .. area.name)
+          if name then
+            CTD.dcs.holdGroup(name)
+            area.groups[#area.groups + 1] = name
+          end
+        end
       end
+      st.seeded = #area.groups > 0
+    end
+  end
+  util.log("areas: seeded clusters in %d zones", #factories.areas)
+end
+
+function factories.tickAreas()
+  for _, area in ipairs(factories.areas) do
+    local st = areaState(area.name)
+    if st.seeded and not st.cleared then
+      local alive = false
+      for _, name in ipairs(area.groups) do
+        if CTD.dcs.groupAliveCount(name) > 0 then alive = true end
+      end
+      if #area.groups > 0 and not alive then st.cleared = true end
     end
   end
 end
 
-function factories.reinforce(f, now)
-  if now < f.nextSpawnAt then return end
-  local status = factories.status(f)
-  if status == "captured" then return end
-  f.convoys = pruneGroups(f.convoys)
-  local interval = status == "destroyed" and cfg().reinforceIntervalDamaged or cfg().reinforceInterval
-  f.nextSpawnAt = now + interval
-  if #f.convoys >= cfg().maxConvoysPerFactory then return end
-
-  local target
-  for _, area in ipairs(factories.areas) do
-    area.groups = pruneGroups(area.groups)
-    if factories.areaHeld(area) and factories.supplierFor(area) == f and #area.groups < CTD.config.area.garrisonGroups then
-      if not target or #area.groups < #target.groups then target = area end
-    end
+function factories.spawnRedFarps()
+  for _, zone in ipairs(CTD.dcs.zonesWithPrefix(CTD.config.prefixes.redFarp)) do
+    CTD.dcs.spawnRedFarp(zone.name, zone.point)
   end
-  if not target then return end
-
-  local tpl = CTD.config.templates.reinforcements
-  local spawnPoint = util.randomPointInCircle(f.point, math.max(100, f.radius * 0.5))
-  local g = CTD.dcs.spawnGroup(tpl[math.random(#tpl)], spawnPoint, "Convoy " .. f.label)
-  if not g then return end
-  CTD.dcs.routeGroup(g, util.randomPointInCircle(target.point, target.radius * 0.7), true)
-  table.insert(f.convoys, g)
-  table.insert(target.groups, g)
 end
 
 function factories.allStaticsDead(f)
@@ -3763,9 +3869,9 @@ function factories.tick()
       if status == "active" and factories.allStaticsDead(f) then factories.markDestroyed(f) end
       if factories.status(f) == "destroyed" then factories.updateDestroyed(f, now) end
       factories.updateVisibility(f)
-      factories.reinforce(f, now)
     end
   end
+  factories.tickAreas()
 end
 
 function factories.onDead(event)
@@ -3780,7 +3886,8 @@ end
 function factories.start()
   factories.discover()
   factories.applySavedState()
-  factories.spawnGarrisons()
+  factories.spawnRedFarps()
+  factories.spawnClusters()
   CTD.events.on("dead", factories.onDead)
   CTD.every(30, factories.tick, 10)
 end

@@ -29,20 +29,23 @@ local function destroyFactory(w)
   end
 end
 
-T.test("areas of operation start garrisoned", function()
+T.test("areas seed sparse clusters and do not replace them", function()
   local w = setup()
-  T.eq(#groupsWithAlias(w, "Garrison"), 2 * CTD.config.area.garrisonGroups)
-end)
-
-T.test("killed garrison groups are replaced by convoys from the factory", function()
-  local w = setup()
-  for _, name in ipairs(groupsWithAlias(w, "Garrison CTD_AO_SARAQIB")) do w.groups[name].alive = 0 end
+  T.eq(CTD.factories.clusterCount(3000), 1)
+  T.ok(CTD.factories.clusterCount(20000) > 1)
+  T.eq(CTD.factories.clusterCount(100000), CTD.config.area.maxClusters)
+  local clusters = groupsWithAlias(w, "Cluster")
+  T.ok(#clusters >= 2 * CTD.config.area.clusterMin, "one cluster in each area")
+  T.ok(#clusters <= 2 * CTD.config.area.clusterMax)
+  for _, name in ipairs(clusters) do
+    T.eq(w.groups[name].alive, 1)
+    w.groups[name].alive = 0
+  end
   w.advance(CTD.config.factory.reinforceInterval + 60)
-  local convoys = groupsWithAlias(w, "Convoy")
-  T.ok(#convoys >= 1, "a convoy should spawn")
-  T.ok(#convoys <= CTD.config.factory.maxConvoysPerFactory)
-  local g = w.groups[convoys[1]]
-  T.ok(CTD.util.distance(g.routedTo, { x = 20000, y = 0 }) < 3000, "convoy routed to the depleted AO")
+  T.eq(#groupsWithAlias(w, "Cluster"), 0)
+  T.eq(#groupsWithAlias(w, "Convoy"), 0)
+  T.ok(CTD.state.areas.CTD_AO_SARAQIB.cleared)
+  T.ok(CTD.state.areas.CTD_AO_ARIHA.cleared)
 end)
 
 T.test("destroying both buildings disables the factory and pops red smoke", function()
@@ -64,6 +67,11 @@ T.test("a Mi-26 that lands at the ruins repairs the factory", function()
   T.eq(#halos, 1)
   local halo = w.groups[halos[1]]
   T.eq(halo.pos.x, -10000, "the Mi-26 launches from the red FARP")
+  T.eq(halo.route[1], "TakeOffParkingHot")
+  T.eq(halo.route[2], "Land")
+  T.ok(CTD.util.distance(halo.routedTo, { x = 0, y = 0 }) > 100)
+  T.ok(CTD.util.distance(halo.routedTo, { x = 0, y = 0 }) < 400)
+  T.ok(w.statics.CTD_REDFARP_ABU ~= nil, "the red FARP zone spawns a pad")
   halo.pos = { x = 100, y = 0 }
   halo.landed = false
   w.advance(31)
@@ -93,7 +101,7 @@ T.test("four blue units at the ruins capture the factory on the next restart", f
   CTD.factories.start()
   T.eq(CTD.factories.status(CTD.factories.list[1]), "captured")
   T.eq(w2.statics.hall1.alive, false)
-  T.eq(#groupsWithAlias(w2, "Garrison"), 0, "no supplier left, so no garrisons")
+  T.ok(#groupsWithAlias(w2, "Cluster") >= CTD.config.area.clusterMin, "the AO still seeds from its zone")
 end)
 
 T.test("an uncaptured destroyed factory is rebuilt on restart", function()

@@ -135,7 +135,7 @@ Do these in order. Stop at the first one that fails and send me what happened (s
 | 4 | F10 map → Other → **CTLD** → Manage Troops | Load **Standard (6)** while on the apron, take off, land, unload. Blue infantry appears. |
 | 5 | In a Chinook (6 internal crates): CTLD → Manage Crates → **Humvee TOW** → **1**. That loads four small CDS crates. Fly at least 300 m off the apron, drop them, then Manage Crates → Build while the four are within 50 m | A TOW HMMWV is built where the crates were. |
 | 6 | Place an F10 map marker with the text `-smoke,green` near you (within 15 km) | Green smoke appears at the marker. |
-| 7 | Fly towards the factory | At 5 km it is revealed on the F10 map. Red convoys drive from the factory to the AO. |
+| 7 | Fly towards the factory | At 5 km it is revealed on the F10 map. The AO has sparse clusters. They do not come back when killed. |
 | 8 | Destroy the outpost statics (any attack helo) | A circle 5 miles across appears. It is yellow while empty, red while any red ground unit is inside. One column leaves the factory for the outpost, and a Mi-28 launches from the red FARP. |
 | 9 | Clear that circle and keep one blue ground unit inside it until the column's drive is over | The circle turns blue. When the clock ends the outpost is captured. The clock is the drive from the factory at 40 km/h. |
 | 10 | Spawn an **AH-64D** or **Ka-50**, crash or eject | `-lives` shows 2. A downed pilot appears (F10 → Other → CSAR). |

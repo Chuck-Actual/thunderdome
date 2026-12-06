@@ -6,9 +6,9 @@ Blue is human players. Red is all AI. The zones are shaped along the direction o
 
 | Zone | Size | What sits in it | Does it come back |
 | --- | --- | --- | --- |
-| Ambient field | One zone, tens of miles wide by tens of miles long, shaped toward the fight | Very sparse clusters, in the woods and in random spots, so a flank is not empty | No. Not built yet |
+| Area (`CTD_AO_`) | You draw it. One cluster per 30 km², 16 clusters at most | Clusters of 2 to 6 vehicles, spread through the zone. No Strela | No. A wiped zone stays empty on the next start |
 | Roadblock | A few hundred meters across. You draw it | 4 to 10 random vehicles. No SA-15 and no Strela | No. A wiped zone stays empty on the next start |
-| Outpost | You draw it | The outpost statics. Red units in the zone. AAA and flak | Every other loss inside the zone spawns one random vehicle. Destroying the statics sends one column |
+| Outpost | You draw it | One road-outpost static in the middle, vehicles around it inside the zone | Every other loss inside the zone spawns one random vehicle. Destroying the static sends one column |
 | Factory | You draw it | The factory in the middle, denser units, SHORAD and AAA (Tors, Strelas) | A repair helicopter rebuilds it by landing |
 
 ## How a slice is laid out
@@ -17,7 +17,7 @@ Roadblock zones sit on the major MSRs, in the general direction of the fight.
 
 Outposts come in clusters. A cluster is a larger zone, about 25×25 miles, with 3 to 6 outposts spread through it and one factory inside that same zone. The factory feeds those outposts.
 
-The ambient field is the big sparse layer over the ground between those sites. It is there so Red is not only sitting on the road and on the outpost. That layer is not in the script yet.
+The `CTD_AO_` zone is that sparse layer. Draw it over the ground between the road and the outposts.
 
 ## Reinforcement
 
@@ -43,10 +43,9 @@ Each `CTD_ROADBLOCK_` zone seeds 4 to 10 vehicles once. Nothing replaces a loss.
 
 A factory can be struck before its outposts are taken. The strike has to get through the Tors and the other air defense, and it takes fixed wing.
 
-Put a `CTD_REDFARP_` zone on each red FARP. The Mi-26 and the Mi-28 launch from the nearest one. A helicopter on the ground within 400 m of the destroyed factory rebuilds it. Killing that helicopter leaves the factory dead until the next one lands. `CTD_REDHELI_` is only the fallback when no red FARP zone exists.
+A `CTD_REDFARP_` zone spawns the pad. When a factory is destroyed, the Mi-26 appears on that pad with the engines running, lifts on a hot-takeoff waypoint, and lands on a landing waypoint 150 m beside the factory. On the ground within 400 m, the factory is rebuilt. Killing that helicopter leaves the factory dead until the next one lands. `CTD_REDHELI_` is only the fallback when no red FARP zone exists. The Mi-28 still launches in the air.
 
 ## Still open
 
-- The ambient field is not built.
-- The older `CTD_AO_` garrisons and their factory convoys are still running beside the outpost column.
+- A factory zone does not grow its own building. One red static building still has to sit in `CTD_FACTORY_` or the factory never breaks.
 - Each template group should be the vehicles you want copied. The script spawns the first vehicle of that group.

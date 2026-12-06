@@ -403,13 +403,48 @@ function dcs.destroyWeapon(weapon)
   if weapon and weapon.isExist and weapon:isExist() then weapon:destroy() end
 end
 
+local function redCountry()
+  if country and country.id and country.id.RUSSIA then return country.id.RUSSIA end
+  return 0
+end
+
+function dcs.spawnRedStatic(name, typeName, category, point)
+  if dcs.objectExists(name) then return true end
+  local vec = util.toVec2(point)
+  local data = {
+    name = name,
+    type = typeName,
+    category = category or "Fortifications",
+    x = vec.x,
+    y = vec.y,
+    heading = 0,
+    dead = false,
+  }
+  local ok = pcall(coalition.addStaticObject, redCountry(), data)
+  return ok
+end
+
+-- A red pad the repair helicopter can lift from. Not a player dynamic-spawn slot.
+function dcs.spawnRedFarp(name, point)
+  if dcs.objectExists(name) then return true end
+  local pad = COORDINATE:NewFromVec2(util.toVec2(point))
+  local helipad = SPAWNSTATIC:NewFromType("FARP", "Heliports", redCountry())
+  helipad:InitShape("FARPS")
+  helipad:SpawnFromCoordinate(pad, 0, name)
+  return true
+end
+
+-- On the pad, engines running. First waypoint lifts off hot. Second is a landing beside the factory.
 function dcs.spawnHeloLanding(template, from, to, alias)
-  local g = airSpawn(template, alias, from, 150)
+  local sp = spawner(template, alias)
+  if not sp then return nil end
+  local ground = land.getHeight(util.toVec2(from))
+  local g = sp:SpawnFromVec3(vec3(from, ground))
   if not g then return nil end
-  local dest = COORDINATE:NewFromVec2(util.toVec2(to))
+  local beside = util.offset(to, math.pi / 2, 150)
   local route = {
-    COORDINATE:NewFromVec2(util.toVec2(from)):SetAltitude(150):WaypointAirTurningPoint("RADIO", 220, {}, "Depart"),
-    dest:SetAltitude(150):WaypointAirTurningPoint("RADIO", 220, { g:TaskLandAtVec2(util.toVec2(to), 900) }, "Land"),
+    COORDINATE:NewFromVec2(util.toVec2(from)):SetAltitude(ground):WaypointAirTakeOffParkingHot("RADIO", 150),
+    COORDINATE:NewFromVec2(beside):SetAltitude(ground):WaypointAirLanding(120, nil, nil, "Land"),
   }
   g:Route(route, 1)
   return g:GetName()

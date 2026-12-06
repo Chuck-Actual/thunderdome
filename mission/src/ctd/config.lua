@@ -33,8 +33,6 @@ CTD.config = {
   },
 
   templates = {
-    reinforcements = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_AAA", "CTD_TPL_RED_SAM", "CTD_TPL_RED_APC", "CTD_TPL_RED_ARTY" },
-    garrison = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_AAA", "CTD_TPL_RED_APC", "CTD_TPL_RED_INF" },
     paratroopers = { "CTD_TPL_RED_PARA_RPG", "CTD_TPL_RED_PARA_MANPADS" },
     repairHelo = "CTD_TPL_RED_MI26",
     attackHelo = "CTD_TPL_RED_MI28",
@@ -58,8 +56,16 @@ CTD.config = {
   },
 
   area = {
-    garrisonGroups = 3,
+    -- Used when the editor zone has no radius.
     radius = 3000,
+    -- One cluster per this many square kilometres. A bigger zone gets more clusters, up to the cap.
+    km2PerCluster = 30,
+    maxClusters = 16,
+    clusterMin = 2,
+    clusterMax = 6,
+    -- Vehicles in one cluster sit inside this many metres of the cluster centre.
+    clusterSpread = 120,
+    templates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
   },
 
   outpost = {
@@ -82,6 +88,12 @@ CTD.config = {
     columnStrela = "CTD_TPL_RED_SAM",
     -- No SAM template: that group is the Strela, and a Tor placed in it must not sit on a roadblock.
     roadblockTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
+    -- Starting vehicles around the outpost static. Denser than an AO, still capped.
+    defenderKm2 = 8,
+    defenderMin = 4,
+    defenderMax = 12,
+    staticType = "outpost_road",
+    staticCategory = "Fortifications",
   },
 
   redAir = {

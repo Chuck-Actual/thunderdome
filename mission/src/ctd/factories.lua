@@ -2,8 +2,9 @@ CTD = CTD or {}
 
 local util = CTD.util
 
--- Enemy factories feed reinforcement convoys to the areas of operation (AOs) they supply.
--- Factory lifecycle: active -> destroyed (slower spawns, red smoke, Mi-26 repair flights) -> captured at the next restart
+-- Factories are destroyed, smoked, and rebuilt by an Mi-26 that lifts hot from a red FARP and lands beside the ruins.
+-- An AO seeds sparse clusters once. Those vehicles are not reinforced.
+-- Factory lifecycle: active -> destroyed (red smoke, Mi-26 repair flight) -> captured at the next restart
 -- if at least four blue ground units hold the ruins when the campaign is saved.
 local factories = { list = {}, byName = {}, areas = {}, staticOwner = {} }
 CTD.factories = factories
@@ -75,63 +76,62 @@ function factories.areaHeld(area)
   return true
 end
 
-function factories.supplierFor(area)
-  local best, bestDist
-  for _, f in ipairs(factories.list) do
-    if factories.status(f) ~= "captured" then
-      local d = util.distance(f.point, area.point)
-      if not bestDist or d < bestDist then best, bestDist = f, d end
-    end
-  end
-  return best
+local function areaState(name)
+  CTD.state.areas = CTD.state.areas or {}
+  CTD.state.areas[name] = CTD.state.areas[name] or {}
+  return CTD.state.areas[name]
 end
 
-local function pruneGroups(groups)
-  local alive = {}
-  for _, g in ipairs(groups) do
-    if CTD.dcs.groupAliveCount(g) > 0 then table.insert(alive, g) end
-  end
-  return alive
+function factories.clusterCount(radius)
+  local km2 = math.pi * (radius / 1000) * (radius / 1000)
+  local n = math.floor(km2 / CTD.config.area.km2PerCluster + 0.5)
+  if n < 1 then n = 1 end
+  if n > CTD.config.area.maxClusters then n = CTD.config.area.maxClusters end
+  return n
 end
 
-function factories.spawnGarrisons()
-  local tpl = CTD.config.templates.garrison
+function factories.spawnClusters()
+  local pool = CTD.config.area.templates
+  local spread = CTD.config.area.clusterSpread
   for _, area in ipairs(factories.areas) do
-    if factories.areaHeld(area) and factories.supplierFor(area) then
-      for i = 1, CTD.config.area.garrisonGroups do
-        local p = util.randomPointInCircle(area.point, area.radius * 0.8)
-        local g = CTD.dcs.spawnGroup(tpl[math.random(#tpl)], p, "Garrison " .. area.name)
-        if g then table.insert(area.groups, g) end
+    local st = areaState(area.name)
+    if not st.cleared and factories.areaHeld(area) then
+      local clusters = factories.clusterCount(area.radius)
+      for _ = 1, clusters do
+        local center = util.randomPointInCircle(area.point, area.radius * 0.7)
+        local n = math.random(CTD.config.area.clusterMin, CTD.config.area.clusterMax)
+        for _ = 1, n do
+          local spot = util.offset(center, math.random() * 2 * math.pi, math.random(20, spread))
+          local name = CTD.dcs.spawnOne(pool[math.random(#pool)], spot, "Cluster " .. area.name)
+          if name then
+            CTD.dcs.holdGroup(name)
+            area.groups[#area.groups + 1] = name
+          end
+        end
       end
+      st.seeded = #area.groups > 0
+    end
+  end
+  util.log("areas: seeded clusters in %d zones", #factories.areas)
+end
+
+function factories.tickAreas()
+  for _, area in ipairs(factories.areas) do
+    local st = areaState(area.name)
+    if st.seeded and not st.cleared then
+      local alive = false
+      for _, name in ipairs(area.groups) do
+        if CTD.dcs.groupAliveCount(name) > 0 then alive = true end
+      end
+      if #area.groups > 0 and not alive then st.cleared = true end
     end
   end
 end
 
-function factories.reinforce(f, now)
-  if now < f.nextSpawnAt then return end
-  local status = factories.status(f)
-  if status == "captured" then return end
-  f.convoys = pruneGroups(f.convoys)
-  local interval = status == "destroyed" and cfg().reinforceIntervalDamaged or cfg().reinforceInterval
-  f.nextSpawnAt = now + interval
-  if #f.convoys >= cfg().maxConvoysPerFactory then return end
-
-  local target
-  for _, area in ipairs(factories.areas) do
-    area.groups = pruneGroups(area.groups)
-    if factories.areaHeld(area) and factories.supplierFor(area) == f and #area.groups < CTD.config.area.garrisonGroups then
-      if not target or #area.groups < #target.groups then target = area end
-    end
+function factories.spawnRedFarps()
+  for _, zone in ipairs(CTD.dcs.zonesWithPrefix(CTD.config.prefixes.redFarp)) do
+    CTD.dcs.spawnRedFarp(zone.name, zone.point)
   end
-  if not target then return end
-
-  local tpl = CTD.config.templates.reinforcements
-  local spawnPoint = util.randomPointInCircle(f.point, math.max(100, f.radius * 0.5))
-  local g = CTD.dcs.spawnGroup(tpl[math.random(#tpl)], spawnPoint, "Convoy " .. f.label)
-  if not g then return end
-  CTD.dcs.routeGroup(g, util.randomPointInCircle(target.point, target.radius * 0.7), true)
-  table.insert(f.convoys, g)
-  table.insert(target.groups, g)
 end
 
 function factories.allStaticsDead(f)
@@ -219,9 +219,9 @@ function factories.tick()
       if status == "active" and factories.allStaticsDead(f) then factories.markDestroyed(f) end
       if factories.status(f) == "destroyed" then factories.updateDestroyed(f, now) end
       factories.updateVisibility(f)
-      factories.reinforce(f, now)
     end
   end
+  factories.tickAreas()
 end
 
 function factories.onDead(event)
@@ -236,7 +236,8 @@ end
 function factories.start()
   factories.discover()
   factories.applySavedState()
-  factories.spawnGarrisons()
+  factories.spawnRedFarps()
+  factories.spawnClusters()
   CTD.events.on("dead", factories.onDead)
   CTD.every(30, factories.tick, 10)
 end

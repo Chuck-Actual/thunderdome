@@ -10,6 +10,11 @@ CTD.world = world
 -- Recreated by other campaign systems. Saving them here would spawn a second copy.
 local EXCLUDE_PREFIXES = {
   "Garrison ",
+  "Cluster ",
+  "Outpost ",
+  "Roadblock ",
+  "Column ",
+  "Replace ",
   "Convoy ",
   "Factory troops ",
   "Insurgents",

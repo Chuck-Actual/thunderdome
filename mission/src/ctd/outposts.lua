@@ -43,6 +43,55 @@ function outposts.bannedRoadblock(typeName)
   return false
 end
 
+function outposts.defenderCount(radius)
+  local km2 = math.pi * (radius / 1000) * (radius / 1000)
+  local n = math.floor(km2 / cfg().defenderKm2)
+  if n < cfg().defenderMin then n = cfg().defenderMin end
+  if n > cfg().defenderMax then n = cfg().defenderMax end
+  return n
+end
+
+function outposts.defenderPoint(o)
+  local radius = o.zoneRadius > 0 and o.zoneRadius or 80
+  local inner = math.max(40, radius * 0.25)
+  local outer = math.max(inner + 15, radius * 0.85)
+  local dist = inner + math.random() * (outer - inner)
+  return util.offset(o.point, math.random() * 2 * math.pi, dist)
+end
+
+function outposts.ensureStatic(o)
+  if #o.statics > 0 or outposts.status(o) == "captured" then return end
+  local name = o.name .. " static"
+  local typeName = cfg().staticType
+  local category = cfg().staticCategory
+  if not CTD.dcs.spawnRedStatic(name, typeName, category, o.point) then
+    util.log("outpost %s static failed to spawn", o.label)
+    return
+  end
+  local info = {
+    name = name,
+    country = 0,
+    data = { type = typeName, category = category, x = o.point.x, y = o.point.y, heading = 0 },
+  }
+  o.statics[#o.statics + 1] = info
+  outposts.staticOwner[name] = o
+end
+
+function outposts.seedDefenders(o)
+  if outposts.status(o) == "captured" then return end
+  local pool = cfg().replaceTemplates
+  local n = outposts.defenderCount(o.zoneRadius)
+  o.defenders = {}
+  for _ = 1, n do
+    local spot = outposts.defenderPoint(o)
+    local name = outposts.spawnOneAt(pool[math.random(#pool)], spot, 30, "Outpost " .. o.label)
+    if name then
+      CTD.dcs.holdGroup(name)
+      o.defenders[#o.defenders + 1] = name
+    end
+  end
+end
+
 function outposts.travelSeconds(from, to)
   local mps = cfg().convoyKph * 1000 / 3600
   local seconds = util.distance(from, to) / mps
@@ -322,6 +371,10 @@ end
 function outposts.start()
   outposts.discover()
   outposts.applySavedState()
+  for _, o in ipairs(outposts.list) do
+    outposts.ensureStatic(o)
+    outposts.seedDefenders(o)
+  end
   outposts.seedRoadblocks()
   CTD.events.on("dead", outposts.onDead)
   CTD.events.on("kill", outposts.onLoss)

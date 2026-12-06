@@ -8,6 +8,7 @@ CTD.state = CTD.state or {
   factories = {},
   outposts = {},
   roadblocks = {},
+  areas = {},
   farps = {},
   padStock = {},
   mashes = {},

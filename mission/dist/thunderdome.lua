@@ -494,11 +494,11 @@ CTD.config = {
     outpost = { name = "OUTPOST", template = "CTD_TPL_BLUE_OUTPOST_KIT", crates = 4, mass = 800 },
     -- One crate builds one Fat Cow. Get Crates loads that one crate into the CTLD hold, not the Chinook cargo bay.
     -- A utility helicopter can repeat that until `aboard` crates are loaded, even when its normal crate limit is 1.
-    -- The build waits 20 seconds. The invisible pad is `padSide` meters to the right of the aircraft
-    -- so its map icon is not under the player. The tent is `ahead` meters in front of the aircraft.
+    -- The build waits 20 seconds. The tent is `ahead` meters in front of the aircraft.
+    -- The invisible pad is only `padSide` meters to the right, so the F10 icon is not under the player.
     uhRepair = {
       name = "Fatcow Crate", template = "CTD_TPL_BLUE_UHREPAIR_KIT", crates = 1, mass = 300,
-      aboard = 3, lifetime = 1800, buildSeconds = 20, ahead = 25, padSide = 40,
+      aboard = 3, lifetime = 1800, buildSeconds = 20, ahead = 25, padSide = 10,
     },
     -- One physical general-supply crate. Returned at a FARP tent it adds `worth` to that FARP's count.
     -- The logistics menu offers batches of 1, 5, and 10 of these crates. Logistics Centers only.
@@ -1246,22 +1246,33 @@ end
 
 function dcs.airbases()
   local out = {}
-  for _, ab in ipairs(world.getAirbases()) do
-    local p = ab:getPoint()
-    local name = ab:getName()
-    local kind = ({ [0] = "airdrome", [1] = "helipad", [2] = "ship" })[ab:getDesc().category] or "helipad"
-    -- HS02 and the other helicopter pads are stored as airdromes, but they are not logistics airfields.
-    local logistics = kind == "airdrome"
-    local runway = longestRunway(ab)
-    if runway > 0 and runway < 1000 then logistics = false end
-    if string.match(name, "^HS%d") then logistics = false end
-    table.insert(out, {
-      name = name,
-      point = { x = p.x, y = p.z },
-      kind = kind,
-      coalition = SIDES[ab:getCoalition()],
-      logistics = logistics,
-    })
+  if not world or not world.getAirbases then return out end
+  local okList, list = pcall(world.getAirbases)
+  if not okList or type(list) ~= "table" then return out end
+  for _, ab in ipairs(list) do
+    -- A destroyed FARP stays in this list. getDesc() becomes nil and getID() errors.
+    -- https://forum.dcs.world/topic/390245-destroying-a-farp-static-object-via-the-static-object-destroy-method/
+    local ok, entry = pcall(function()
+      local p = ab:getPoint()
+      local desc = ab:getDesc()
+      if type(p) ~= "table" or type(desc) ~= "table" then return nil end
+      local name = ab:getName()
+      if type(name) ~= "string" then return nil end
+      local kind = ({ [0] = "airdrome", [1] = "helipad", [2] = "ship" })[desc.category] or "helipad"
+      -- HS02 and the other helicopter pads are stored as airdromes, but they are not logistics airfields.
+      local logistics = kind == "airdrome"
+      local runway = longestRunway(ab)
+      if runway > 0 and runway < 1000 then logistics = false end
+      if string.match(name, "^HS%d") then logistics = false end
+      return {
+        name = name,
+        point = { x = p.x, y = p.z },
+        kind = kind,
+        coalition = SIDES[ab:getCoalition()],
+        logistics = logistics,
+      }
+    end)
+    if ok and type(entry) == "table" then out[#out + 1] = entry end
   end
   return out
 end
@@ -1603,24 +1614,29 @@ function dcs.spawnFarpTent(name, point)
   return true
 end
 
--- The invisible pad sits at `point`, 40 m to the right of the building aircraft. Rearm and refuel reach about 100 m
--- from that pad, and the support statics have to stay inside the same distance.
--- The tent is 25 m ahead of the aircraft. Fuel, ammo, and the windsock sit beside that tent, clear of the fuselage.
+-- `point` is the building aircraft. The tent, fuel, ammo, and windsock are placed from that point.
+-- The invisible pad is 10 m to the right so its F10 icon is not under the player. Rearm reaches about 100 m.
 -- Type and shape: ENUMS.FARPObjectTypeNamesAndShape[INVISIBLE] is "Invisible FARP" / "invisiblefarp".
 -- InitFARP registers the ATC frequency the rearm radio calls. Dynamic spawn stays off.
 -- A script-spawned FARP warehouse starts empty. This pad is not given the normal FARP shelf.
 function dcs.spawnFatcow(name, point, headingDeg, freq)
   if type(name) ~= "string" or name == "" or not SPAWNSTATIC or not COORDINATE then return nil end
   local vec = util.toVec2(point)
-  local pad = COORDINATE:NewFromVec2(vec)
   local heading = headingDeg or 0
   local ahead = (CTD.config.kits and CTD.config.kits.uhRepair and CTD.config.kits.uhRepair.ahead) or 25
+  local padSide = (CTD.config.kits and CTD.config.kits.uhRepair and CTD.config.kits.uhRepair.padSide) or 10
+  local padVec = util.offset(vec, math.rad(heading + 90), padSide)
+  local pad = COORDINATE:NewFromVec2(padVec)
   local helipad = SPAWNSTATIC:NewFromType("Invisible FARP", "Heliports", country.id.USA)
   helipad:InitShape("invisiblefarp")
   if CALLSIGN and CALLSIGN.FARP and radio and radio.modulation then
     helipad:InitFARP(CALLSIGN.FARP.Berlin, freq or 132.5, radio.modulation.AM, false, false)
   end
-  helipad:SpawnFromCoordinate(pad, heading, name)
+  -- MOOSE registers the new pad by walking every airbase. A leftover FARP makes getID() throw
+  -- "Airbase doesn't exist" from inside this spawn. The pad is already in the world by then.
+  -- Catch that and still place the tent, fuel, ammo, and windsock.
+  local okPad, errPad = pcall(function() helipad:SpawnFromCoordinate(pad, heading, name) end)
+  if not okPad then util.log("Fat Cow pad %s spawn reported: %s", name, tostring(errPad)) end
   local pieces = { name }
   local services = {
     { label = "Tent", typeName = "FARP Tent", shape = "PalatkaB", category = "Fortifications", dist = ahead, bearing = 0 },
@@ -1645,33 +1661,33 @@ function dcs.spawnFatcow(name, point, headingDeg, freq)
   return pieces
 end
 
--- Service statics go through coalition.addStaticObject. A second SPAWNSTATIC after an Invisible FARP
--- can come back without the tent, fuel depot, ammo dump, and windsock.
+-- SPAWNSTATIC registers the piece with MOOSE. coalition.addStaticObject is the fallback when that
+-- spawn does not leave an object, which is what happened on a later Fat Cow in flight.
 function dcs.spawnFatcowPiece(objectName, piece, spot, headingDeg)
-  local heading = math.rad((headingDeg or 0) + (piece.bearing or 0))
-  if coalition and coalition.addStaticObject and country and country.id then
-    local data = {
-      name = objectName,
-      type = piece.typeName,
-      category = piece.category or "Fortifications",
-      shape_name = piece.shape,
-      x = spot.x,
-      y = spot.y,
-      heading = heading,
-      dead = false,
-    }
-    local ok, err = pcall(coalition.addStaticObject, country.id.USA, data)
-    if ok then return true end
-    util.log("Fat Cow piece %s failed: %s", objectName, tostring(err))
+  if SPAWNSTATIC and COORDINATE and country and country.id then
+    local ok, err = pcall(function()
+      local obj = SPAWNSTATIC:NewFromType(piece.typeName, piece.category, country.id.USA)
+      if piece.shape then obj:InitShape(piece.shape) end
+      obj:SpawnFromCoordinate(COORDINATE:NewFromVec2(spot), piece.bearing or 0, objectName)
+    end)
+    if ok and dcs.objectExists(objectName) then return true end
+    if not ok then util.log("Fat Cow piece %s failed: %s", objectName, tostring(err)) end
   end
-  if not SPAWNSTATIC or not COORDINATE then return false end
-  local ok, err = pcall(function()
-    local obj = SPAWNSTATIC:NewFromType(piece.typeName, piece.category, country.id.USA)
-    if piece.shape then obj:InitShape(piece.shape) end
-    obj:SpawnFromCoordinate(COORDINATE:NewFromVec2(spot), piece.bearing or 0, objectName)
-  end)
-  if not ok then util.log("Fat Cow piece %s failed: %s", objectName, tostring(err)) end
-  return ok
+  if not (coalition and coalition.addStaticObject and country and country.id) then return false end
+  local data = {
+    name = objectName,
+    type = piece.typeName,
+    category = piece.category or "Fortifications",
+    shape_name = piece.shape,
+    x = spot.x,
+    y = spot.y,
+    heading = math.rad((headingDeg or 0) + (piece.bearing or 0)),
+    dead = false,
+  }
+  local ok, result = pcall(coalition.addStaticObject, country.id.USA, data)
+  if ok and (result or dcs.objectExists(objectName)) then return true end
+  util.log("Fat Cow piece %s was not created: %s", objectName, tostring(result))
+  return false
 end
 
 -- Jet fuel, gasoline, MW50, and diesel, plus any weapons already delivered.
@@ -1700,25 +1716,25 @@ function dcs.emptyFatcow(name)
   return true
 end
 
--- DCS often leaves a script-spawned FARP on the map after StaticObject:destroy.
--- Empty the warehouse first, then destroy the airbase, the static, and its group.
--- https://forum.dcs.world/topic/390245-destroying-a-farp-static-object-via-the-static-object-destroy-method/
+-- DCS does not remove a FARP from the F10 map. StaticObject:destroy() leaves the icon, then
+-- getDesc() is nil and getID() throws "Airbase doesn't exist".
+-- https://forum.dcs.world/topic/376502-farps-cannot-be-destroyed-by-any-means-neither-explosionany-bombs-nor-scriptsobjectdestroy/
+-- Do not set the coalition to neutral. That is what turned the leftover icon white on the last flight.
+-- Empty the warehouse so the leftover icon cannot rearm, then try the destroy calls anyway.
 function dcs.destroyFatcowPad(name)
   dcs.emptyFatcow(name)
   if Airbase and Airbase.getByName then
     local ok, ab = pcall(Airbase.getByName, name)
-    if ok and ab then
-      if ab.autoCapture then pcall(function() ab:autoCapture(false) end) end
-      if ab.setCoalition and coalition and coalition.side then
-        pcall(function() ab:setCoalition(coalition.side.NEUTRAL) end)
-      end
-      if ab.destroy then pcall(function() ab:destroy() end) end
-    end
+    if ok and ab and ab.destroy then pcall(function() ab:destroy() end) end
+  end
+  if Object and Object.destroy then
+    local okS, static = pcall(StaticObject.getByName, name)
+    if okS and static then pcall(Object.destroy, static) end
   end
   dcs.destroyNamed(name)
   dcs.destroyStatic(name)
   local still = dcs.objectExists(name)
-  if still then util.log("Fat Cow pad %s is still in the mission after destroy", name) end
+  if still then util.log("Fat Cow pad %s is still on the map. DCS did not remove the FARP. Its warehouse is empty.", name) end
   return not still
 end
 
@@ -5309,7 +5325,9 @@ function ctld.guardChinook(inst)
     if not inner then return end
     inst[methodName] = function(self, Group, Unit, ...)
       local dropping = methodName == "_UnloadCrates" or methodName == "_UnloadSingleCrateSet"
-      if dropping and ctld.fatcowAboardCount(ctld.loadedHold(self, Unit)) > 0 then
+      local loaded = dropping and ctld.loadedHold(self, Unit)
+      local fat = loaded and ctld.fatcowAboardCount(loaded) or 0
+      if fat > 0 and fat >= (loaded.Cratesloaded or 0) then
         ctld.unloadFatcowCrate(self, Group, Unit)
         return self
       end
@@ -5934,8 +5952,50 @@ function ctld.fatcowReadyToBuild(inst, group, unit)
   return found >= ctld.fatcowCrates()
 end
 
+-- Drop crates lists every set and a 1/2/3 count. A Fatcow crate is one click: Drop crates, then Fatcow.
+function ctld.installFatcowDropMenu(inst)
+  local refresh = inst._RefreshDropCratesMenu
+  if not refresh then return end
+  function inst:_RefreshDropCratesMenu(Group, Unit)
+    local loaded = self.Loaded_Cargo and Unit and Unit.GetName and self.Loaded_Cargo[Unit:GetName()]
+    local held = {}
+    local others = 0
+    if loaded and type(loaded.Cargo) == "table" then
+      local keep = {}
+      for _, item in ipairs(loaded.Cargo) do
+        local name = item.GetName and item:GetName() or item.Name
+        if name == ctld.fatcowName() then
+          held[#held + 1] = item
+        else
+          keep[#keep + 1] = item
+          others = others + 1
+        end
+      end
+      loaded.Cargo = keep
+      if type(loaded.Cratesloaded) == "number" then
+        loaded.Cratesloaded = math.max(0, loaded.Cratesloaded - #held)
+      end
+    end
+    local ok, err = pcall(refresh, self, Group, Unit)
+    if loaded and #held > 0 then
+      for _, item in ipairs(held) do loaded.Cargo[#loaded.Cargo + 1] = item end
+      if type(loaded.Cratesloaded) == "number" then loaded.Cratesloaded = loaded.Cratesloaded + #held end
+    end
+    if not ok then error(err) end
+    local menu = Group and Group.MyTopCratesMenu and Group.MyTopCratesMenu.DropCratesMenu
+    if #held > 0 and menu and MENU_GROUP_COMMAND then
+      if others == 0 and menu.RemoveSubMenus then pcall(menu.RemoveSubMenus, menu) end
+      MENU_GROUP_COMMAND:New(Group, "Fatcow", menu, function()
+        ctld.unloadFatcowCrate(self, Group, ctld.liveUnit(Group, Unit) or Unit)
+      end)
+    end
+    return self
+  end
+end
+
 function ctld.installFatcow(inst)
   if not inst then return end
+  ctld.installFatcowDropMenu(inst)
   local getCrates = inst._GetCrates
   if getCrates then
     function inst:_GetCrates(Group, Unit, Cargo, number, drop, pack, quiet, suppress)
@@ -5977,9 +6037,9 @@ function ctld.finishFatcow(group, unit)
   end
   local point = unit.GetVec2 and unit:GetVec2()
   local heading = unit.GetHeading and unit:GetHeading() or 0
-  -- Right of the nose, so the F10 pad icon is not stacked on the player marker.
+  -- The pad is a short step to the right. The tent and the other pieces stay in front of the aircraft.
   local spot = ctld.pointAhead(point, heading + 90, ctld.fatcowPadSide())
-  if not spot or not CTD.dcs.spawnFatcow then
+  if not point or not spot or not CTD.dcs.spawnFatcow then
     ctld.reply(group, "Fat Cow was not placed.")
     return nil
   end
@@ -5993,7 +6053,7 @@ function ctld.finishFatcow(group, unit)
   local n = math.random(1000, 9999)
   local name = string.format("Fat Cow %d", n)
   local freq = ctld.fatcowFreq(n)
-  local pieces = CTD.dcs.spawnFatcow(name, spot, heading, freq)
+  local pieces = CTD.dcs.spawnFatcow(name, point, heading, freq)
   if not pieces then
     ctld.reply(group, "Fat Cow was not placed.")
     return nil
@@ -6003,7 +6063,7 @@ function ctld.finishFatcow(group, unit)
     name = name, x = spot.x, y = spot.y, unitName = unitName, freq = freq,
     expiresAt = now + ctld.fatcowLifetime(), bornAt = now, pieces = pieces, shownMinute = nil, airTicks = 0,
   }
-  ctld.reply(group, string.format("Fat Cow pad is %d m to the right on %.1f AM, callsign Berlin. The tent is %d m ahead. It lasts 30 minutes while this aircraft stays on the ground. Lifting off removes it. The pad is empty until fuel or ammunition is unloaded beside it.", ctld.fatcowPadSide(), freq, ctld.fatcowAhead()))
+  ctld.reply(group, string.format("Fat Cow is up on %.1f AM, callsign Berlin. The tent is %d m ahead. It lasts 30 minutes while this aircraft stays on the ground. The pad is empty until fuel or ammunition is unloaded beside it.", freq, ctld.fatcowAhead()))
   ctld.watchFatcows()
   return ctld.fatCows[name]
 end
@@ -6048,7 +6108,7 @@ function ctld.watchFatcows()
       local minute = math.floor((cow.expiresAt - now) / 60)
       if minute ~= cow.shownMinute and CTD.dcs.messageToUnit then
         cow.shownMinute = minute
-        CTD.dcs.messageToUnit(cow.unitName, string.format("Fat Cow: %d min left. Lifting off removes it.", minute), 15, true)
+        CTD.dcs.messageToUnit(cow.unitName, string.format("Fat Cow: %d min left.", minute), 15, true)
       end
     end
   end

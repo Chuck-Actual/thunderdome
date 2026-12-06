@@ -1826,6 +1826,7 @@ function world.excluded(name)
   end
   -- The repair-kit tent is a static, so its unit name ends in -1 and used to be saved as a FARP.
   if CTD.logistics and CTD.logistics.isRepairKit and CTD.logistics.isRepairKit(name) then return true end
+  if CTD.logistics and CTD.logistics.isFatCow and CTD.logistics.isFatCow(name) then return true end
   -- The hospital tent is spawned from CTD.state.mashes. Saving it here put a second tent on the airfield.
   if CTD.logistics and CTD.logistics.isMashTent and CTD.logistics.isMashTent({ name = name }) then return true end
   return false
@@ -2183,7 +2184,7 @@ function logistics.editorPads()
   if not CTD.dcs.staticObjects then return pads end
   for _, static in ipairs(CTD.dcs.staticObjects()) do
     local kind = static.typeName or ""
-    if (kind == "FARP" or kind == "Invisible FARP" or kind == "SINGLE_HELIPAD") and static.side ~= "red" then
+    if (kind == "FARP" or kind == "Invisible FARP" or kind == "SINGLE_HELIPAD") and static.side ~= "red" and not logistics.isFatCow(static.name) then
       table.insert(pads, static)
     end
   end
@@ -2193,6 +2194,11 @@ end
 
 -- The UH Repair kit is a FARP Tent parked with the other templates. It is not a FARP.
 -- A built copy has a # in the name and is left alone.
+-- A deployed Fat Cow is a temporary repair point. It is not a FARP and it does not get a load zone.
+function logistics.isFatCow(name)
+  return type(name) == "string" and string.find(string.lower(name), "fat cow", 1, true) ~= nil
+end
+
 function logistics.isRepairKit(name)
   local kit = CTD.config.kits and CTD.config.kits.uhRepair
   local template = kit and kit.template
@@ -2202,7 +2208,7 @@ function logistics.isRepairKit(name)
 end
 
 function logistics.isTent(static)
-  if logistics.isRepairKit(static.name) then return false end
+  if logistics.isRepairKit(static.name) or logistics.isFatCow(static.name) then return false end
   local name = string.lower(static.name or "")
   local kind = string.lower((static.typeName or "") .. " " .. (static.display or ""))
   if string.find(kind, "tent04", 1, true) or string.find(kind, "m92", 1, true) then return false end
@@ -3316,8 +3322,29 @@ function logistics.hideRepairKit()
   end
 end
 
+-- A Fat Cow adopted on an earlier launch has a crate label and a load zone. Drop that record.
+-- The static stays until it is deleted in the Mission Editor.
+function logistics.dropFatCowSites()
+  local dropped = {}
+  for name, farp in pairs(CTD.state.farps or {}) do
+    if logistics.isFatCow(name) or (type(farp) == "table" and logistics.isFatCow(farp.label)) then
+      CTD.state.farps[name] = nil
+      if CTD.state.padStock then CTD.state.padStock[name] = nil end
+      if CTD.dcs.removeDrawing then
+        CTD.dcs.removeDrawing("farp-stock-" .. name)
+        CTD.dcs.removeDrawing("pending-" .. name)
+      end
+      dropped[#dropped + 1] = name
+    end
+  end
+  table.sort(dropped)
+  if #dropped > 0 and CTD.persistence and CTD.persistence.save then CTD.persistence.save() end
+  return dropped
+end
+
 function logistics.start()
   logistics.hideRepairKit()
+  logistics.dropFatCowSites()
   logistics.discoverPlaced()
   logistics.ensureLcTents()
   logistics.dropDeletedFarps()
@@ -4823,6 +4850,7 @@ end
 
 local function isLogisticsTent(static)
   if CTD.logistics and CTD.logistics.isRepairKit and CTD.logistics.isRepairKit(static.name) then return false end
+  if CTD.logistics and CTD.logistics.isFatCow and CTD.logistics.isFatCow(static.name) then return false end
   local name = string.lower(static.name or "")
   local kind = string.lower((static.typeName or "") .. " " .. (static.display or ""))
   -- The pad, fuel depot, and ammo dump all contain "farp". Only the tent should own the load circle.

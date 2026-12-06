@@ -32,6 +32,8 @@ function world.excluded(name)
   if name:sub(1, 8) == "CTD_TPL_" and not string.find(name, "#", 1, true) and not string.find(name, "%-%d+$") then
     return true
   end
+  -- The repair-kit tent is a static, so its unit name ends in -1 and used to be saved as a FARP.
+  if CTD.logistics and CTD.logistics.isRepairKit and CTD.logistics.isRepairKit(name) then return true end
   -- The hospital tent is spawned from CTD.state.mashes. Saving it here put a second tent on the airfield.
   if CTD.logistics and CTD.logistics.isMashTent and CTD.logistics.isMashTent({ name = name }) then return true end
   -- Player outposts are spawned from CTD.state.blueOutposts. The MASH tent is handled above.

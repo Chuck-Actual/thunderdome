@@ -181,7 +181,18 @@ function logistics.editorPads()
   return pads
 end
 
+-- The UH Repair kit is a FARP Tent parked with the other templates. It is not a FARP.
+-- A built copy has a # in the name and is left alone.
+function logistics.isRepairKit(name)
+  local kit = CTD.config.kits and CTD.config.kits.uhRepair
+  local template = kit and kit.template
+  if type(name) ~= "string" or type(template) ~= "string" or template == "" then return false end
+  if string.find(name, "#", 1, true) then return false end
+  return name == template or name:sub(1, #template + 1) == template .. "-"
+end
+
 function logistics.isTent(static)
+  if logistics.isRepairKit(static.name) then return false end
   local name = string.lower(static.name or "")
   local kind = string.lower((static.typeName or "") .. " " .. (static.display or ""))
   if string.find(kind, "tent04", 1, true) or string.find(kind, "m92", 1, true) then return false end
@@ -1832,7 +1843,45 @@ function logistics.retireOrphanPads()
   return retired
 end
 
+-- Take the parked repair-kit tent off the map and out of the next campaign file.
+-- The Fat Cow build uses a copied vehicle template, not this static.
+function logistics.hideRepairKit()
+  local names = {}
+  local kit = CTD.config.kits and CTD.config.kits.uhRepair
+  if kit and type(kit.template) == "string" and kit.template ~= "" then
+    names[kit.template] = true
+    names[kit.template .. "-1"] = true
+  end
+  for name in pairs(CTD.state.farps or {}) do
+    if logistics.isRepairKit(name) then names[name] = true end
+  end
+  for _, static in ipairs(CTD.dcs.staticObjects and CTD.dcs.staticObjects() or {}) do
+    if logistics.isRepairKit(static.name) then names[static.name] = true end
+  end
+  local saved = CTD.state.world
+  for name in pairs(names) do
+    if CTD.state.farps then CTD.state.farps[name] = nil end
+    if CTD.state.padStock then CTD.state.padStock[name] = nil end
+    if saved and saved.objects then
+      local kept = {}
+      for _, obj in ipairs(saved.objects) do
+        if obj.name ~= name then kept[#kept + 1] = obj end
+      end
+      saved.objects = kept
+    end
+    if saved and saved.baseline then saved.baseline[name] = nil end
+    if saved then
+      saved.seen = saved.seen or {}
+      saved.seen[name] = true
+    end
+    if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("farp-stock-" .. name) end
+    if CTD.dcs.destroyNamed then CTD.dcs.destroyNamed(name) end
+    if CTD.dcs.destroyStatic then CTD.dcs.destroyStatic(name) end
+  end
+end
+
 function logistics.start()
+  logistics.hideRepairKit()
   logistics.discoverPlaced()
   logistics.dropDeletedFarps()
   logistics.dropStackedFarps()

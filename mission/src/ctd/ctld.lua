@@ -224,6 +224,7 @@ function ctld.create()
   end
   ctld.ensureKitTemplate(c.kits.farp.template)
   ctld.ensureKitTemplate(c.kits.mash.template)
+  if c.kits.uhRepair then ctld.ensureKitTemplate(c.kits.uhRepair.template) end
   if c.kits.generalSupply then ctld.ensureKitTemplate(c.kits.generalSupply.template) end
   addCrates(c.kits.farp.name, c.kits.farp.template, CTLD_CARGO.Enum.FOB, CTD.logistics.farpCrateCount(), c.farp.farpCrateMass, "FARP AND MASH")
   addCrates(c.kits.mash.name, c.kits.mash.template, CTLD_CARGO.Enum.FOB, c.mash.crates, c.mash.crateMass, "FARP AND MASH")

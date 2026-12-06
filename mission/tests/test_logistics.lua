@@ -334,6 +334,31 @@ T.test("editor pads take two different bank names and keep a crate count", funct
   for _, name in ipairs(w.farpsSpawned) do T.ok(name ~= "static1-4" and name ~= "static1-5") end
 end)
 
+T.test("the repair kit tent is not labeled as a FARP and leaves the map", function()
+  local w = setup()
+  w.statics["CTD_TPL_BLUE_UHREPAIR_KIT-1"] = { alive = true, point = { x = 1, y = 2 }, typeName = "FARP Tent" }
+  w.drawings["farp-stock-CTD_TPL_BLUE_UHREPAIR_KIT-1"] = { text = "FARP MUSTANG" }
+  CTD.state.farps["CTD_TPL_BLUE_UHREPAIR_KIT-1"] = {
+    name = "CTD_TPL_BLUE_UHREPAIR_KIT-1", label = "FARP MUSTANG", editor = true, x = 1, y = 2,
+  }
+  CTD.state.farps["FARP MUSTANG"] = { name = "FARP MUSTANG", label = "FARP MUSTANG", x = 90000, y = 0, built = true }
+  CTD.state.world = {
+    objects = { { name = "CTD_TPL_BLUE_UHREPAIR_KIT-1" }, { name = "FARP MUSTANG" } },
+    baseline = { ["CTD_TPL_BLUE_UHREPAIR_KIT-1"] = true },
+    seen = {},
+  }
+  CTD.logistics.hideRepairKit()
+  CTD.logistics.discoverEditorPads()
+  T.eq(CTD.state.farps["CTD_TPL_BLUE_UHREPAIR_KIT-1"], nil)
+  T.eq(CTD.state.farps["FARP MUSTANG"].label, "FARP MUSTANG")
+  T.ok(not w.statics["CTD_TPL_BLUE_UHREPAIR_KIT-1"].alive)
+  T.eq(w.drawings["farp-stock-CTD_TPL_BLUE_UHREPAIR_KIT-1"], nil)
+  T.ok(CTD.state.world.seen["CTD_TPL_BLUE_UHREPAIR_KIT-1"])
+  T.ok(CTD.world.excluded("CTD_TPL_BLUE_UHREPAIR_KIT-1"))
+  T.ok(not CTD.world.excluded("CTD_TPL_BLUE_UHREPAIR_KIT#001"))
+  T.ok(not CTD.logistics.isTent({ name = "CTD_TPL_BLUE_UHREPAIR_KIT-1", typeName = "FARP Tent" }))
+end)
+
 T.test("an editor tent shows crates at startup, limits pulls, and gets one Humvee", function()
   local w = setup()
   w.statics.tent = { alive = true, point = { x = 80000, y = 1000 }, typeName = "FARP Tent" }
@@ -1112,6 +1137,7 @@ T.test("FARP crate template is copied from the Humvee so Get crates can list it"
   } } }
   T.ok(CTD.ctld.ensureKitTemplate("CTD_TPL_BLUE_FARP_KIT"))
   T.ok(CTD.ctld.ensureKitTemplate("CTD_TPL_BLUE_MASH_KIT"))
+  T.ok(CTD.ctld.ensureKitTemplate("CTD_TPL_BLUE_UHREPAIR_KIT"))
   T.eq(_DATABASE.Templates.Groups.CTD_TPL_BLUE_MASH_KIT.Template.name, "CTD_TPL_BLUE_MASH_KIT")
   local kit = _DATABASE.Templates.Groups.CTD_TPL_BLUE_FARP_KIT
   T.eq(kit.Template.name, "CTD_TPL_BLUE_FARP_KIT")

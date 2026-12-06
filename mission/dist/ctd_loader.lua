@@ -2,7 +2,6 @@
 -- The Mission Editor trigger only needs: dofile(lfs.writedir() .. [[Missions\Thunderdome\ctd_loader.lua]])
 -- Test overrides live here. Delete the CTD_CONFIG_OVERRIDES block for full campaign timings.
 CTD_CONFIG_OVERRIDES = {
-  outpost = { holdTimeMin = 60, holdTimeMax = 90 },
   factory = { reinforceInterval = 120, repairFlightInterval = 300 },
   redAir = { areaCooldown = 120, fighterCooldown = 120 },
   lives = { restoreAfter = 600 },

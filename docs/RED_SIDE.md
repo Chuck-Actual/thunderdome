@@ -1,69 +1,52 @@
 # Red side — what we are fighting
 
-Design notes. The server does not run this yet. The running factory and outpost behavior is at the bottom of this file, and in `mission/src/ctd/factories.lua` and `mission/src/ctd/outposts.lua`.
-
-Blue is human players. Red is all AI. The zones are shaped along the direction of the fight.
+Blue is human players. Red is all AI. The zones are shaped along the direction of the fight. Zone sizes are drawn by hand. `docs/FRAMEWORK.md` is the running behavior.
 
 ## The four zone types
 
 | Zone | Size | What sits in it | Does it come back |
 | --- | --- | --- | --- |
-| Ambient field | One zone, tens of miles wide by tens of miles long, shaped toward the fight | Very sparse clusters, in the woods and in random spots, so a flank is not empty | No. These units do not respawn and are not reinforced |
-| Roadblock | A few hundred meters across, the size of the roadblock itself | Red roadblock units | Not decided |
-| Outpost | About 5×5 miles, or 10×10 miles | The outpost in the middle. Red units spread thinly around it. AAA and flak in the zone | See reinforcement, below |
-| Factory | Its own trigger zone, factory in the middle | Red units around the factory, a bit denser than an outpost. SHORAD and AAA: Tors, Strelas, and the same class of system | The factory can be repaired. See factory attack |
+| Ambient field | One zone, tens of miles wide by tens of miles long, shaped toward the fight | Very sparse clusters, in the woods and in random spots, so a flank is not empty | No. Not built yet |
+| Roadblock | A few hundred meters across. You draw it | 4 to 10 random vehicles. No SA-15 and no Strela | No. A wiped zone stays empty on the next start |
+| Outpost | You draw it | The outpost statics. Red units in the zone. AAA and flak | Every other loss inside the zone spawns one random vehicle. Destroying the statics sends one column |
+| Factory | You draw it | The factory in the middle, denser units, SHORAD and AAA (Tors, Strelas) | A repair helicopter rebuilds it by landing |
 
 ## How a slice is laid out
 
 Roadblock zones sit on the major MSRs, in the general direction of the fight.
 
-Outposts come in clusters. A cluster is a larger zone, about 25×25 miles, with 3 to 6 outposts spread through it and one factory inside that same zone. The factory is what feeds those outposts.
+Outposts come in clusters. A cluster is a larger zone, about 25×25 miles, with 3 to 6 outposts spread through it and one factory inside that same zone. The factory feeds those outposts.
 
-The ambient field is the big sparse layer over the ground between those sites. It is there so Red is not only sitting on the road and on the outpost.
+The ambient field is the big sparse layer over the ground between those sites. It is there so Red is not only sitting on the road and on the outpost. That layer is not in the script yet.
 
 ## Reinforcement
 
-Three ways to replace losses at an outpost. One of these gets picked. They are not combined until that choice is made.
+Every other red ground unit killed inside the outpost's editor zone is replaced by one vehicle. The pool is armor, IFV, APC, AAA, artillery, and infantry. The replacement stays in the zone. Odd-numbered losses spawn nothing.
 
-1. A Red unit in an outpost zone gets hit. The factory immediately spawns that same type, and it drives to replace the one that was hit.
-2. Every other unit that gets hit spawns one replacement. Same drive-to-replace.
-3. The outpost is attacked. The factory immediately sends one reinforcement column of random makeup, then keeps sending columns on a random delay until the outpost is captured by Blue or held by Red.
-
-Option 3 grows the unit count fast. If that option is the one used, the column timer starts when the outpost is actually destroyed. It does not start on the first shot.
+When the outpost statics are destroyed, one column spawns at the nearest living factory and drives to the outpost at 40 km/h. It is 10 to 20 vehicles: armor, soft vehicles, AAA guns, and one Strela (`CTD_TPL_RED_SAM`).
 
 ## Capturing an outpost
 
-All of these have to be true:
+The circle is 5 statute miles across and is drawn for everyone.
 
-- Every Red unit inside a small circle around the outpost is dead.
-- One Blue unit is inside that circle.
-- That Blue unit holds for a timer.
+- Red paints the circle when any red ground unit is inside it.
+- Blue paints it when no red unit is inside it and at least one blue unit is.
+- Yellow paints it when neither side is inside.
 
-The timer is the travel time from that outpost's factory to the outpost. A closer factory means a shorter hold. A far factory means a longer hold.
+The clock starts when the outpost statics are destroyed. It lasts the column's drive from the factory. At the end, a blue circle is captured and a red circle is repaired. A yellow circle stays destroyed. Red arriving later repairs it. Blue arriving later does not take it.
+
+## Roadblocks
+
+Each `CTD_ROADBLOCK_` zone seeds 4 to 10 vehicles once. Nothing replaces a loss. When they are all dead, later mission starts leave that zone empty. A restart while they are still alive seeds a new set, because those vehicles are not kept in the save.
 
 ## Hitting a factory
 
-A factory can be struck before its outposts are taken. The strike has to get through the Tors and the other air defense on that site, and it takes fixed wing.
+A factory can be struck before its outposts are taken. The strike has to get through the Tors and the other air defense, and it takes fixed wing.
 
-The repair has to be stopped or the factory comes back. Two ways to do that, and one of them gets picked:
-
-- A timer, and the factory stays dead when the timer runs out.
-- A Red repair helicopter, the same idea as the old campaign. Kill the helicopter and the factory stays dead.
+Put a `CTD_REDFARP_` zone on each red FARP. The Mi-26 and the Mi-28 launch from the nearest one. A helicopter on the ground within 400 m of the destroyed factory rebuilds it. Killing that helicopter leaves the factory dead until the next one lands. `CTD_REDHELI_` is only the fallback when no red FARP zone exists.
 
 ## Still open
 
-- Which of the three reinforcement rules to build.
-- Whether roadblock units come back at all.
-- Timer or repair helicopter for the factory.
-- The exact outpost-zone size: 5×5 miles or 10×10 miles.
-- How small the capture circle is.
-- How "the outpost is attacked" is detected, if option 3 is the one used. The note already says the column timer waits until the outpost is destroyed.
-
-## What the scripts do today
-
-This is the baseline the notes replace. It is not the design above.
-
-- A factory is a `CTD_FACTORY_` zone. Life is active, then destroyed, then captured. Destroyed means red smoke, slower convoys, and an Mi-26 from the nearest `CTD_REDHELI_` zone. The Mi-26 is launched every 20 minutes. If it lands within 400 m, the factory is repaired and its statics come back. Capture is 4 Blue ground units inside 500 m. That hold is stored on the save. The factory is removed on the next mission start. A destroyed factory that was not held is active again on the next start.
-- While a factory is active it sends a convoy about every 4 minutes, and no more than 2 convoys at once. A damaged factory waits 15 minutes. The convoy drives to the `CTD_AO_` area that factory is closest to, if that area has fewer than 3 garrison groups.
-- An outpost is a `CTD_OUTPOST_` zone. The script watches the Red statics in the zone. When those statics are dead, a circle of 1.5 nautical miles opens. Blue only in that circle starts a hold of 10 to 15 minutes, then the outpost is captured and the nearest area within 20 km stops getting convoys. Red only in the circle repairs the outpost. Both sides, or neither, leaves it contested and the hold does not run.
-- Areas spawn 3 garrison groups from the Red templates when the mission starts, inside the `CTD_AO_` zone (3000 m if the zone has no radius). Those groups are not saved.
+- The ambient field is not built.
+- The older `CTD_AO_` garrisons and their factory convoys are still running beside the outpost column.
+- Each template group should be the vehicles you want copied. The script spawns the first vehicle of that group.

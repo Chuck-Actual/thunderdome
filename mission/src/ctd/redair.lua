@@ -28,7 +28,8 @@ function redair.launchHavoc(target, reason)
   local key = cooldownKey(target)
   local now = CTD.dcs.now()
   if redair.areaCooldowns[key] and now < redair.areaCooldowns[key] then return nil end
-  local base = CTD.dcs.nearestZone(CTD.config.prefixes.redHeliBase, target)
+  local base = CTD.dcs.nearestZone(CTD.config.prefixes.redFarp, target)
+    or CTD.dcs.nearestZone(CTD.config.prefixes.redHeliBase, target)
   if not base then return nil end
   local g = CTD.dcs.spawnAttackHelo(CTD.config.templates.attackHelo, base.point, target, "Havoc")
   if g then

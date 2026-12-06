@@ -128,10 +128,15 @@ function dcs.normalize(event)
     local okName, name = pcall(event.initiator.getName, event.initiator)
     if okName then e.initiatorName = name end
   end
+  if (id == "dead" or id == "crash") and not e.pos and event.initiator and event.initiator.getPoint then
+    local okPoint, point = pcall(event.initiator.getPoint, event.initiator)
+    if okPoint and point then e.pos = point end
+  end
   if id == "kill" then
     local okT, target = pcall(describe, event.target)
     if okT and target then
       e.targetName, e.targetType, e.targetCoalition, e.targetCategory = target.name, target.typeName, target.coalition, target.category
+      e.targetPos = target.pos
       e.targetIsCsarPilot = CTD.csar and CTD.csar.isDownedPilot and CTD.csar.isDownedPilot(target.groupName) or false
     end
   elseif id == "shot" then
@@ -314,6 +319,31 @@ function dcs.spawnGroup(template, point, alias)
   if not sp then return nil end
   local g = sp:SpawnFromVec2(util.toVec2(point))
   return g and g:GetName()
+end
+
+-- Template groups often hold two vehicles. A counted spawn keeps the first and removes the rest.
+function dcs.trimToOneUnit(groupName)
+  local g = Group.getByName(groupName)
+  if not g or not g:isExist() then return end
+  local units = g:getUnits() or {}
+  for i = 2, #units do
+    local u = units[i]
+    if u and u:isExist() then u:destroy() end
+  end
+end
+
+function dcs.firstUnitType(groupName)
+  local g = Group.getByName(groupName)
+  if not g or not g:isExist() then return nil end
+  local u = g:getUnit(1)
+  if u and u:isExist() then return u:getTypeName() end
+  return nil
+end
+
+function dcs.spawnOne(template, point, alias)
+  local name = dcs.spawnGroup(template, point, alias)
+  if name then dcs.trimToOneUnit(name) end
+  return name
 end
 
 local function airSpawn(template, alias, from, altitude)

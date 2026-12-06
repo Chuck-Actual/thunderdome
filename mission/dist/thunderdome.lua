@@ -227,7 +227,9 @@ CTD.config = {
   prefixes = {
     factory = "CTD_FACTORY_",
     outpost = "CTD_OUTPOST_",
+    roadblock = "CTD_ROADBLOCK_",
     area = "CTD_AO_",
+    redFarp = "CTD_REDFARP_",
     redHeliBase = "CTD_REDHELI_",
     redAirBase = "CTD_REDAIR_",
     blueZone = "CTD_BLUEZONE_",
@@ -271,10 +273,25 @@ CTD.config = {
   },
 
   outpost = {
-    contestedRadius = 1.5 * 1852,
+    -- The circle drawn on the map. 5 statute miles across, whatever radius the editor zone has.
+    captureRadius = 2.5 * 1609.344,
     evaluateInterval = 30,
-    holdTimeMin = 600,
-    holdTimeMax = 900,
+    -- Same 40 km/h the on-road column uses in dcs.routeGroup. The hold is the drive from the factory.
+    convoyKph = 40,
+    minHold = 60,
+    -- Used when no factory is left to send the column.
+    fallbackHold = 900,
+    columnMin = 10,
+    columnMax = 20,
+    roadblockMin = 4,
+    roadblockMax = 10,
+    -- One vehicle from one of these replaces every other red loss inside the outpost zone.
+    replaceTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
+    -- Armor, soft vehicles, and AAA guns. The column adds one Strela from columnStrela.
+    columnPool = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_INF" },
+    columnStrela = "CTD_TPL_RED_SAM",
+    -- No SAM template: that group is the Strela, and a Tor placed in it must not sit on a roadblock.
+    roadblockTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
   },
 
   redAir = {
@@ -539,6 +556,7 @@ CTD.state = CTD.state or {
   version = 1,
   factories = {},
   outposts = {},
+  roadblocks = {},
   farps = {},
   padStock = {},
   mashes = {},
@@ -775,10 +793,15 @@ function dcs.normalize(event)
     local okName, name = pcall(event.initiator.getName, event.initiator)
     if okName then e.initiatorName = name end
   end
+  if (id == "dead" or id == "crash") and not e.pos and event.initiator and event.initiator.getPoint then
+    local okPoint, point = pcall(event.initiator.getPoint, event.initiator)
+    if okPoint and point then e.pos = point end
+  end
   if id == "kill" then
     local okT, target = pcall(describe, event.target)
     if okT and target then
       e.targetName, e.targetType, e.targetCoalition, e.targetCategory = target.name, target.typeName, target.coalition, target.category
+      e.targetPos = target.pos
       e.targetIsCsarPilot = CTD.csar and CTD.csar.isDownedPilot and CTD.csar.isDownedPilot(target.groupName) or false
     end
   elseif id == "shot" then
@@ -961,6 +984,31 @@ function dcs.spawnGroup(template, point, alias)
   if not sp then return nil end
   local g = sp:SpawnFromVec2(util.toVec2(point))
   return g and g:GetName()
+end
+
+-- Template groups often hold two vehicles. A counted spawn keeps the first and removes the rest.
+function dcs.trimToOneUnit(groupName)
+  local g = Group.getByName(groupName)
+  if not g or not g:isExist() then return end
+  local units = g:getUnits() or {}
+  for i = 2, #units do
+    local u = units[i]
+    if u and u:isExist() then u:destroy() end
+  end
+end
+
+function dcs.firstUnitType(groupName)
+  local g = Group.getByName(groupName)
+  if not g or not g:isExist() then return nil end
+  local u = g:getUnit(1)
+  if u and u:isExist() then return u:getTypeName() end
+  return nil
+end
+
+function dcs.spawnOne(template, point, alias)
+  local name = dcs.spawnGroup(template, point, alias)
+  if name then dcs.trimToOneUnit(name) end
+  return name
 end
 
 local function airSpawn(template, alias, from, altitude)
@@ -2863,7 +2911,7 @@ function logistics.blueZones()
   if CTD.outposts then
     for _, o in ipairs(CTD.outposts.list) do
       if CTD.outposts.status(o) == "captured" then
-        table.insert(zones, { name = o.name, point = o.point, radius = CTD.config.outpost.contestedRadius * 2 })
+        table.insert(zones, { name = o.name, point = o.point, radius = CTD.config.outpost.captureRadius })
       end
     end
   end
@@ -3158,10 +3206,11 @@ CTD = CTD or {}
 
 local util = CTD.util
 
--- REDFOR outposts (three stacked red containers). Destroying one opens a contested zone (yellow circle).
--- Blue-only presence turns it blue, red-only presence turns it red. After a hidden timer the zone resolves:
--- blue -> outpost captured and its area of operations stops being reinforced; red -> outpost repaired.
-local outposts = { list = {}, staticOwner = {}, areaOwner = {} }
+-- REDFOR outposts are the red statics in a CTD_OUTPOST_ zone. Destroying those statics starts the
+-- capture clock and sends one column from the nearest factory. The circle on the map is 5 miles
+-- across. Red inside it paints the circle red, blue with no red paints it blue, and an empty
+-- circle stays yellow. Roadblocks spawn once per mission and are not replaced.
+local outposts = { list = {}, staticOwner = {}, areaOwner = {}, roadblocks = {}, counted = {} }
 CTD.outposts = outposts
 
 local COLORS = {
@@ -3170,11 +3219,51 @@ local COLORS = {
   red = { line = { 1, 0, 0, 1 }, fill = { 1, 0, 0, 0.15 } },
 }
 
+local COLOR_TEXT = {
+  yellow = "open",
+  blue = "blue in the circle",
+  red = "red holds",
+}
+
 local function cfg() return CTD.config.outpost end
 
 local function outpostState(name)
   CTD.state.outposts[name] = CTD.state.outposts[name] or { status = "intact" }
   return CTD.state.outposts[name]
+end
+
+local function roadblockState(name)
+  CTD.state.roadblocks = CTD.state.roadblocks or {}
+  CTD.state.roadblocks[name] = CTD.state.roadblocks[name] or {}
+  return CTD.state.roadblocks[name]
+end
+
+function outposts.bannedRoadblock(typeName)
+  local n = string.lower(typeName or "")
+  if string.find(n, "strela", 1, true) then return true end
+  if string.find(n, "tor", 1, true) then return true end
+  if string.find(n, "sa-15", 1, true) or string.find(n, "sa15", 1, true) then return true end
+  if string.find(n, "9a331", 1, true) then return true end
+  return false
+end
+
+function outposts.travelSeconds(from, to)
+  local mps = cfg().convoyKph * 1000 / 3600
+  local seconds = util.distance(from, to) / mps
+  if seconds < cfg().minHold then seconds = cfg().minHold end
+  return math.floor(seconds + 0.5)
+end
+
+function outposts.nearestFactory(point)
+  if not CTD.factories or not CTD.factories.list then return nil end
+  local best, bestDist
+  for _, f in ipairs(CTD.factories.list) do
+    if CTD.factories.status(f) ~= "captured" then
+      local d = util.distance(f.point, point)
+      if not bestDist or d < bestDist then best, bestDist = f, d end
+    end
+  end
+  return best
 end
 
 function outposts.discover()
@@ -3185,9 +3274,12 @@ function outposts.discover()
       name = zone.name,
       label = zone.name:sub(#prefix + 1),
       point = zone.point,
+      zoneRadius = zone.radius or 0,
       statics = CTD.dcs.staticsInZone(zone, "red"),
       color = nil,
       timerEndsAt = nil,
+      timerFired = false,
+      column = {},
     }
     table.insert(outposts.list, o)
     for _, s in ipairs(o.statics) do outposts.staticOwner[s.name] = o end
@@ -3204,16 +3296,22 @@ function outposts.applySavedState()
     local st = outpostState(o.name)
     if st.status == "captured" then
       for _, s in ipairs(o.statics) do CTD.dcs.destroyStatic(s.name) end
-      outposts.drawCaptured(o)
+      outposts.drawCircle(o, "blue", "Captured outpost " .. o.label)
     else
       st.status = "intact"
     end
   end
 end
 
-function outposts.drawCaptured(o)
-  CTD.dcs.drawCircle("outpost-" .. o.name, "all", o.point, cfg().contestedRadius, COLORS.blue.line, COLORS.blue.fill,
-    "Captured outpost " .. o.label)
+function outposts.drawCircle(o, color, text)
+  local c = COLORS[color]
+  CTD.dcs.drawCircle("outpost-" .. o.name, "all", o.point, cfg().captureRadius, c.line, c.fill, text)
+end
+
+function outposts.setColor(o, color)
+  if o.color == color then return end
+  o.color = color
+  outposts.drawCircle(o, color, string.format("Outpost %s — %s", o.label, COLOR_TEXT[color] or color))
 end
 
 -- An AO belongs to the nearest outpost within 20 km; capturing that outpost takes the AO off the REDFOR front.
@@ -3239,16 +3337,36 @@ function outposts.allStaticsDead(o)
   return true
 end
 
-function outposts.setColor(o, color)
-  if o.color == color then return end
-  o.color = color
-  local c = COLORS[color]
-  CTD.dcs.drawCircle("outpost-" .. o.name, "all", o.point, cfg().contestedRadius, c.line, c.fill, "Contested outpost " .. o.label)
-  if color == "yellow" then
-    o.timerEndsAt = nil
-  else
-    o.timerEndsAt = CTD.dcs.now() + math.random(cfg().holdTimeMin, cfg().holdTimeMax)
+function outposts.spawnOneAt(template, point, radius, alias, reject)
+  for _ = 1, 3 do
+    local spot = util.randomPointInCircle(point, math.max(radius, 30) * 0.8)
+    local name = CTD.dcs.spawnOne(template, spot, alias)
+    if not name then return nil end
+    local kind = CTD.dcs.firstUnitType(name)
+    if reject and reject(kind) then
+      CTD.dcs.destroyGroup(name)
+    else
+      return name
+    end
   end
+  return nil
+end
+
+function outposts.spawnColumn(o, factory)
+  local n = math.random(cfg().columnMin, cfg().columnMax)
+  local pool = cfg().columnPool
+  local names = {}
+  for i = 1, n do
+    local template = (i == n) and cfg().columnStrela or pool[math.random(#pool)]
+    local name = outposts.spawnOneAt(template, factory.point, factory.radius or 100, "Column " .. o.label)
+    if name then
+      CTD.dcs.routeGroup(name, o.point, true)
+      names[#names + 1] = name
+    end
+  end
+  o.column = names
+  util.log("outpost %s column: %d vehicles from %s", o.label, #names, factory.label or factory.name)
+  return names
 end
 
 function outposts.markDestroyed(o)
@@ -3256,37 +3374,51 @@ function outposts.markDestroyed(o)
   if st.status ~= "intact" then return end
   st.status = "contested"
   o.color = nil
-  outposts.setColor(o, "yellow")
-  CTD.dcs.message("all", string.format("REDFOR outpost %s destroyed. Clear the zone and hold it with ground units to capture it.", o.label), 20)
+  o.timerFired = false
+  local factory = outposts.nearestFactory(o.point)
+  if factory then
+    o.timerEndsAt = CTD.dcs.now() + outposts.travelSeconds(factory.point, o.point)
+    outposts.spawnColumn(o, factory)
+  else
+    o.timerEndsAt = CTD.dcs.now() + cfg().fallbackHold
+    util.log("outpost %s destroyed with no factory, hold is %ds", o.label, cfg().fallbackHold)
+  end
+  outposts.setColor(o, outposts.evaluateColor(o))
+  CTD.dcs.message("all", string.format(
+    "REDFOR outpost %s destroyed. The circle is 5 miles across. Clear it and hold it with a ground unit.", o.label), 20)
   if CTD.redair then CTD.redair.respondToOutpostLoss(o.point) end
   CTD.dcs.notify("outpost_destroyed", { outpost = o.label })
 end
 
 function outposts.evaluateColor(o)
-  local radius = cfg().contestedRadius
+  local radius = cfg().captureRadius
   local red = #CTD.dcs.groundUnitsInRadius("red", o.point, radius)
   local blue = #CTD.dcs.groundUnitsInRadius("blue", o.point, radius)
-  if blue > 0 and red == 0 then return "blue" end
-  if red > 0 and blue == 0 then return "red" end
+  if red > 0 then return "red" end
+  if blue > 0 then return "blue" end
   return "yellow"
 end
 
-function outposts.resolve(o)
+function outposts.capture(o)
   local st = outpostState(o.name)
-  if o.color == "blue" then
-    st.status = "captured"
-    o.timerEndsAt = nil
-    outposts.drawCaptured(o)
-    CTD.dcs.message("all", string.format("Outpost %s captured! The REDFOR front has been pushed back.", o.label), 20)
-    CTD.dcs.notify("outpost_captured", { outpost = o.label })
-  elseif o.color == "red" then
-    st.status = "intact"
-    o.color = nil
-    o.timerEndsAt = nil
-    for _, s in ipairs(o.statics) do CTD.dcs.respawnStatic(s) end
-    CTD.dcs.removeDrawing("outpost-" .. o.name)
-    CTD.dcs.message("all", string.format("REDFOR has repaired outpost %s.", o.label), 15)
-  end
+  st.status = "captured"
+  o.timerEndsAt = nil
+  o.timerFired = true
+  outposts.drawCircle(o, "blue", "Captured outpost " .. o.label)
+  o.color = "blue"
+  CTD.dcs.message("all", string.format("Outpost %s captured. The REDFOR front has been pushed back.", o.label), 20)
+  CTD.dcs.notify("outpost_captured", { outpost = o.label })
+end
+
+function outposts.repair(o)
+  local st = outpostState(o.name)
+  st.status = "intact"
+  o.color = nil
+  o.timerEndsAt = nil
+  o.timerFired = false
+  for _, s in ipairs(o.statics) do CTD.dcs.respawnStatic(s) end
+  CTD.dcs.removeDrawing("outpost-" .. o.name)
+  CTD.dcs.message("all", string.format("REDFOR has repaired outpost %s.", o.label), 15)
 end
 
 function outposts.tick()
@@ -3296,10 +3428,54 @@ function outposts.tick()
     if status == "intact" and outposts.allStaticsDead(o) then
       outposts.markDestroyed(o)
     elseif status == "contested" then
-      outposts.setColor(o, outposts.evaluateColor(o))
-      if o.timerEndsAt and now >= o.timerEndsAt then outposts.resolve(o) end
+      local color = outposts.evaluateColor(o)
+      outposts.setColor(o, color)
+      if o.timerEndsAt and now >= o.timerEndsAt then
+        o.timerEndsAt = nil
+        o.timerFired = true
+        if color == "blue" then
+          outposts.capture(o)
+        elseif color == "red" then
+          outposts.repair(o)
+        end
+      elseif o.timerFired and color == "red" then
+        outposts.repair(o)
+      end
     end
   end
+  outposts.tickRoadblocks()
+end
+
+function outposts.lossFrom(event)
+  if event.id == "kill" then
+    return event.targetName, event.targetCoalition, event.targetCategory, event.targetPos or event.pos
+  end
+  if event.id == "dead" then
+    return event.initiatorName, event.initiatorCoalition, event.initiatorCategory, event.pos
+  end
+end
+
+function outposts.onLoss(event)
+  local name, side, category, pos = outposts.lossFrom(event)
+  if not name or side ~= "red" or category ~= "ground" or not pos or outposts.counted[name] then return end
+  local point = util.toVec2(pos)
+  for _, o in ipairs(outposts.list) do
+    if outposts.status(o) ~= "captured" and o.zoneRadius > 0 and util.distance(point, o.point) <= o.zoneRadius then
+      outposts.counted[name] = true
+      outposts.reinforceLoss(o)
+      return
+    end
+  end
+end
+
+function outposts.reinforceLoss(o)
+  local st = outpostState(o.name)
+  st.losses = (st.losses or 0) + 1
+  if st.losses % 2 ~= 0 then return end
+  local pool = cfg().replaceTemplates
+  local template = pool[math.random(#pool)]
+  local name = outposts.spawnOneAt(template, o.point, o.zoneRadius, "Replace " .. o.label)
+  if name then CTD.dcs.holdGroup(name) end
 end
 
 function outposts.onDead(event)
@@ -3307,12 +3483,52 @@ function outposts.onDead(event)
   if o and outposts.status(o) == "intact" and outposts.allStaticsDead(o) then
     outposts.markDestroyed(o)
   end
+  outposts.onLoss(event)
+end
+
+function outposts.seedRoadblocks()
+  outposts.roadblocks = {}
+  local prefix = CTD.config.prefixes.roadblock
+  for _, zone in ipairs(CTD.dcs.zonesWithPrefix(prefix)) do
+    local st = roadblockState(zone.name)
+    local rb = { name = zone.name, point = zone.point, radius = zone.radius or 0, groups = {} }
+    if not st.cleared then
+      local n = math.random(cfg().roadblockMin, cfg().roadblockMax)
+      local pool = cfg().roadblockTemplates
+      for _ = 1, n do
+        local template = pool[math.random(#pool)]
+        local name = outposts.spawnOneAt(template, zone.point, zone.radius or 100, "Roadblock " .. zone.name, outposts.bannedRoadblock)
+        if name then
+          CTD.dcs.holdGroup(name)
+          rb.groups[#rb.groups + 1] = name
+        end
+      end
+      st.seeded = #rb.groups > 0
+    end
+    outposts.roadblocks[#outposts.roadblocks + 1] = rb
+  end
+  util.log("roadblocks: %d zones", #outposts.roadblocks)
+end
+
+function outposts.tickRoadblocks()
+  for _, rb in ipairs(outposts.roadblocks) do
+    local st = roadblockState(rb.name)
+    if st.seeded and not st.cleared then
+      local alive = false
+      for _, name in ipairs(rb.groups) do
+        if CTD.dcs.groupAliveCount(name) > 0 then alive = true end
+      end
+      if not alive then st.cleared = true end
+    end
+  end
 end
 
 function outposts.start()
   outposts.discover()
   outposts.applySavedState()
+  outposts.seedRoadblocks()
   CTD.events.on("dead", outposts.onDead)
+  CTD.events.on("kill", outposts.onLoss)
   CTD.every(cfg().evaluateInterval, outposts.tick, 15)
 end
 
@@ -3510,6 +3726,7 @@ function factories.updateDestroyed(f, now)
       f.repairFlight = nil
     else
       local pos = CTD.dcs.groupPosition(g)
+      -- On the ground at the ruins. A helo still in the air does not rebuild the factory.
       if pos and util.distance(pos, f.point) <= cfg().repairLandingRadius and CTD.dcs.groupLanded(g) then
         f.repairFlight = nil
         factories.repair(f)
@@ -3517,7 +3734,8 @@ function factories.updateDestroyed(f, now)
       end
     end
   elseif now >= f.nextRepairFlightAt then
-    local base = CTD.dcs.nearestZone(CTD.config.prefixes.redHeliBase, f.point)
+    local base = CTD.dcs.nearestZone(CTD.config.prefixes.redFarp, f.point)
+      or CTD.dcs.nearestZone(CTD.config.prefixes.redHeliBase, f.point)
     if base then
       f.repairFlight = CTD.dcs.spawnHeloLanding(CTD.config.templates.repairHelo, base.point, f.point, "Mi-26 " .. f.label)
       if f.repairFlight then
@@ -3607,7 +3825,8 @@ function redair.launchHavoc(target, reason)
   local key = cooldownKey(target)
   local now = CTD.dcs.now()
   if redair.areaCooldowns[key] and now < redair.areaCooldowns[key] then return nil end
-  local base = CTD.dcs.nearestZone(CTD.config.prefixes.redHeliBase, target)
+  local base = CTD.dcs.nearestZone(CTD.config.prefixes.redFarp, target)
+    or CTD.dcs.nearestZone(CTD.config.prefixes.redHeliBase, target)
   if not base then return nil end
   local g = CTD.dcs.spawnAttackHelo(CTD.config.templates.attackHelo, base.point, target, "Havoc")
   if g then
@@ -4191,7 +4410,7 @@ function livemap.snapshot()
   end
   for _, o in ipairs(CTD.outposts and CTD.outposts.list or {}) do
     table.insert(snap.outposts, withLL({
-      name = o.label, status = CTD.outposts.status(o), color = o.color, radius = CTD.config.outpost.contestedRadius,
+      name = o.label, status = CTD.outposts.status(o), color = o.color, radius = CTD.config.outpost.captureRadius,
     }, o.point))
   end
   for _, farp in ipairs(CTD.logistics.farps()) do

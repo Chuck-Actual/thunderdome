@@ -121,7 +121,21 @@ A crash, ejection, stranded crew, or disembark inside the block does not leave a
 
 Outposts, factories, red air, paratroopers, lives, map markers, convoys, and the live map each have their own module and start from `CTD.start`. Red ground units in this build spawn from templates again. They are not saved and restored as live groups. That persistence was removed with the MASH rollback.
 
-`docs/RED_SIDE.md` is a design sketch of the red zones, the reinforcement choices, and the capture hold. It is not what the server runs. `outposts.lua` and `factories.lua` stay the running behavior until that sketch is built.
+### Outposts, roadblocks, and factories
+
+`docs/RED_SIDE.md` is the sketch these rules came from. The zone sizes are whatever the host draws. The script does not resize them.
+
+A `CTD_OUTPOST_` zone holds the red statics that are the outpost. When those statics are dead, the clock starts and the nearest factory that is not captured sends one column. The column is 10 to 20 vehicles drawn from the armor, IFV, APC, AAA, and infantry templates, plus one vehicle from `CTD_TPL_RED_SAM` (the Strela). It drives on the road at 40 km/h. The clock is that same drive, at least 60 seconds. With no factory left, the clock is 15 minutes and no column spawns.
+
+The circle on the map is 5 statute miles across (`config.outpost.captureRadius` is the radius) for every coalition. Red ground inside it paints the circle red, including when blue is in there too. No red, and at least one blue, paints it blue. Nobody inside paints it yellow. When the clock ends, blue captures the outpost and the nearest area within 20 km stops taking factory convoys. Red repairs the statics and the circle comes down. Yellow leaves the outpost destroyed. Red walking in after that repairs it. Blue walking in after that does not capture it.
+
+Every other red ground unit killed inside the editor zone (not the 5-mile circle) is replaced by one vehicle from the armor, IFV, APC, AAA, artillery, or infantry templates. The replacement stays put. The count is saved on that outpost.
+
+A `CTD_ROADBLOCK_` zone seeds 4 to 10 vehicles once, from those same templates except the SAM template. A live type whose name contains Strela, Tor, or SA-15 is destroyed and rolled again. Nothing replaces a roadblock loss. When every seeded vehicle is dead, the save marks that zone cleared and later mission starts do not seed it. A restart while the vehicles are still alive seeds a new set, because those vehicles are not in the save.
+
+A destroyed factory still launches an Mi-26. The launch point is the nearest `CTD_REDFARP_` zone, and `CTD_REDHELI_` only when no red FARP is placed. The same order is used for the Mi-28. The factory is rebuilt on the tick that sees that Mi-26 on the ground within 400 m of the ruins. A helo still in the air does not rebuild it. Factory capture is unchanged: 4 blue ground units inside 500 m, applied on the next start.
+
+`CTD_AO_` garrisons and the factory's slower replacement convoys are still running beside this. They are the older front, not the outpost column.
 
 ## Do not repeat
 

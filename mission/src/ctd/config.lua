@@ -17,7 +17,9 @@ CTD.config = {
   prefixes = {
     factory = "CTD_FACTORY_",
     outpost = "CTD_OUTPOST_",
+    roadblock = "CTD_ROADBLOCK_",
     area = "CTD_AO_",
+    redFarp = "CTD_REDFARP_",
     redHeliBase = "CTD_REDHELI_",
     redAirBase = "CTD_REDAIR_",
     blueZone = "CTD_BLUEZONE_",
@@ -61,10 +63,25 @@ CTD.config = {
   },
 
   outpost = {
-    contestedRadius = 1.5 * 1852,
+    -- The circle drawn on the map. 5 statute miles across, whatever radius the editor zone has.
+    captureRadius = 2.5 * 1609.344,
     evaluateInterval = 30,
-    holdTimeMin = 600,
-    holdTimeMax = 900,
+    -- Same 40 km/h the on-road column uses in dcs.routeGroup. The hold is the drive from the factory.
+    convoyKph = 40,
+    minHold = 60,
+    -- Used when no factory is left to send the column.
+    fallbackHold = 900,
+    columnMin = 10,
+    columnMax = 20,
+    roadblockMin = 4,
+    roadblockMax = 10,
+    -- One vehicle from one of these replaces every other red loss inside the outpost zone.
+    replaceTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
+    -- Armor, soft vehicles, and AAA guns. The column adds one Strela from columnStrela.
+    columnPool = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_INF" },
+    columnStrela = "CTD_TPL_RED_SAM",
+    -- No SAM template: that group is the Strela, and a Tor placed in it must not sit on a roadblock.
+    roadblockTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
   },
 
   redAir = {

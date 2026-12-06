@@ -933,7 +933,7 @@ function logistics.blueZones()
   if CTD.outposts then
     for _, o in ipairs(CTD.outposts.list) do
       if CTD.outposts.status(o) == "captured" then
-        table.insert(zones, { name = o.name, point = o.point, radius = CTD.config.outpost.contestedRadius * 2 })
+        table.insert(zones, { name = o.name, point = o.point, radius = CTD.config.outpost.captureRadius })
       end
     end
   end

@@ -102,6 +102,17 @@ function fake.new()
     w.groups[name] = { template = template, alias = alias, pos = util.toVec2(point), alive = 4, side = side, kind = "ground" }
     return name
   end
+  function dcs.trimToOneUnit(name)
+    if w.groups[name] then w.groups[name].alive = 1 end
+  end
+  function dcs.firstUnitType(name)
+    return w.groups[name] and w.groups[name].template
+  end
+  function dcs.spawnOne(template, point, alias)
+    local name = dcs.spawnGroup(template, point, alias)
+    if name then dcs.trimToOneUnit(name) end
+    return name
+  end
   function dcs.routeGroup(name, point) if w.groups[name] then w.groups[name].routedTo = util.toVec2(point); w.groups[name].held = false end end
   function dcs.holdGroup(name) if w.groups[name] then w.groups[name].held = true end end
   function dcs.groupAliveCount(name) return w.groups[name] and w.groups[name].alive or 0 end

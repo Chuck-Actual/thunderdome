@@ -57,7 +57,7 @@ function livemap.snapshot()
   end
   for _, o in ipairs(CTD.outposts and CTD.outposts.list or {}) do
     table.insert(snap.outposts, withLL({
-      name = o.label, status = CTD.outposts.status(o), color = o.color, radius = CTD.config.outpost.contestedRadius,
+      name = o.label, status = CTD.outposts.status(o), color = o.color, radius = CTD.config.outpost.captureRadius,
     }, o.point))
   end
   for _, farp in ipairs(CTD.logistics.farps()) do

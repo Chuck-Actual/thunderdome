@@ -4,7 +4,8 @@ local function setup()
     { name = "CTD_FACTORY_IDLIB", point = { x = 0, y = 0 }, radius = 300 },
     { name = "CTD_AO_SARAQIB", point = { x = 20000, y = 0 }, radius = 3000 },
     { name = "CTD_AO_ARIHA", point = { x = 0, y = 20000 }, radius = 3000 },
-    { name = "CTD_REDHELI_ABU", point = { x = -30000, y = 0 }, radius = 300 },
+    { name = "CTD_REDFARP_ABU", point = { x = -10000, y = 0 }, radius = 300 },
+    { name = "CTD_REDHELI_ABU", point = { x = -80000, y = 0 }, radius = 300 },
   }
   w.statics.hall1 = { side = "red", point = { x = 50, y = 0 }, alive = true }
   w.statics.hall2 = { side = "red", point = { x = -50, y = 0 }, alive = true }
@@ -62,7 +63,11 @@ T.test("a Mi-26 that lands at the ruins repairs the factory", function()
   local halos = groupsWithAlias(w, "Mi-26")
   T.eq(#halos, 1)
   local halo = w.groups[halos[1]]
+  T.eq(halo.pos.x, -10000, "the Mi-26 launches from the red FARP")
   halo.pos = { x = 100, y = 0 }
+  halo.landed = false
+  w.advance(31)
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "destroyed")
   halo.landed = true
   w.advance(31)
   T.eq(CTD.factories.status(CTD.factories.list[1]), "active")

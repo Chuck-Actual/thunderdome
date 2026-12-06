@@ -182,6 +182,7 @@ function factories.updateDestroyed(f, now)
       f.repairFlight = nil
     else
       local pos = CTD.dcs.groupPosition(g)
+      -- On the ground at the ruins. A helo still in the air does not rebuild the factory.
       if pos and util.distance(pos, f.point) <= cfg().repairLandingRadius and CTD.dcs.groupLanded(g) then
         f.repairFlight = nil
         factories.repair(f)
@@ -189,7 +190,8 @@ function factories.updateDestroyed(f, now)
       end
     end
   elseif now >= f.nextRepairFlightAt then
-    local base = CTD.dcs.nearestZone(CTD.config.prefixes.redHeliBase, f.point)
+    local base = CTD.dcs.nearestZone(CTD.config.prefixes.redFarp, f.point)
+      or CTD.dcs.nearestZone(CTD.config.prefixes.redHeliBase, f.point)
     if base then
       f.repairFlight = CTD.dcs.spawnHeloLanding(CTD.config.templates.repairHelo, base.point, f.point, "Mi-26 " .. f.label)
       if f.repairFlight then

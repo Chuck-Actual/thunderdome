@@ -277,7 +277,7 @@ CTD.config = {
     holdTimeMin = 600,
     holdTimeMax = 900,
     roadblockMin = 4,
-    roadblockMax = 10,
+    roadblockMax = 12,
     -- Armor, soft vehicles, and AAA guns. No Strela and no Tor on a roadblock.
     roadblockTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
   },
@@ -1008,9 +1008,11 @@ local function spawner(template, alias)
   return dcs.spawners[key]
 end
 
-function dcs.spawnGroup(template, point, alias)
+function dcs.spawnGroup(template, point, alias, headingDeg)
   local sp = spawner(template, alias)
   if not sp then return nil end
+  -- Degrees, clockwise from north. A fresh alias gets its own spawner, so this does not leak onto the next group.
+  if headingDeg and sp.InitHeading then sp:InitHeading(headingDeg, headingDeg) end
   local g = sp:SpawnFromVec2(util.toVec2(point))
   return g and g:GetName()
 end
@@ -4316,7 +4318,56 @@ local function roadblockState(name)
   return CTD.state.roadblocks[name]
 end
 
--- The area of operation does not spawn units by itself. These zones are the red units until a factory is placed.
+-- Face the nearest blue FARP. That is the direction blue ground is driving from. 0 is north.
+local function approachDegrees(point)
+  local prefix = CTD.config.prefixes.farp
+  local best, bestDist
+  if prefix then
+    for _, zone in ipairs(CTD.dcs.zonesWithPrefix(prefix)) do
+      local d = util.distance(point, zone.point)
+      if not bestDist or d < bestDist then best, bestDist = zone, d end
+    end
+  end
+  local bearing
+  if best then
+    local from, to = util.toVec2(point), util.toVec2(best.point)
+    bearing = math.atan2(to.y - from.y, to.x - from.x)
+  else
+    bearing = -math.pi / 2
+  end
+  return math.floor((math.deg(bearing) % 360) + 0.5) % 360
+end
+
+-- One of each type first, then a second pass, so a block of 4 is four different vehicles and 12 is two of each.
+local function mixedTemplates(pool, n)
+  local bag = {}
+  for i, template in ipairs(pool) do bag[i] = template end
+  for i = #bag, 2, -1 do
+    local j = math.random(i)
+    bag[i], bag[j] = bag[j], bag[i]
+  end
+  local out = {}
+  for i = 1, n do out[i] = bag[((i - 1) % #bag) + 1] end
+  for i = #out, 2, -1 do
+    local j = math.random(i)
+    out[i], out[j] = out[j], out[i]
+  end
+  return out
+end
+
+-- The zone center is the road. Vehicles form up there, four abreast, facing blue. The circle size does not scatter them.
+local function roadblockSpot(center, facingDeg, index, count)
+  local perRank = math.min(4, count)
+  local rank = math.floor((index - 1) / perRank)
+  local slot = (index - 1) % perRank
+  local width = math.min(perRank, count - rank * perRank)
+  local facing = math.rad(facingDeg)
+  local across = facing + math.pi / 2
+  local spot = util.offset(center, across, (slot - (width - 1) / 2) * 12)
+  return util.offset(spot, facing + math.pi, rank * 18)
+end
+
+-- The area of operation does not spawn units by itself. Any CTD_ROADBLOCK_ zone, including one pasted in the editor, is a block.
 function outposts.seedRoadblocks()
   outposts.roadblocks = {}
   local prefix = CTD.config.prefixes.roadblock
@@ -4328,13 +4379,14 @@ function outposts.seedRoadblocks()
     local label = zone.name:sub(#prefix + 1)
     local rb = { name = zone.name, point = zone.point, radius = zone.radius or 0, groups = {} }
     if not st.cleared then
-      local n = math.random(cfg().roadblockMin or 4, cfg().roadblockMax or 10)
-      for _ = 1, n do
-        local template = pool[math.random(#pool)]
-        local spot = util.randomPointInCircle(zone.point, math.max(zone.radius or 100, 30) * 0.8)
-        local name = CTD.dcs.spawnGroup(template, spot, "Roadblock " .. label)
+      local n = math.random(cfg().roadblockMin or 4, cfg().roadblockMax or 12)
+      local templates = mixedTemplates(pool, n)
+      local facing = approachDegrees(zone.point)
+      for i, template in ipairs(templates) do
+        local spot = roadblockSpot(zone.point, facing, i, n)
+        -- A unique name. Reusing one alias made MOOSE hold a group that was already gone.
+        local name = CTD.dcs.spawnGroup(template, spot, string.format("Roadblock %s %d", label, i), facing)
         if name then
-          CTD.dcs.holdGroup(name)
           rb.groups[#rb.groups + 1] = name
           if CTD.dcs.drawLabel then
             CTD.dcs.drawLabel("rb-unit-" .. name, "all", spot, label .. " " .. template:gsub("^CTD_TPL_RED_", ""), 14, nil, { 1, 0.45, 0.35, 1 })

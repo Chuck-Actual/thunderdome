@@ -85,19 +85,28 @@ T.test("captured outposts stay captured after a restart", function()
   T.eq(w2.statics.container1.alive, false)
 end)
 
-T.test("a roadblock spawns 4 to 10 vehicles once and puts a label on the map", function()
+T.test("a roadblock spawns 4 to 12 mixed vehicles on the road, facing the farp", function()
   local w = T.fresh()
-  w.zones = { { name = "CTD_ROADBLOCK_Petra", point = { x = 8000, y = 0 }, radius = 200 } }
+  w.zones = {
+    { name = "CTD_FARP_Paphos", point = { x = 0, y = 0 }, radius = 250 },
+    { name = "CTD_ROADBLOCK_Petra", point = { x = 8000, y = 0 }, radius = 200 },
+  }
   CTD.outposts.seedRoadblocks()
   local names = {}
+  local types = {}
   for name, g in pairs(w.groups) do
     if g.alias:find("Roadblock") and g.alive > 0 then
       names[#names + 1] = name
-      T.ok(g.held, "the vehicle stays on the road")
+      types[g.template] = true
+      T.ok(CTD.util.distance(g.pos, { x = 8000, y = 0 }) < 50, "close to the zone center")
+      T.eq(g.heading, 180, "faces back toward the farp")
       T.ok(w.drawings["rb-unit-" .. name] ~= nil, "the vehicle has a map label")
     end
   end
-  T.ok(#names >= 4 and #names <= 10, "roadblock size " .. #names)
+  local mixed = 0
+  for _ in pairs(types) do mixed = mixed + 1 end
+  T.ok(#names >= 4 and #names <= 12, "roadblock size " .. #names)
+  T.ok(mixed >= math.min(#names, #CTD.config.outpost.roadblockTemplates), "mixed types " .. mixed)
   T.ok(w.drawings["rb-zone-CTD_ROADBLOCK_Petra"] ~= nil, "the zone is marked")
   for _, name in ipairs(names) do w.groups[name].alive = 0 end
   CTD.outposts.tickRoadblocks()

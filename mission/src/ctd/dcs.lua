@@ -325,9 +325,11 @@ local function spawner(template, alias)
   return dcs.spawners[key]
 end
 
-function dcs.spawnGroup(template, point, alias)
+function dcs.spawnGroup(template, point, alias, headingDeg)
   local sp = spawner(template, alias)
   if not sp then return nil end
+  -- Degrees, clockwise from north. A fresh alias gets its own spawner, so this does not leak onto the next group.
+  if headingDeg and sp.InitHeading then sp:InitHeading(headingDeg, headingDeg) end
   local g = sp:SpawnFromVec2(util.toVec2(point))
   return g and g:GetName()
 end

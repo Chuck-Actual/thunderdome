@@ -95,12 +95,12 @@ function fake.new()
   function dcs.groundUnitsInRadius(side, point, radius) return unitsOf(side, point, radius, true) end
   function dcs.unitsInRadius(side, point, radius) return unitsOf(side, point, radius, false) end
 
-  function dcs.spawnGroup(template, point, alias)
+  function dcs.spawnGroup(template, point, alias, headingDeg)
     if w.missingTemplates[template] then return nil end
     w.spawnCount = w.spawnCount + 1
     local name = string.format("%s#%03d", alias, w.spawnCount)
     local side = template:find("RED") and "red" or (template:find("TRUCK") and "neutral" or "blue")
-    w.groups[name] = { template = template, alias = alias, pos = util.toVec2(point), alive = 4, side = side, kind = "ground" }
+    w.groups[name] = { template = template, alias = alias, pos = util.toVec2(point), heading = headingDeg, alive = 4, side = side, kind = "ground" }
     return name
   end
   function dcs.routeGroup(name, point) if w.groups[name] then w.groups[name].routedTo = util.toVec2(point); w.groups[name].held = false end end

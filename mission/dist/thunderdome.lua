@@ -1011,9 +1011,16 @@ end
 function dcs.spawnGroup(template, point, alias, headingDeg)
   local sp = spawner(template, alias)
   if not sp then return nil end
-  -- Degrees, clockwise from north. A fresh alias gets its own spawner, so this does not leak onto the next group.
-  if headingDeg and sp.InitHeading then sp:InitHeading(headingDeg, headingDeg) end
-  local g = sp:SpawnFromVec2(util.toVec2(point))
+  -- Degrees, clockwise from north. DCS math.random rejects a range whose ends are equal, so the window is one degree.
+  if headingDeg and sp.InitHeading then
+    local heading = math.floor(headingDeg) % 360
+    if heading >= 359 then sp:InitHeading(358, 359) else sp:InitHeading(heading, heading + 1) end
+  end
+  local ok, g = pcall(function() return sp:SpawnFromVec2(util.toVec2(point)) end)
+  if not ok then
+    util.log("spawn %s failed: %s", tostring(alias), tostring(g))
+    return nil
+  end
   return g and g:GetName()
 end
 
@@ -4417,7 +4424,10 @@ function outposts.seedRoadblocks()
       st.seeded = true
       for _, name in ipairs(existing) do rb.groups[#rb.groups + 1] = name end
     elseif not st.cleared then
-      local n = math.random(cfg().roadblockMin or 4, cfg().roadblockMax or 12)
+      local lo = cfg().roadblockMin or 4
+      local hi = cfg().roadblockMax or 12
+      if lo > hi then lo, hi = hi, lo end
+      local n = lo == hi and lo or math.random(lo, hi)
       local templates = mixedTemplates(pool, n)
       local facing = approachDegrees(zone.point)
       local spots = roadblockPoints(zone.point, zone.radius, n)

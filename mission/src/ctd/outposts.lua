@@ -244,7 +244,10 @@ function outposts.seedRoadblocks()
       st.seeded = true
       for _, name in ipairs(existing) do rb.groups[#rb.groups + 1] = name end
     elseif not st.cleared then
-      local n = math.random(cfg().roadblockMin or 4, cfg().roadblockMax or 12)
+      local lo = cfg().roadblockMin or 4
+      local hi = cfg().roadblockMax or 12
+      if lo > hi then lo, hi = hi, lo end
+      local n = lo == hi and lo or math.random(lo, hi)
       local templates = mixedTemplates(pool, n)
       local facing = approachDegrees(zone.point)
       local spots = roadblockPoints(zone.point, zone.radius, n)

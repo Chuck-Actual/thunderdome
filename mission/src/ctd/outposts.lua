@@ -151,6 +151,9 @@ function outposts.onDead(event)
   if o and outposts.status(o) == "intact" and outposts.allStaticsDead(o) then
     outposts.markDestroyed(o)
   end
+  if type(event.initiatorName) == "string" and event.initiatorName:sub(1, 10) == "Roadblock " then
+    outposts.tickRoadblocks()
+  end
 end
 
 local function roadblockState(name)
@@ -274,6 +277,13 @@ function outposts.seedRoadblocks()
   util.log("roadblocks: %d zones", #outposts.roadblocks)
 end
 
+local function roadblockGrid(rb)
+  local grid = CTD.dcs.mgrsGrid and CTD.dcs.mgrsGrid(rb.point) or nil
+  if type(grid) == "string" and grid ~= "" then return grid end
+  local prefix = CTD.config.prefixes.roadblock or ""
+  return rb.name:sub(#prefix + 1)
+end
+
 function outposts.tickRoadblocks()
   for _, rb in ipairs(outposts.roadblocks or {}) do
     local st = roadblockState(rb.name)
@@ -282,7 +292,12 @@ function outposts.tickRoadblocks()
       for _, name in ipairs(rb.groups) do
         if CTD.dcs.groupAliveCount(name) > 0 then alive = true end
       end
-      if not alive then st.cleared = true end
+      if not alive then
+        st.cleared = true
+        if CTD.dcs.message then
+          CTD.dcs.message("all", string.format('Roadblock in "%s" Grid was destroyed', roadblockGrid(rb)), 20)
+        end
+      end
     end
   end
 end

@@ -325,20 +325,68 @@ local function spawner(template, alias)
   return dcs.spawners[key]
 end
 
+-- Ground groups are placed here, not through SPAWN:SpawnFromVec2. MOOSE then randomizes the
+-- template route with math.random(radius, radius) when that radius is 0, and DCS rejects the
+-- empty interval. That error stops every zone after the one that threw.
 function dcs.spawnGroup(template, point, alias, headingDeg)
-  local sp = spawner(template, alias)
-  if not sp then return nil end
-  -- Degrees, clockwise from north. DCS math.random rejects a range whose ends are equal, so the window is one degree.
-  if headingDeg and sp.InitHeading then
-    local heading = math.floor(headingDeg) % 360
-    if heading >= 359 then sp:InitHeading(358, 359) else sp:InitHeading(heading, heading + 1) end
+  local record = _DATABASE and _DATABASE.Templates and _DATABASE.Templates.Groups and _DATABASE.Templates.Groups[template]
+  local tpl = record and record.Template
+  local srcUnits = tpl and tpl.units
+  if not srcUnits or #srcUnits == 0 then
+    util.log("missing template group %s", tostring(template))
+    return nil
   end
-  local ok, g = pcall(function() return sp:SpawnFromVec2(util.toVec2(point)) end)
+  local vec = util.toVec2(point)
+  local origin = srcUnits[1]
+  local ox, oy = origin.x or 0, origin.y or 0
+  local want = nil
+  if headingDeg then want = math.rad(math.floor(headingDeg) % 360) end
+  local delta = want and (want - (origin.heading or 0)) or 0
+  local c, s = math.cos(delta), math.sin(delta)
+  dcs.spawnSerial = (dcs.spawnSerial or 0) + 1
+  local groupName = string.format("%s#%03d", alias, dcs.spawnSerial)
+  local placed = {}
+  for i, src in ipairs(srcUnits) do
+    local dx, dy = (src.x or 0) - ox, (src.y or 0) - oy
+    local rx = dx * c - dy * s
+    local ry = dx * s + dy * c
+    placed[i] = {
+      type = src.type,
+      name = string.format("%s-%02d", groupName, i),
+      skill = src.skill or "Average",
+      x = vec.x + rx,
+      y = vec.y + ry,
+      heading = (src.heading or 0) + delta,
+      playerCanDrive = false,
+      transportable = src.transportable or { randomTransportable = false },
+      payload = src.payload,
+      livery_id = src.livery_id,
+      AddPropVehicle = src.AddPropVehicle,
+    }
+  end
+  local groupData = {
+    visible = true,
+    lateActivation = false,
+    hidden = false,
+    task = tpl.task or "Ground Nothing",
+    name = groupName,
+    x = vec.x,
+    y = vec.y,
+    start_time = 0,
+    route = { points = { { x = vec.x, y = vec.y, type = "Off Road", action = "Off Road", speed = 0 } } },
+    units = placed,
+  }
+  local countryId = record.CountryID or (country and country.id and country.id.RUSSIA)
+  local category = record.CategoryID or (Group and Group.Category and Group.Category.GROUND)
+  local ok, g = pcall(coalition.addGroup, countryId, category, groupData)
   if not ok then
     util.log("spawn %s failed: %s", tostring(alias), tostring(g))
     return nil
   end
-  return g and g:GetName()
+  if g and g.getName then return g:getName() end
+  if Group and Group.getByName and Group.getByName(groupName) then return groupName end
+  util.log("spawn %s failed", tostring(alias))
+  return nil
 end
 
 local function airSpawn(template, alias, from, altitude)

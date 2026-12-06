@@ -109,13 +109,6 @@ function fake.new()
   function dcs.groupPosition(name) return w.groups[name] and w.groups[name].pos end
   function dcs.groupLanded(name) return w.groups[name] and w.groups[name].landed or false end
   function dcs.destroyGroup(name) if w.groups[name] then w.groups[name].alive = 0 end end
-  function dcs.destroyGroupsWithPrefix(prefix)
-    for name, g in pairs(w.groups) do
-      if name:sub(1, #prefix) == prefix or (type(g.alias) == "string" and g.alias:sub(1, #prefix) == prefix) then
-        g.alive = 0
-      end
-    end
-  end
   function dcs.removeObject(name)
     dcs.destroyStatic(name)
     dcs.destroyGroup(name)

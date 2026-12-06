@@ -18,7 +18,6 @@ local EXCLUDE_PREFIXES = {
   "Paratroopers",
   "Supply convoy",
   "Convoy escort",
-  "Roadblock ",
   "Mi-26 ",
   "CTD Pilot ",
   "Downed Pilot",

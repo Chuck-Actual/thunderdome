@@ -91,10 +91,8 @@ T.test("a roadblock spawns 4 to 12 mixed vehicles on the road, facing the farp",
     { name = "CTD_FARP_Paphos", point = { x = 0, y = 0 }, radius = 250 },
     { name = "CTD_ROADBLOCK_Petra", point = { x = 8000, y = 0 }, radius = 200 },
   }
-  w.groups["Roadblock leftover#001"] = { alias = "Roadblock leftover", alive = 4, template = "CTD_TPL_RED_ARMOR", pos = { x = 0, y = 0 }, side = "red" }
   CTD.outposts.seedRoadblocks()
-  T.eq(w.groups["Roadblock leftover#001"].alive, 0, "a saved roadblock is removed before the new set")
-  T.ok(CTD.world.excluded("Roadblock 1 1"), "roadblocks stay out of the campaign file")
+  T.ok(not CTD.world.excluded("Roadblock Petra 1"), "the hook saves a roadblock with the other ground units")
   local names = {}
   local types = {}
   local farthest = 0
@@ -115,6 +113,15 @@ T.test("a roadblock spawns 4 to 12 mixed vehicles on the road, facing the farp",
   T.ok(#names >= 4 and #names <= 12, "roadblock size " .. #names)
   T.ok(mixed >= math.min(#names, #CTD.config.outpost.roadblockTemplates), "mixed types " .. mixed)
   T.ok(w.drawings["rb-zone-CTD_ROADBLOCK_Petra"] ~= nil, "the zone is marked")
+  local survivors = {}
+  for i, name in ipairs(names) do
+    if i > 1 then
+      local g = w.groups[name]
+      survivors[#survivors + 1] = { name = name, kind = "vehicle", x = g.pos.x, y = g.pos.y }
+    end
+  end
+  local plan = CTD.world.plan({ baseline = {}, objects = survivors }, {})
+  T.eq(#plan.spawn, #names - 1, "a killed roadblock stays out of the save")
   for _, name in ipairs(names) do w.groups[name].alive = 0 end
   CTD.outposts.tickRoadblocks()
   T.ok(CTD.state.roadblocks.CTD_ROADBLOCK_Petra.cleared)
@@ -127,4 +134,28 @@ T.test("a roadblock spawns 4 to 12 mixed vehicles on the road, facing the farp",
   local again = 0
   for _, g in pairs(w2.groups) do if g.alive > 0 then again = again + 1 end end
   T.eq(again, 0, "a cleared roadblock stays empty")
+end)
+
+T.test("a second launch does not roll a new roadblock", function()
+  local w = T.fresh()
+  w.zones = {
+    { name = "CTD_FARP_Paphos", point = { x = 0, y = 0 }, radius = 250 },
+    { name = "CTD_ROADBLOCK_Petra", point = { x = 8000, y = 0 }, radius = 200 },
+  }
+  CTD.outposts.seedRoadblocks()
+  local first = {}
+  for name, g in pairs(w.groups) do
+    if g.alive > 0 then first[#first + 1] = { name = name, kind = "vehicle", x = g.pos.x, y = g.pos.y } end
+  end
+  local saved = CTD.util.serialize(CTD.state)
+  local w2 = T.fresh()
+  w2.zones = w.zones
+  w2.files["save/campaign.lua"] = saved
+  CTD.persistence.load()
+  CTD.outposts.seedRoadblocks()
+  local spawned = 0
+  for _, g in pairs(w2.groups) do if g.alive > 0 then spawned = spawned + 1 end end
+  T.eq(spawned, 0, "the saved block is not rolled again")
+  local plan = CTD.world.plan({ baseline = {}, objects = first }, {})
+  T.eq(#plan.spawn, #first, "the hook puts the same vehicles back")
 end)

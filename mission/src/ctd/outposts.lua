@@ -233,12 +233,17 @@ function outposts.seedRoadblocks()
   if not prefix then return end
   local pool = cfg().roadblockTemplates
   if not pool or #pool == 0 then return end
-  if CTD.dcs.destroyGroupsWithPrefix then CTD.dcs.destroyGroupsWithPrefix("Roadblock ") end
   for _, zone in ipairs(CTD.dcs.zonesWithPrefix(prefix)) do
     local st = roadblockState(zone.name)
     local label = zone.name:sub(#prefix + 1)
     local rb = { name = zone.name, point = zone.point, radius = zone.radius or 0, groups = {} }
-    if not st.cleared then
+    local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix("Roadblock " .. label .. " ") or {}
+    -- The first roll is the block. After that the hook's unit snapshot is the list, including which vehicles are gone.
+    if st.cleared or st.persistent or #existing > 0 then
+      st.persistent = true
+      st.seeded = true
+      for _, name in ipairs(existing) do rb.groups[#rb.groups + 1] = name end
+    elseif not st.cleared then
       local n = math.random(cfg().roadblockMin or 4, cfg().roadblockMax or 12)
       local templates = mixedTemplates(pool, n)
       local facing = approachDegrees(zone.point)
@@ -255,10 +260,11 @@ function outposts.seedRoadblocks()
         end
       end
       st.seeded = #rb.groups > 0
-      if st.seeded and CTD.dcs.drawCircle then
-        CTD.dcs.drawCircle("rb-zone-" .. zone.name, "all", zone.point, zone.radius or 200,
-          { 1, 0, 0, 1 }, { 1, 0, 0, 0.25 }, "Roadblock " .. label)
-      end
+      st.persistent = st.seeded
+    end
+    if CTD.dcs.drawCircle then
+      CTD.dcs.drawCircle("rb-zone-" .. zone.name, "all", zone.point, zone.radius or 200,
+        { 1, 0, 0, 1 }, { 1, 0, 0, 0.25 }, "Roadblock " .. label)
     end
     outposts.roadblocks[#outposts.roadblocks + 1] = rb
   end
@@ -268,7 +274,7 @@ end
 function outposts.tickRoadblocks()
   for _, rb in ipairs(outposts.roadblocks or {}) do
     local st = roadblockState(rb.name)
-    if st.seeded and not st.cleared then
+    if st.seeded and not st.cleared and #rb.groups > 0 then
       local alive = false
       for _, name in ipairs(rb.groups) do
         if CTD.dcs.groupAliveCount(name) > 0 then alive = true end

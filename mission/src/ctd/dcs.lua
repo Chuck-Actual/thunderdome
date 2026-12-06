@@ -382,15 +382,18 @@ function dcs.destroyGroup(groupName)
   if g and g:isExist() then g:destroy() end
 end
 
--- The campaign file can still hold a roadblock from an older save. The seeder is the only copy that should exist.
-function dcs.destroyGroupsWithPrefix(prefix)
-  if type(prefix) ~= "string" or prefix == "" or not coalition or not coalition.getGroups then return end
+function dcs.groupNamesWithPrefix(prefix)
+  local out = {}
+  if type(prefix) ~= "string" or prefix == "" or not coalition or not coalition.getGroups then return out end
   for _, sideId in ipairs({ 0, 1, 2 }) do
     for _, g in ipairs(coalition.getGroups(sideId, Group.Category.GROUND) or {}) do
       local name = g.getName and g:getName()
-      if type(name) == "string" and name:sub(1, #prefix) == prefix and g:isExist() then g:destroy() end
+      if type(name) == "string" and name:sub(1, #prefix) == prefix and g:isExist() then
+        out[#out + 1] = name
+      end
     end
   end
+  return out
 end
 
 -- A built outpost is the CTLD group (unit type "outpost"), not a static tent.

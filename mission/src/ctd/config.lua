@@ -17,6 +17,7 @@ CTD.config = {
   prefixes = {
     factory = "CTD_FACTORY_",
     outpost = "CTD_OUTPOST_",
+    roadblock = "CTD_ROADBLOCK_",
     area = "CTD_AO_",
     redHeliBase = "CTD_REDHELI_",
     redAirBase = "CTD_REDAIR_",
@@ -65,6 +66,10 @@ CTD.config = {
     evaluateInterval = 30,
     holdTimeMin = 600,
     holdTimeMax = 900,
+    roadblockMin = 4,
+    roadblockMax = 10,
+    -- Armor, soft vehicles, and AAA guns. No Strela and no Tor on a roadblock.
+    roadblockTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
   },
 
   redAir = {

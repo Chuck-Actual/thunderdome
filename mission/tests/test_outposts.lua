@@ -84,3 +84,31 @@ T.test("captured outposts stay captured after a restart", function()
   T.eq(CTD.outposts.status(CTD.outposts.list[1]), "captured")
   T.eq(w2.statics.container1.alive, false)
 end)
+
+T.test("a roadblock spawns 4 to 10 vehicles once and puts a label on the map", function()
+  local w = T.fresh()
+  w.zones = { { name = "CTD_ROADBLOCK_Petra", point = { x = 8000, y = 0 }, radius = 200 } }
+  CTD.outposts.seedRoadblocks()
+  local names = {}
+  for name, g in pairs(w.groups) do
+    if g.alias:find("Roadblock") and g.alive > 0 then
+      names[#names + 1] = name
+      T.ok(g.held, "the vehicle stays on the road")
+      T.ok(w.drawings["rb-unit-" .. name] ~= nil, "the vehicle has a map label")
+    end
+  end
+  T.ok(#names >= 4 and #names <= 10, "roadblock size " .. #names)
+  T.ok(w.drawings["rb-zone-CTD_ROADBLOCK_Petra"] ~= nil, "the zone is marked")
+  for _, name in ipairs(names) do w.groups[name].alive = 0 end
+  CTD.outposts.tickRoadblocks()
+  T.ok(CTD.state.roadblocks.CTD_ROADBLOCK_Petra.cleared)
+  local saved = CTD.util.serialize(CTD.state)
+  local w2 = T.fresh()
+  w2.zones = w.zones
+  w2.files["save/campaign.lua"] = saved
+  CTD.persistence.load()
+  CTD.outposts.seedRoadblocks()
+  local again = 0
+  for _, g in pairs(w2.groups) do if g.alive > 0 then again = again + 1 end end
+  T.eq(again, 0, "a cleared roadblock stays empty")
+end)

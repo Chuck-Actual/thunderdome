@@ -153,11 +153,68 @@ function outposts.onDead(event)
   end
 end
 
+local function roadblockState(name)
+  CTD.state.roadblocks = CTD.state.roadblocks or {}
+  CTD.state.roadblocks[name] = CTD.state.roadblocks[name] or {}
+  return CTD.state.roadblocks[name]
+end
+
+-- The area of operation does not spawn units by itself. These zones are the red units until a factory is placed.
+function outposts.seedRoadblocks()
+  outposts.roadblocks = {}
+  local prefix = CTD.config.prefixes.roadblock
+  if not prefix then return end
+  local pool = cfg().roadblockTemplates
+  if not pool or #pool == 0 then return end
+  for _, zone in ipairs(CTD.dcs.zonesWithPrefix(prefix)) do
+    local st = roadblockState(zone.name)
+    local label = zone.name:sub(#prefix + 1)
+    local rb = { name = zone.name, point = zone.point, radius = zone.radius or 0, groups = {} }
+    if not st.cleared then
+      local n = math.random(cfg().roadblockMin or 4, cfg().roadblockMax or 10)
+      for _ = 1, n do
+        local template = pool[math.random(#pool)]
+        local spot = util.randomPointInCircle(zone.point, math.max(zone.radius or 100, 30) * 0.8)
+        local name = CTD.dcs.spawnGroup(template, spot, "Roadblock " .. label)
+        if name then
+          CTD.dcs.holdGroup(name)
+          rb.groups[#rb.groups + 1] = name
+          if CTD.dcs.drawLabel then
+            CTD.dcs.drawLabel("rb-unit-" .. name, "all", spot, label .. " " .. template:gsub("^CTD_TPL_RED_", ""), 14, nil, { 1, 0.45, 0.35, 1 })
+          end
+        end
+      end
+      st.seeded = #rb.groups > 0
+      if st.seeded and CTD.dcs.drawCircle then
+        CTD.dcs.drawCircle("rb-zone-" .. zone.name, "all", zone.point, zone.radius or 200,
+          { 1, 0, 0, 1 }, { 1, 0, 0, 0.25 }, "Roadblock " .. label)
+      end
+    end
+    outposts.roadblocks[#outposts.roadblocks + 1] = rb
+  end
+  util.log("roadblocks: %d zones", #outposts.roadblocks)
+end
+
+function outposts.tickRoadblocks()
+  for _, rb in ipairs(outposts.roadblocks or {}) do
+    local st = roadblockState(rb.name)
+    if st.seeded and not st.cleared then
+      local alive = false
+      for _, name in ipairs(rb.groups) do
+        if CTD.dcs.groupAliveCount(name) > 0 then alive = true end
+      end
+      if not alive then st.cleared = true end
+    end
+  end
+end
+
 function outposts.start()
   outposts.discover()
   outposts.applySavedState()
+  outposts.seedRoadblocks()
   CTD.events.on("dead", outposts.onDead)
   CTD.every(cfg().evaluateInterval, outposts.tick, 15)
+  CTD.every(cfg().evaluateInterval, outposts.tickRoadblocks, 20)
 end
 
 return outposts

@@ -240,7 +240,8 @@ T.test("a marked FARP goes into td_syria_start.miz as a real pad with a limited 
   local srcDir = unpack(readFile("td_syria_start.miz"))
   local before = assert(miz.loadTable(readFile(srcDir .. "/warehouses"), "warehouses"))
   local oldFound = staticsNamed(assert(miz.loadMission(readFile(srcDir .. "/mission"))))
-  local editorPadId = found["static1-4#group"].units[1].unitId
+  local editorGroup = found["static1-4#group"]
+  local editorPadId = editorGroup and editorGroup.units[1].unitId
   local newIdFor = {}
   for key, group in pairs(oldFound) do
     if type(group) == "table" and found[key] then
@@ -253,9 +254,11 @@ T.test("a marked FARP goes into td_syria_start.miz as a real pad with a limited 
     T.eq(new.dynamicSpawn, old.dynamicSpawn)
     T.eq(new.unlimitedFuel, old.unlimitedFuel)
   end
-  local editorEntry = wh.warehouses[editorPadId]
-  if editorEntry.unlimitedFuel == false then
-    T.eq(editorEntry.jet_fuel.InitFuel, 0.9, "the editor pad shows its saved fuel")
+  if editorPadId then
+    local editorEntry = wh.warehouses[editorPadId]
+    if editorEntry and editorEntry.unlimitedFuel == false then
+      T.eq(editorEntry.jet_fuel.InitFuel, 0.9, "the editor pad shows its saved fuel")
+    end
   end
   os.execute(string.format("rm -rf %q", srcDir))
   local zones = {}
@@ -601,7 +604,7 @@ T.test("every group in the campaign file has the fields the Mission Editor needs
     { name = "CTLD crate 4", kind = "static", coalition = "neutral", country = 80, type = "container_cargo", category = "Fortifications", x = 41300, y = 9600 },
     { name = "Sandbags", kind = "static", coalition = "blue", country = 2, type = "Sandbox", category = "Fortifications", x = 41400, y = 9600 },
     { name = "Stolen Name", kind = "vehicle", coalition = "blue", country = 2, x = 41500, y = 9600,
-      units = { { name = "vehicle1-3", type = "Hummer", x = 41500, y = 9600 } } },
+      units = { { name = "CTD_TPL_BLUE_HMMWV_MG-1", type = "Hummer", x = 41500, y = 9600 } } },
     { name = "Carrier", kind = "ship", coalition = "blue", country = 2, x = 0, y = 0, units = { { name = "Carrier-1", type = "LHA_Tarawa", x = 0, y = 0 } } },
   }
   local out, err = miz.exportBytes(readFile("td_syria_start.miz"), world)

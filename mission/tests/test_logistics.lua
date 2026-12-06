@@ -423,6 +423,36 @@ T.test("the load circle sits on the FARP tent, not the pad", function()
   T.eq(points[1].y, farp.y - 70)
 end)
 
+T.test("a repair kit tent cannot take the load circle from a real FARP tent", function()
+  local w = setup()
+  dofile("src/ctd/ctld.lua")
+  local farp = CTD.state.farps.CTD_FARP_ALPHA
+  w.statics["FARP MUSTANG Tent"] = { alive = true, point = { x = farp.x, y = farp.y - 70 }, typeName = "FARP Tent" }
+  w.statics["CTD_TPL_BLUE_UHREPAIR_KIT-1"] = { alive = true, point = { x = farp.x + 40, y = farp.y }, typeName = "FARP Tent" }
+  w.statics["MASH 01 tent"] = { alive = true, point = { x = farp.x, y = farp.y + 30 }, typeName = "Tent04", display = "M92_Tent04" }
+  w.statics.fuel = { alive = true, point = { x = farp.x + 75, y = farp.y }, typeName = "FARP Fuel Depot" }
+  local points, atTent = CTD.ctld.tentPoints(farp)
+  T.eq(atTent, true)
+  T.eq(#points, 1)
+  T.eq(points[1].y, farp.y - 70)
+  T.eq(CTD.ctld.zoneRadius(farp), 150)
+  T.eq(CTD.ctld.zoneRadius(CTD.state.farps["LC Bassel"]), 500)
+  w.statics["FARP MUSTANG Tent"].alive = false
+  points, atTent = CTD.ctld.tentPoints(farp)
+  T.eq(atTent, false)
+  T.eq(points[1].x, farp.x)
+  T.eq(points[1].y, farp.y)
+  w.statics["FARP MUSTANG Tent"].alive = true
+  CTD.state.farps["FARP MUSTANG"] = { name = "FARP MUSTANG", label = "FARP MUSTANG", x = 90000, y = 0, built = true }
+  CTD.logistics.hideRepairKit()
+  T.ok(w.statics["FARP MUSTANG Tent"].alive)
+  T.ok(w.statics["MASH 01 tent"].alive)
+  T.ok(w.statics.fuel.alive)
+  T.ok(not w.statics["CTD_TPL_BLUE_UHREPAIR_KIT-1"].alive)
+  T.eq(CTD.state.farps["FARP MUSTANG"].label, "FARP MUSTANG")
+  T.ok(not CTD.world.excluded("CTD_TPL_BLUE_UHREPAIR_KIT#001"))
+end)
+
 T.test("Return crates to tent is on the CTLD menu", function()
   T.fresh()
   dofile("src/ctd/ctld.lua")

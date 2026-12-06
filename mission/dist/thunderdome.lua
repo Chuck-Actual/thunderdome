@@ -5608,6 +5608,7 @@ function ctld.buildPoint(unit)
 end
 
 local function isLogisticsTent(static)
+  if CTD.logistics and CTD.logistics.isRepairKit and CTD.logistics.isRepairKit(static.name) then return false end
   local name = string.lower(static.name or "")
   local kind = string.lower((static.typeName or "") .. " " .. (static.display or ""))
   -- The pad, fuel depot, and ammo dump all contain "farp". Only the tent should own the load circle.

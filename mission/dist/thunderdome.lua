@@ -1065,6 +1065,17 @@ function dcs.destroyGroup(groupName)
   if g and g:isExist() then g:destroy() end
 end
 
+-- The campaign file can still hold a roadblock from an older save. The seeder is the only copy that should exist.
+function dcs.destroyGroupsWithPrefix(prefix)
+  if type(prefix) ~= "string" or prefix == "" or not coalition or not coalition.getGroups then return end
+  for _, sideId in ipairs({ 0, 1, 2 }) do
+    for _, g in ipairs(coalition.getGroups(sideId, Group.Category.GROUND) or {}) do
+      local name = g.getName and g:getName()
+      if type(name) == "string" and name:sub(1, #prefix) == prefix and g:isExist() then g:destroy() end
+    end
+  end
+end
+
 -- A built outpost is the CTLD group (unit type "outpost"), not a static tent.
 -- The unit name often ends in #001 while the group name is the part before that.
 function dcs.removeObject(name)
@@ -1864,6 +1875,7 @@ local EXCLUDE_PREFIXES = {
   "Paratroopers",
   "Supply convoy",
   "Convoy escort",
+  "Roadblock ",
   "Mi-26 ",
   "CTD Pilot ",
   "Downed Pilot",
@@ -4355,16 +4367,34 @@ local function mixedTemplates(pool, n)
   return out
 end
 
--- The zone center is the road. Vehicles form up there, four abreast, facing blue. The circle size does not scatter them.
-local function roadblockSpot(center, facingDeg, index, count)
-  local perRank = math.min(4, count)
-  local rank = math.floor((index - 1) / perRank)
-  local slot = (index - 1) % perRank
-  local width = math.min(perRank, count - rank * perRank)
-  local facing = math.rad(facingDeg)
-  local across = facing + math.pi / 2
-  local spot = util.offset(center, across, (slot - (width - 1) / 2) * 12)
-  return util.offset(spot, facing + math.pi, rank * 18)
+-- Points spread across the circle the editor drew. A larger zone puts the vehicles farther apart.
+local function roadblockPoints(center, radius, n)
+  radius = math.max(tonumber(radius) or 0, 40)
+  local reach = radius * 0.92
+  local spacing = math.max(25, radius * math.sqrt(math.pi / math.max(n, 1)) * 0.75)
+  local points = {}
+  local function farEnough(spot, gap)
+    for _, p in ipairs(points) do
+      if util.distance(spot, p) < gap then return false end
+    end
+    return true
+  end
+  local gap = spacing
+  local guard = 0
+  while #points < n and guard < 8 do
+    guard = guard + 1
+    local tries = 0
+    while #points < n and tries < n * 50 do
+      tries = tries + 1
+      local spot = util.randomPointInCircle(center, reach)
+      if farEnough(spot, gap) then points[#points + 1] = spot end
+    end
+    gap = gap * 0.65
+  end
+  while #points < n do
+    points[#points + 1] = util.randomPointInCircle(center, reach)
+  end
+  return points
 end
 
 -- The area of operation does not spawn units by itself. Any CTD_ROADBLOCK_ zone, including one pasted in the editor, is a block.
@@ -4374,6 +4404,7 @@ function outposts.seedRoadblocks()
   if not prefix then return end
   local pool = cfg().roadblockTemplates
   if not pool or #pool == 0 then return end
+  if CTD.dcs.destroyGroupsWithPrefix then CTD.dcs.destroyGroupsWithPrefix("Roadblock ") end
   for _, zone in ipairs(CTD.dcs.zonesWithPrefix(prefix)) do
     local st = roadblockState(zone.name)
     local label = zone.name:sub(#prefix + 1)
@@ -4382,8 +4413,9 @@ function outposts.seedRoadblocks()
       local n = math.random(cfg().roadblockMin or 4, cfg().roadblockMax or 12)
       local templates = mixedTemplates(pool, n)
       local facing = approachDegrees(zone.point)
+      local spots = roadblockPoints(zone.point, zone.radius, n)
       for i, template in ipairs(templates) do
-        local spot = roadblockSpot(zone.point, facing, i, n)
+        local spot = spots[i]
         -- A unique name. Reusing one alias made MOOSE hold a group that was already gone.
         local name = CTD.dcs.spawnGroup(template, spot, string.format("Roadblock %s %d", label, i), facing)
         if name then

@@ -91,18 +91,25 @@ T.test("a roadblock spawns 4 to 12 mixed vehicles on the road, facing the farp",
     { name = "CTD_FARP_Paphos", point = { x = 0, y = 0 }, radius = 250 },
     { name = "CTD_ROADBLOCK_Petra", point = { x = 8000, y = 0 }, radius = 200 },
   }
+  w.groups["Roadblock leftover#001"] = { alias = "Roadblock leftover", alive = 4, template = "CTD_TPL_RED_ARMOR", pos = { x = 0, y = 0 }, side = "red" }
   CTD.outposts.seedRoadblocks()
+  T.eq(w.groups["Roadblock leftover#001"].alive, 0, "a saved roadblock is removed before the new set")
+  T.ok(CTD.world.excluded("Roadblock 1 1"), "roadblocks stay out of the campaign file")
   local names = {}
   local types = {}
+  local farthest = 0
   for name, g in pairs(w.groups) do
     if g.alias:find("Roadblock") and g.alive > 0 then
       names[#names + 1] = name
       types[g.template] = true
-      T.ok(CTD.util.distance(g.pos, { x = 8000, y = 0 }) < 50, "close to the zone center")
+      local d = CTD.util.distance(g.pos, { x = 8000, y = 0 })
+      if d > farthest then farthest = d end
+      T.ok(d <= 200, "inside the zone")
       T.eq(g.heading, 180, "faces back toward the farp")
       T.ok(w.drawings["rb-unit-" .. name] ~= nil, "the vehicle has a map label")
     end
   end
+  T.ok(farthest > 40, "spread across the zone " .. farthest)
   local mixed = 0
   for _ in pairs(types) do mixed = mixed + 1 end
   T.ok(#names >= 4 and #names <= 12, "roadblock size " .. #names)

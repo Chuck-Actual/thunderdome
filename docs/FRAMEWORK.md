@@ -121,6 +121,8 @@ A crash, ejection, stranded crew, or disembark inside the block does not leave a
 
 Outposts, factories, red air, paratroopers, lives, map markers, convoys, and the live map each have their own module and start from `CTD.start`. Red ground units in this build spawn from templates again. They are not saved and restored as live groups. That persistence was removed with the MASH rollback.
 
+`docs/RED_SIDE.md` is a design sketch of the red zones, the reinforcement choices, and the capture hold. It is not what the server runs. `outposts.lua` and `factories.lua` stay the running behavior until that sketch is built.
+
 ## Do not repeat
 
 - Do not rebuild a FARP with `coalition.addGroup`. The dynamic-spawn list uses `coalition.addStaticObject` with `dynamicSpawn = true`, or the pad already saved in the mission.

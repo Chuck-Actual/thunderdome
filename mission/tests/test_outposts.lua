@@ -182,8 +182,10 @@ T.test("an empty outpost zone is filled once and a placed outpost is left alone"
   w.zones = { { name = "CTD_OUTPOST_1", point = { x = 0, y = 0 }, radius = 3000 } }
   CTD.outposts.start()
   local o = CTD.outposts.list[1]
-  T.eq(#o.statics, 3)
-  T.ok(w.statics["Red outpost 1 hall 1"].alive)
+  T.eq(#o.statics, 1)
+  T.eq(o.statics[1].kind, "unit")
+  T.eq(w.groups["Red outpost 1"].template, "outpost")
+  T.ok(w.groups["Red outpost 1"].alive > 0)
   local n, tor = 0, 0
   for _, g in pairs(w.groups) do
     if g.alias:find("Red outpost 1 #", 1, true) and g.alive > 0 then

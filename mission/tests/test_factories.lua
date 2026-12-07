@@ -150,7 +150,7 @@ T.test("an empty factory zone is filled once with a hall, a Tor, and two Strelas
   local f = CTD.factories.list[1]
   T.eq(#f.statics, 1)
   T.ok(w.statics["Red factory 1 hall"].alive)
-  T.eq(w.statics["Red factory 1 hall"].type, "Workshop A")
+  T.eq(w.statics["Red factory 1 hall"].type, "Hangar A")
   local n, tor, sam = 0, 0, 0
   for _, g in pairs(w.groups) do
     if g.alias:find("Red factory 1 #", 1, true) and g.alive > 0 then
@@ -175,4 +175,43 @@ end)
 T.test("a factory that already has a building is left as it was placed", function()
   local w = setup()
   T.eq(#groupsWithAlias(w, "Red factory"), 0)
+end)
+
+T.test("a factory marked destroyed before its hangar existed is filled on the next start", function()
+  local w = T.fresh()
+  w.zones = { { name = "CTD_FACTORY_1", point = { x = 0, y = 0 }, radius = 3000 } }
+  CTD.state.factories.CTD_FACTORY_1 = { status = "destroyed", seeded = true }
+  CTD.factories.start()
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "active")
+  T.ok(w.statics["Red factory 1 hall"].alive)
+  T.eq(w.statics["Red factory 1 hall"].type, "Hangar A")
+end)
+
+T.test("relief vehicles are spaced and the next start removes them", function()
+  local w = T.fresh()
+  w.zones = {
+    { name = "CTD_FACTORY_1", point = { x = 0, y = 0 }, radius = 3000 },
+    { name = "CTD_OUTPOST_1", point = { x = 20000, y = 0 }, radius = 3000 },
+  }
+  w.statics["Red factory 1 hall"] = { side = "red", point = { x = 0, y = 0 }, alive = true, type = "Hangar A" }
+  CTD.factories.start()
+  local o = { name = "CTD_OUTPOST_1", label = "1", point = { x = 20000, y = 0 } }
+  local n = CTD.factories.reliefColumn(o)
+  T.ok(n >= 10, "column " .. n)
+  local xs = {}
+  for _, g in pairs(w.groups) do
+    if g.alias:find("Relief 1", 1, true) and g.alive > 0 then xs[#xs + 1] = g.pos.x end
+  end
+  table.sort(xs)
+  T.ok(#xs >= 2)
+  for i = 2, #xs do
+    T.ok(xs[i] - xs[i - 1] >= 100, "gap " .. (xs[i] - xs[i - 1]))
+  end
+  T.ok(CTD.world.excluded("Relief 1 1#001"))
+  CTD.factories.start()
+  local left = 0
+  for _, g in pairs(w.groups) do
+    if g.alias:find("Relief", 1, true) and g.alive > 0 then left = left + 1 end
+  end
+  T.eq(left, 0)
 end)

@@ -61,7 +61,9 @@ CTD.config = {
     seedVehicles = 16,
     seedRadius = 600,
     seedKeepout = 80,
-    hallType = "Workshop A",
+    -- Mission Editor name "Earth in bunkered hangar". The type id is Hangar A, shape angar_a.
+    hallType = "Hangar A",
+    hallShape = "angar_a",
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.
     seedTor = "CTD_TPL_RED_TOR",
     seedSam = "CTD_TPL_RED_SAM",
@@ -77,12 +79,11 @@ CTD.config = {
     evaluateInterval = 30,
     -- The circle is up for this long after the outpost is destroyed. The color at the end decides it.
     holdSeconds = 600,
-    -- An empty CTD_OUTPOST_ zone gets three buildings and this many vehicles around the center.
+    -- An empty CTD_OUTPOST_ zone gets one road outpost, the same unit type the blue outpost uses.
     seedVehicles = 8,
-    seedStatics = 3,
     seedRadius = 500,
     seedKeepout = 130,
-    staticType = ".Command Center",
+    structureType = "outpost",
     roadblockMin = 4,
     roadblockMax = 12,
     -- Armor, soft vehicles, and AAA guns. No Strela and no Tor on a roadblock.

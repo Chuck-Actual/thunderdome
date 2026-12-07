@@ -76,6 +76,21 @@ function fake.new()
   function dcs.isStaticAlive(name) return w.statics[name] ~= nil and w.statics[name].alive end
   function dcs.respawnStatic(info) w.statics[info.name].alive = true end
   function dcs.destroyStatic(name) if w.statics[name] then w.statics[name].alive = false end end
+  function dcs.spawnGround(name, typeName, point, side)
+    w.groups[name] = { template = typeName, alias = name, pos = util.toVec2(point), alive = 1, side = side or "red", kind = "ground" }
+    return name
+  end
+  function dcs.unitExists(name)
+    local g = w.groups[name]
+    return g ~= nil and (g.alive or 0) > 0
+  end
+  function dcs.groupNamesWithPrefix(prefix)
+    local out = {}
+    for name, g in pairs(w.groups) do
+      if type(name) == "string" and name:sub(1, #prefix) == prefix and (g.alive or 0) > 0 then out[#out + 1] = name end
+    end
+    return out
+  end
   function dcs.spawnStatic(name, typeName, point)
     local vec = util.toVec2(point)
     w.statics[name] = { side = "red", point = vec, alive = true, type = typeName }

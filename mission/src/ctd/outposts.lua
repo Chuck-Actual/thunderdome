@@ -37,6 +37,7 @@ function outposts.discover()
     }
     table.insert(outposts.list, o)
     for _, s in ipairs(o.statics) do outposts.staticOwner[s.name] = o end
+    outposts.noteBuilt(o)
   end
   util.log("outposts: %d red outposts", #outposts.list)
 end
@@ -77,12 +78,39 @@ function outposts.areaCaptured(area)
   return owner and outposts.status(owner) == "captured" or false
 end
 
-function outposts.allStaticsDead(o)
-  if #o.statics == 0 then return false end
-  for _, s in ipairs(o.statics) do
-    if CTD.dcs.isStaticAlive(s.name) then return false end
+function outposts.structureAlive(s)
+  if not s then return false end
+  if s.kind == "unit" then
+    if CTD.dcs.unitExists and CTD.dcs.unitExists(s.name) then return true end
+    return CTD.dcs.groupAliveCount and CTD.dcs.groupAliveCount(s.name) > 0
   end
-  return true
+  return CTD.dcs.isStaticAlive(s.name)
+end
+
+function outposts.noteBuilt(o)
+  for _, s in ipairs(o.statics or {}) do
+    if outposts.structureAlive(s) then
+      outpostState(o.name).built = true
+      return true
+    end
+  end
+  local uname = "Red outpost " .. o.label
+  if CTD.dcs.unitExists and CTD.dcs.unitExists(uname) then
+    outpostState(o.name).built = true
+    return true
+  end
+  if CTD.dcs.groupAliveCount and CTD.dcs.groupAliveCount(uname) > 0 then
+    outpostState(o.name).built = true
+    return true
+  end
+  return false
+end
+
+-- A building that never appeared does not start the capture clock.
+function outposts.allStaticsDead(o)
+  if outposts.noteBuilt(o) then return false end
+  if #o.statics == 0 then return false end
+  return outpostState(o.name).built == true
 end
 
 function outposts.setColor(o, color)
@@ -121,7 +149,13 @@ function outposts.rebuild(o)
   st.status = "intact"
   o.color = nil
   o.timerEndsAt = nil
-  for _, s in ipairs(o.statics) do CTD.dcs.respawnStatic(s) end
+  for _, s in ipairs(o.statics) do
+    if s.kind == "unit" and CTD.dcs.spawnGround then
+      CTD.dcs.spawnGround(s.name, s.typeName or "outpost", s.point or o.point, "red")
+    else
+      CTD.dcs.respawnStatic(s)
+    end
+  end
   CTD.dcs.removeDrawing("outpost-" .. o.name)
   CTD.dcs.message("all", string.format("REDFOR has rebuilt outpost %s.", o.label), 15)
 end
@@ -331,44 +365,37 @@ end
 
 function outposts.seed()
   local pool = cfg().roadblockTemplates
-  if not pool or #pool == 0 or not CTD.dcs.spawnStatic or not CTD.dcs.spawnGroup then return end
+  if not pool or #pool == 0 or not CTD.dcs.spawnGround or not CTD.dcs.spawnGroup then return end
   local n = cfg().seedVehicles or 8
-  local halls = cfg().seedStatics or 3
   local reach = cfg().seedRadius or 500
   local keepout = cfg().seedKeepout or 130
   for _, o in ipairs(outposts.list) do
     local st = outpostState(o.name)
-    if outposts.status(o) == "intact" and #o.statics == 0 and not st.seeded then
+    if outposts.status(o) == "intact" and not outposts.noteBuilt(o) then
       local prefix = "Red outpost " .. o.label .. " #"
       local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(prefix) or {}
-      if #existing > 0 then
-        st.seeded = true
+      local uname = "Red outpost " .. o.label
+      local info = CTD.dcs.spawnGround and CTD.dcs.spawnGround(uname, cfg().structureType or "outpost", o.point, "red")
+      if not info then
+        util.log("outpost %s road outpost did not spawn", o.label)
       else
-        local statics = {}
-        for i = 1, halls do
-          local spot = i == 1 and o.point or util.offset(o.point, (i - 2) * (math.pi / 2), 80)
-          local info = CTD.dcs.spawnStatic(string.format("Red outpost %s hall %d", o.label, i), cfg().staticType or ".Command Center", spot, 0)
-          if info then
-            statics[#statics + 1] = info
-            outposts.staticOwner[info.name] = o
-          end
-        end
-        if #statics == 0 then
-          util.log("outpost %s buildings did not spawn", o.label)
-        else
+        o.statics = { { name = uname, kind = "unit", typeName = cfg().structureType or "outpost", point = o.point } }
+        outposts.staticOwner[uname] = o
+        st.built = true
+        st.seeded = true
+        local spawned = #existing
+        if #existing == 0 then
           local facing = approachDegrees(o.point)
           local zoneReach = math.min(reach, math.max(o.radius or reach, keepout + 40))
           local spots = clusterPoints(o.point, zoneReach, n, keepout)
-          local spawned = 0
+          spawned = 0
           for i = 1, n do
             local template = pool[((i - 1) % #pool) + 1]
             local name = CTD.dcs.spawnGroup(template, spots[i], string.format("Red outpost %s #%d", o.label, i), facing)
             if name then spawned = spawned + 1 end
           end
-          o.statics = statics
-          st.seeded = true
-          util.log("outpost %s seeded %d vehicles and %d buildings", o.label, spawned, #statics)
         end
+        util.log("outpost %s seeded %d vehicles and the road outpost", o.label, spawned)
       end
     end
   end

@@ -271,7 +271,9 @@ CTD.config = {
     seedVehicles = 16,
     seedRadius = 600,
     seedKeepout = 80,
-    hallType = "Workshop A",
+    -- Mission Editor name "Earth in bunkered hangar". The type id is Hangar A, shape angar_a.
+    hallType = "Hangar A",
+    hallShape = "angar_a",
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.
     seedTor = "CTD_TPL_RED_TOR",
     seedSam = "CTD_TPL_RED_SAM",
@@ -287,12 +289,11 @@ CTD.config = {
     evaluateInterval = 30,
     -- The circle is up for this long after the outpost is destroyed. The color at the end decides it.
     holdSeconds = 600,
-    -- An empty CTD_OUTPOST_ zone gets three buildings and this many vehicles around the center.
+    -- An empty CTD_OUTPOST_ zone gets one road outpost, the same unit type the blue outpost uses.
     seedVehicles = 8,
-    seedStatics = 3,
     seedRadius = 500,
     seedKeepout = 130,
-    staticType = ".Command Center",
+    structureType = "outpost",
     roadblockMin = 4,
     roadblockMax = 12,
     -- Armor, soft vehicles, and AAA guns. No Strela and no Tor on a roadblock.
@@ -957,7 +958,7 @@ function dcs.destroyStatic(name)
 end
 
 -- A red building the factory or outpost seeder places. The descriptor is what respawnStatic uses later.
-function dcs.spawnStatic(name, typeName, point, headingDeg)
+function dcs.spawnStatic(name, typeName, point, headingDeg, shapeName)
   if not coalition or not coalition.addStaticObject or type(name) ~= "string" or name == "" then return nil end
   local vec = util.toVec2(point)
   local countryId = country and country.id and country.id.RUSSIA or 0
@@ -970,12 +971,57 @@ function dcs.spawnStatic(name, typeName, point, headingDeg)
     heading = math.rad(headingDeg or 0),
     dead = false,
   }
+  if shapeName then data.shape_name = shapeName end
   local ok, err = pcall(coalition.addStaticObject, countryId, data)
   if not ok then
     util.log("static %s failed: %s", name, tostring(err))
     return nil
   end
+  if StaticObject and StaticObject.getByName then
+    local okS, obj = pcall(StaticObject.getByName, name)
+    if not okS or not obj or not obj.isExist or not obj:isExist() then
+      util.log("static %s did not appear", name)
+      return nil
+    end
+  end
   return { name = name, country = countryId, data = data }
+end
+
+-- A red or blue ground object, visible on the map. The road outpost is a unit of type "outpost".
+function dcs.spawnGround(name, typeName, point, side)
+  if type(name) ~= "string" or name == "" or not coalition or not coalition.addGroup then return nil end
+  if dcs.unitExists(name) then return name end
+  if dcs.groupAliveCount and dcs.groupAliveCount(name) > 0 then return name end
+  local vec = util.toVec2(point)
+  local countryId = country and country.id and (side == "blue" and country.id.USA or country.id.RUSSIA) or 0
+  local groupData = {
+    visible = true,
+    hidden = false,
+    task = "Ground Nothing",
+    name = name,
+    x = vec.x,
+    y = vec.y,
+    start_time = 0,
+    route = { points = { { x = vec.x, y = vec.y, type = "Off Road", action = "Off Road", speed = 0 } } },
+    units = {
+      {
+        type = typeName,
+        name = name,
+        skill = "Average",
+        x = vec.x,
+        y = vec.y,
+        heading = 0,
+        playerCanDrive = false,
+        transportable = { randomTransportable = false },
+      },
+    },
+  }
+  local ok, err = pcall(coalition.addGroup, countryId, Group.Category.GROUND, groupData)
+  if not ok then
+    util.log("ground %s failed: %s", name, tostring(err))
+    return nil
+  end
+  return name
 end
 
 -- DCS does not remove a FARP model or its airbase when the static is destroyed. The call still
@@ -1978,6 +2024,8 @@ local EXCLUDE_PREFIXES = {
   "Supply convoy",
   "Convoy escort",
   "Mi-26 ",
+  "Relief ",
+  "Column ",
   "CTD Pilot ",
   "Downed Pilot",
 }
@@ -4360,6 +4408,7 @@ function outposts.discover()
     }
     table.insert(outposts.list, o)
     for _, s in ipairs(o.statics) do outposts.staticOwner[s.name] = o end
+    outposts.noteBuilt(o)
   end
   util.log("outposts: %d red outposts", #outposts.list)
 end
@@ -4400,12 +4449,39 @@ function outposts.areaCaptured(area)
   return owner and outposts.status(owner) == "captured" or false
 end
 
-function outposts.allStaticsDead(o)
-  if #o.statics == 0 then return false end
-  for _, s in ipairs(o.statics) do
-    if CTD.dcs.isStaticAlive(s.name) then return false end
+function outposts.structureAlive(s)
+  if not s then return false end
+  if s.kind == "unit" then
+    if CTD.dcs.unitExists and CTD.dcs.unitExists(s.name) then return true end
+    return CTD.dcs.groupAliveCount and CTD.dcs.groupAliveCount(s.name) > 0
   end
-  return true
+  return CTD.dcs.isStaticAlive(s.name)
+end
+
+function outposts.noteBuilt(o)
+  for _, s in ipairs(o.statics or {}) do
+    if outposts.structureAlive(s) then
+      outpostState(o.name).built = true
+      return true
+    end
+  end
+  local uname = "Red outpost " .. o.label
+  if CTD.dcs.unitExists and CTD.dcs.unitExists(uname) then
+    outpostState(o.name).built = true
+    return true
+  end
+  if CTD.dcs.groupAliveCount and CTD.dcs.groupAliveCount(uname) > 0 then
+    outpostState(o.name).built = true
+    return true
+  end
+  return false
+end
+
+-- A building that never appeared does not start the capture clock.
+function outposts.allStaticsDead(o)
+  if outposts.noteBuilt(o) then return false end
+  if #o.statics == 0 then return false end
+  return outpostState(o.name).built == true
 end
 
 function outposts.setColor(o, color)
@@ -4444,7 +4520,13 @@ function outposts.rebuild(o)
   st.status = "intact"
   o.color = nil
   o.timerEndsAt = nil
-  for _, s in ipairs(o.statics) do CTD.dcs.respawnStatic(s) end
+  for _, s in ipairs(o.statics) do
+    if s.kind == "unit" and CTD.dcs.spawnGround then
+      CTD.dcs.spawnGround(s.name, s.typeName or "outpost", s.point or o.point, "red")
+    else
+      CTD.dcs.respawnStatic(s)
+    end
+  end
   CTD.dcs.removeDrawing("outpost-" .. o.name)
   CTD.dcs.message("all", string.format("REDFOR has rebuilt outpost %s.", o.label), 15)
 end
@@ -4654,44 +4736,37 @@ end
 
 function outposts.seed()
   local pool = cfg().roadblockTemplates
-  if not pool or #pool == 0 or not CTD.dcs.spawnStatic or not CTD.dcs.spawnGroup then return end
+  if not pool or #pool == 0 or not CTD.dcs.spawnGround or not CTD.dcs.spawnGroup then return end
   local n = cfg().seedVehicles or 8
-  local halls = cfg().seedStatics or 3
   local reach = cfg().seedRadius or 500
   local keepout = cfg().seedKeepout or 130
   for _, o in ipairs(outposts.list) do
     local st = outpostState(o.name)
-    if outposts.status(o) == "intact" and #o.statics == 0 and not st.seeded then
+    if outposts.status(o) == "intact" and not outposts.noteBuilt(o) then
       local prefix = "Red outpost " .. o.label .. " #"
       local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(prefix) or {}
-      if #existing > 0 then
-        st.seeded = true
+      local uname = "Red outpost " .. o.label
+      local info = CTD.dcs.spawnGround and CTD.dcs.spawnGround(uname, cfg().structureType or "outpost", o.point, "red")
+      if not info then
+        util.log("outpost %s road outpost did not spawn", o.label)
       else
-        local statics = {}
-        for i = 1, halls do
-          local spot = i == 1 and o.point or util.offset(o.point, (i - 2) * (math.pi / 2), 80)
-          local info = CTD.dcs.spawnStatic(string.format("Red outpost %s hall %d", o.label, i), cfg().staticType or ".Command Center", spot, 0)
-          if info then
-            statics[#statics + 1] = info
-            outposts.staticOwner[info.name] = o
-          end
-        end
-        if #statics == 0 then
-          util.log("outpost %s buildings did not spawn", o.label)
-        else
+        o.statics = { { name = uname, kind = "unit", typeName = cfg().structureType or "outpost", point = o.point } }
+        outposts.staticOwner[uname] = o
+        st.built = true
+        st.seeded = true
+        local spawned = #existing
+        if #existing == 0 then
           local facing = approachDegrees(o.point)
           local zoneReach = math.min(reach, math.max(o.radius or reach, keepout + 40))
           local spots = clusterPoints(o.point, zoneReach, n, keepout)
-          local spawned = 0
+          spawned = 0
           for i = 1, n do
             local template = pool[((i - 1) % #pool) + 1]
             local name = CTD.dcs.spawnGroup(template, spots[i], string.format("Red outpost %s #%d", o.label, i), facing)
             if name then spawned = spawned + 1 end
           end
-          o.statics = statics
-          st.seeded = true
-          util.log("outpost %s seeded %d vehicles and %d buildings", o.label, spawned, #statics)
         end
+        util.log("outpost %s seeded %d vehicles and the road outpost", o.label, spawned)
       end
     end
   end
@@ -4753,6 +4828,7 @@ function factories.discover()
     table.insert(factories.list, f)
     factories.byName[f.name] = f
     for _, s in ipairs(f.statics) do factories.staticOwner[s.name] = f end
+    factories.noteHall(f)
   end
 
   factories.areas = {}
@@ -4801,7 +4877,7 @@ function factories.reliefColumn(outpost)
   local n = math.random(10, 20)
   local spawned = 0
   local function send(template, i)
-    local spot = util.randomPointInCircle(f.point, math.max(80, (f.radius or 100) * 0.4))
+    local spot = factories.columnLine(f.point, outpost.point, outpost.label, i)
     local name = CTD.dcs.spawnGroup(template, spot, string.format("Relief %s %d", outpost.label, i))
     if name and CTD.dcs.routeGroup then CTD.dcs.routeGroup(name, outpost.point, true) end
     if name then spawned = spawned + 1 end
@@ -4886,12 +4962,58 @@ function factories.reinforce(f, now)
   table.insert(target.groups, g)
 end
 
+function factories.noteHall(f)
+  for _, s in ipairs(f.statics or {}) do
+    if CTD.dcs.isStaticAlive(s.name) then
+      factoryState(f.name).hallSeen = true
+      return true
+    end
+  end
+  return false
+end
+
+-- A hall that never appeared does not count as destroyed. The clock starts only after one was alive.
 function factories.allStaticsDead(f)
   if #f.statics == 0 then return false end
-  for _, s in ipairs(f.statics) do
-    if CTD.dcs.isStaticAlive(s.name) then return false end
+  if factories.noteHall(f) then return false end
+  return factoryState(f.name).hallSeen == true
+end
+
+function factories.recoverUnbuilt()
+  for _, f in ipairs(factories.list) do
+    local st = factoryState(f.name)
+    if st.status == "destroyed" and not st.hallSeen and not factories.noteHall(f) then
+      st.status = "active"
+    end
   end
-  return true
+end
+
+function factories.clearRelief()
+  if not CTD.dcs.groupNamesWithPrefix or not CTD.dcs.destroyGroup then return 0 end
+  local n = 0
+  for _, prefix in ipairs({ "Relief ", "Column " }) do
+    for _, name in ipairs(CTD.dcs.groupNamesWithPrefix(prefix)) do
+      CTD.dcs.destroyGroup(name)
+      n = n + 1
+    end
+  end
+  if n > 0 then util.log("removed %d relief vehicles", n) end
+  return n
+end
+
+function factories.columnLine(fromPoint, toPoint, label, index)
+  local from, to = util.toVec2(fromPoint), util.toVec2(toPoint)
+  local dx, dy = to.x - from.x, to.y - from.y
+  local len = math.sqrt(dx * dx + dy * dy)
+  if len < 1 then dx, dy, len = 1, 0, 1 end
+  local ux, uy = dx / len, dy / len
+  local px, py = -uy, ux
+  local lane = 0
+  label = label or ""
+  for i = 1, #label do lane = lane + string.byte(label, i) end
+  lane = (lane % 5 - 2) * 90
+  local back = 200 + (index - 1) * 120
+  return { x = from.x - ux * back + px * lane, y = from.y - uy * back + py * lane }
 end
 
 function factories.markDestroyed(f)
@@ -5070,7 +5192,7 @@ function factories.seed()
   local keepout = cfg().seedKeepout or 80
   for _, f in ipairs(factories.list) do
     local st = factoryState(f.name)
-    if factories.status(f) == "active" and #f.statics == 0 and not st.seeded then
+    if factories.status(f) == "active" and not factories.noteHall(f) then
       local prefix = "Red factory " .. f.label .. " #"
       local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(prefix) or {}
       if #existing > 0 then
@@ -5091,7 +5213,7 @@ function factories.seed()
           if name then spawned[#spawned + 1] = name end
         end
         local hallName = "Red factory " .. f.label .. " hall"
-        local hall = CTD.dcs.spawnStatic(hallName, cfg().hallType or "Workshop A", f.point, 0)
+        local hall = CTD.dcs.spawnStatic(hallName, cfg().hallType or "Hangar A", f.point, 0, cfg().hallShape)
         if not hall then
           for _, name in ipairs(spawned) do CTD.dcs.destroyGroup(name) end
           util.log("factory %s hall did not spawn", f.label)
@@ -5099,6 +5221,7 @@ function factories.seed()
           f.statics = { hall }
           factories.staticOwner[hall.name] = f
           st.seeded = true
+          st.hallSeen = true
           util.log("factory %s seeded %d vehicles and the hall", f.label, #spawned)
         end
       end
@@ -5109,6 +5232,8 @@ end
 function factories.start()
   factories.discover()
   factories.applySavedState()
+  factories.recoverUnbuilt()
+  factories.clearRelief()
   factories.seed()
   for _, f in ipairs(factories.list) do
     if factories.status(f) == "destroyed" then factories.launchRepair(f) end

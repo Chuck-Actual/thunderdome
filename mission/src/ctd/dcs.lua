@@ -257,7 +257,7 @@ function dcs.destroyStatic(name)
 end
 
 -- A red building the factory or outpost seeder places. The descriptor is what respawnStatic uses later.
-function dcs.spawnStatic(name, typeName, point, headingDeg)
+function dcs.spawnStatic(name, typeName, point, headingDeg, shapeName)
   if not coalition or not coalition.addStaticObject or type(name) ~= "string" or name == "" then return nil end
   local vec = util.toVec2(point)
   local countryId = country and country.id and country.id.RUSSIA or 0
@@ -270,12 +270,57 @@ function dcs.spawnStatic(name, typeName, point, headingDeg)
     heading = math.rad(headingDeg or 0),
     dead = false,
   }
+  if shapeName then data.shape_name = shapeName end
   local ok, err = pcall(coalition.addStaticObject, countryId, data)
   if not ok then
     util.log("static %s failed: %s", name, tostring(err))
     return nil
   end
+  if StaticObject and StaticObject.getByName then
+    local okS, obj = pcall(StaticObject.getByName, name)
+    if not okS or not obj or not obj.isExist or not obj:isExist() then
+      util.log("static %s did not appear", name)
+      return nil
+    end
+  end
   return { name = name, country = countryId, data = data }
+end
+
+-- A red or blue ground object, visible on the map. The road outpost is a unit of type "outpost".
+function dcs.spawnGround(name, typeName, point, side)
+  if type(name) ~= "string" or name == "" or not coalition or not coalition.addGroup then return nil end
+  if dcs.unitExists(name) then return name end
+  if dcs.groupAliveCount and dcs.groupAliveCount(name) > 0 then return name end
+  local vec = util.toVec2(point)
+  local countryId = country and country.id and (side == "blue" and country.id.USA or country.id.RUSSIA) or 0
+  local groupData = {
+    visible = true,
+    hidden = false,
+    task = "Ground Nothing",
+    name = name,
+    x = vec.x,
+    y = vec.y,
+    start_time = 0,
+    route = { points = { { x = vec.x, y = vec.y, type = "Off Road", action = "Off Road", speed = 0 } } },
+    units = {
+      {
+        type = typeName,
+        name = name,
+        skill = "Average",
+        x = vec.x,
+        y = vec.y,
+        heading = 0,
+        playerCanDrive = false,
+        transportable = { randomTransportable = false },
+      },
+    },
+  }
+  local ok, err = pcall(coalition.addGroup, countryId, Group.Category.GROUND, groupData)
+  if not ok then
+    util.log("ground %s failed: %s", name, tostring(err))
+    return nil
+  end
+  return name
 end
 
 -- DCS does not remove a FARP model or its airbase when the static is destroyed. The call still

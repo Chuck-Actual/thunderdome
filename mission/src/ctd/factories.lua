@@ -34,6 +34,7 @@ function factories.discover()
     table.insert(factories.list, f)
     factories.byName[f.name] = f
     for _, s in ipairs(f.statics) do factories.staticOwner[s.name] = f end
+    factories.noteHall(f)
   end
 
   factories.areas = {}
@@ -82,7 +83,7 @@ function factories.reliefColumn(outpost)
   local n = math.random(10, 20)
   local spawned = 0
   local function send(template, i)
-    local spot = util.randomPointInCircle(f.point, math.max(80, (f.radius or 100) * 0.4))
+    local spot = factories.columnLine(f.point, outpost.point, outpost.label, i)
     local name = CTD.dcs.spawnGroup(template, spot, string.format("Relief %s %d", outpost.label, i))
     if name and CTD.dcs.routeGroup then CTD.dcs.routeGroup(name, outpost.point, true) end
     if name then spawned = spawned + 1 end
@@ -167,12 +168,58 @@ function factories.reinforce(f, now)
   table.insert(target.groups, g)
 end
 
+function factories.noteHall(f)
+  for _, s in ipairs(f.statics or {}) do
+    if CTD.dcs.isStaticAlive(s.name) then
+      factoryState(f.name).hallSeen = true
+      return true
+    end
+  end
+  return false
+end
+
+-- A hall that never appeared does not count as destroyed. The clock starts only after one was alive.
 function factories.allStaticsDead(f)
   if #f.statics == 0 then return false end
-  for _, s in ipairs(f.statics) do
-    if CTD.dcs.isStaticAlive(s.name) then return false end
+  if factories.noteHall(f) then return false end
+  return factoryState(f.name).hallSeen == true
+end
+
+function factories.recoverUnbuilt()
+  for _, f in ipairs(factories.list) do
+    local st = factoryState(f.name)
+    if st.status == "destroyed" and not st.hallSeen and not factories.noteHall(f) then
+      st.status = "active"
+    end
   end
-  return true
+end
+
+function factories.clearRelief()
+  if not CTD.dcs.groupNamesWithPrefix or not CTD.dcs.destroyGroup then return 0 end
+  local n = 0
+  for _, prefix in ipairs({ "Relief ", "Column " }) do
+    for _, name in ipairs(CTD.dcs.groupNamesWithPrefix(prefix)) do
+      CTD.dcs.destroyGroup(name)
+      n = n + 1
+    end
+  end
+  if n > 0 then util.log("removed %d relief vehicles", n) end
+  return n
+end
+
+function factories.columnLine(fromPoint, toPoint, label, index)
+  local from, to = util.toVec2(fromPoint), util.toVec2(toPoint)
+  local dx, dy = to.x - from.x, to.y - from.y
+  local len = math.sqrt(dx * dx + dy * dy)
+  if len < 1 then dx, dy, len = 1, 0, 1 end
+  local ux, uy = dx / len, dy / len
+  local px, py = -uy, ux
+  local lane = 0
+  label = label or ""
+  for i = 1, #label do lane = lane + string.byte(label, i) end
+  lane = (lane % 5 - 2) * 90
+  local back = 200 + (index - 1) * 120
+  return { x = from.x - ux * back + px * lane, y = from.y - uy * back + py * lane }
 end
 
 function factories.markDestroyed(f)
@@ -351,7 +398,7 @@ function factories.seed()
   local keepout = cfg().seedKeepout or 80
   for _, f in ipairs(factories.list) do
     local st = factoryState(f.name)
-    if factories.status(f) == "active" and #f.statics == 0 and not st.seeded then
+    if factories.status(f) == "active" and not factories.noteHall(f) then
       local prefix = "Red factory " .. f.label .. " #"
       local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(prefix) or {}
       if #existing > 0 then
@@ -372,7 +419,7 @@ function factories.seed()
           if name then spawned[#spawned + 1] = name end
         end
         local hallName = "Red factory " .. f.label .. " hall"
-        local hall = CTD.dcs.spawnStatic(hallName, cfg().hallType or "Workshop A", f.point, 0)
+        local hall = CTD.dcs.spawnStatic(hallName, cfg().hallType or "Hangar A", f.point, 0, cfg().hallShape)
         if not hall then
           for _, name in ipairs(spawned) do CTD.dcs.destroyGroup(name) end
           util.log("factory %s hall did not spawn", f.label)
@@ -380,6 +427,7 @@ function factories.seed()
           f.statics = { hall }
           factories.staticOwner[hall.name] = f
           st.seeded = true
+          st.hallSeen = true
           util.log("factory %s seeded %d vehicles and the hall", f.label, #spawned)
         end
       end
@@ -390,6 +438,8 @@ end
 function factories.start()
   factories.discover()
   factories.applySavedState()
+  factories.recoverUnbuilt()
+  factories.clearRelief()
   factories.seed()
   for _, f in ipairs(factories.list) do
     if factories.status(f) == "destroyed" then factories.launchRepair(f) end

@@ -338,7 +338,9 @@ function dcs.spawnGround(name, typeName, point, side)
     util.log("ground %s failed: %s", name, tostring(err))
     return nil
   end
-  return name
+  if dcs.unitExists(name) or (dcs.groupAliveCount and dcs.groupAliveCount(name) > 0) then return name end
+  util.log("ground %s did not appear", name)
+  return nil
 end
 
 -- DCS does not remove a FARP model or its airbase when the static is destroyed. The call still
@@ -428,7 +430,7 @@ local function routeSpeed(speedKmh)
   return kmh / 3.6
 end
 
-function dcs.spawnGroup(template, point, alias, headingDeg, routeTo, onRoad)
+function dcs.spawnGroup(template, point, alias, headingDeg, routeTo, onRoad, taskName)
   local record = _DATABASE and _DATABASE.Templates and _DATABASE.Templates.Groups and _DATABASE.Templates.Groups[template]
   local tpl = record and record.Template
   local srcUnits = tpl and tpl.units
@@ -479,7 +481,7 @@ function dcs.spawnGroup(template, point, alias, headingDeg, routeTo, onRoad)
     visible = true,
     lateActivation = false,
     hidden = false,
-    task = (onRoad and "Ground Nothing") or tpl.task or "Ground Nothing",
+    task = taskName or (onRoad and "Ground Nothing") or tpl.task or "Ground Nothing",
     name = groupName,
     x = vec.x,
     y = vec.y,

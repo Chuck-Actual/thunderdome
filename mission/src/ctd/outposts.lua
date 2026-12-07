@@ -240,6 +240,26 @@ function outposts.namedOutpost(name)
   return best
 end
 
+function outposts.suppress(name)
+  if type(name) ~= "string" or name == "" then return end
+  outposts.suppressed = outposts.suppressed or {}
+  outposts.suppressed[name] = true
+end
+
+function outposts.suppressedLoss(name)
+  if type(name) ~= "string" or not outposts.suppressed then return false end
+  if outposts.suppressed[name] then return true end
+  for kept, _ in pairs(outposts.suppressed) do
+    if name:sub(1, #kept + 1) == kept .. "-" then return true end
+  end
+  return false
+end
+
+local function living(name)
+  if CTD.dcs.unitExists and CTD.dcs.unitExists(name) then return true end
+  return CTD.dcs.groupAliveCount and CTD.dcs.groupAliveCount(name) > 0
+end
+
 function outposts.respondToLoss(event)
   if outposts.quiet then return end
   local name, side, category, pos
@@ -250,6 +270,7 @@ function outposts.respondToLoss(event)
   else
     return
   end
+  if outposts.suppressedLoss(name) then return end
   local named = outposts.namedOutpost(name)
   if side and side ~= "red" then return end
   if not side and not named then return end
@@ -274,9 +295,11 @@ function outposts.respondToLoss(event)
 end
 
 function outposts.onDead(event)
-  local o = event.initiatorName and outposts.staticOwner[event.initiatorName]
-  if o and outposts.status(o) == "intact" and outposts.allStaticsDead(o) then
-    outposts.markDestroyed(o)
+  if not outposts.suppressedLoss(event.initiatorName) then
+    local o = event.initiatorName and outposts.staticOwner[event.initiatorName]
+    if o and outposts.status(o) == "intact" and outposts.allStaticsDead(o) then
+      outposts.markDestroyed(o)
+    end
   end
   if type(event.initiatorName) == "string" and event.initiatorName:sub(1, 10) == "Roadblock " then
     outposts.tickRoadblocks()
@@ -462,17 +485,28 @@ function outposts.seed()
       local prefix = "Red outpost " .. o.label .. " #"
       local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(prefix) or {}
       local uname = "Red outpost " .. o.label
-      if st.forceFill and CTD.dcs.destroyGroup then
-        CTD.dcs.destroyGroup(uname)
-        for _, name in ipairs(existing) do CTD.dcs.destroyGroup(name) end
+      local buildingAlive = living(uname)
+      if (st.forceFill or not buildingAlive) and CTD.dcs.destroyGroup then
+        for _, name in ipairs(existing) do
+          if name ~= uname then
+            outposts.suppress(name)
+            CTD.dcs.destroyGroup(name)
+          end
+        end
         existing = {}
       end
       st.forceFill = nil
-      if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(uname) end
-      local info = CTD.dcs.spawnGround and CTD.dcs.spawnGround(uname, cfg().structureType or "outpost", o.point, "red")
+      local info = uname
+      if not buildingAlive then
+        info = CTD.dcs.spawnGround and CTD.dcs.spawnGround(uname, cfg().structureType or "outpost", o.point, "red")
+        if not info or not living(info) then
+          info = CTD.dcs.spawnGround and CTD.dcs.spawnGround(uname .. " b", cfg().structureType or "outpost", o.point, "red")
+        end
+        if not info or not living(info) then info = nil end
+      end
       if not info then util.log("outpost %s road outpost did not spawn", o.label) end
-      o.statics = info and { { name = uname, kind = "unit", typeName = cfg().structureType or "outpost", point = o.point } } or {}
-      if info then outposts.staticOwner[uname] = o end
+      o.statics = info and { { name = info, kind = "unit", typeName = cfg().structureType or "outpost", point = o.point } } or {}
+      if info then outposts.staticOwner[info] = o end
       st.built = info and true or nil
       local alive = 0
       for _, name in ipairs(existing) do
@@ -494,7 +528,7 @@ function outposts.seed()
             placed[#placed + 1] = util.toVec2(spot)
           end
           if spot then
-            local name = CTD.dcs.spawnGroup(template, spot, string.format("Red outpost %s #%d", o.label, i), facing)
+            local name = CTD.dcs.spawnGroup(template, spot, string.format("Red outpost %s #%d", o.label, i), facing, nil, false, "Ground Nothing")
             if name then spawned = spawned + 1 end
           end
         end
@@ -535,8 +569,12 @@ function outposts.reroll()
     local st = outpostState(o.name)
     if outposts.needsReroll(o) then
       if CTD.dcs.groupNamesWithPrefix then
+        local building = "Red outpost " .. o.label
         for _, name in ipairs(CTD.dcs.groupNamesWithPrefix("Red outpost " .. o.label)) do
-          if outpostOwned(name, o.label) then CTD.dcs.destroyGroup(name) end
+          if name ~= building and outpostOwned(name, o.label) then
+            outposts.suppress(name)
+            CTD.dcs.destroyGroup(name)
+          end
         end
       end
       if CTD.dcs.removeDrawing then

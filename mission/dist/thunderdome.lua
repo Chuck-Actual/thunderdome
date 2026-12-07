@@ -302,6 +302,8 @@ CTD.config = {
     roadblockMax = 12,
     -- Armor, soft vehicles, and AAA guns. No Strela and no Tor on a roadblock.
     roadblockTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
+    -- The relief column is vehicles only. Infantry stay with the garrison.
+    columnPool = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY" },
   },
 
   redAir = {
@@ -1043,7 +1045,9 @@ function dcs.spawnGround(name, typeName, point, side)
     util.log("ground %s failed: %s", name, tostring(err))
     return nil
   end
-  return name
+  if dcs.unitExists(name) or (dcs.groupAliveCount and dcs.groupAliveCount(name) > 0) then return name end
+  util.log("ground %s did not appear", name)
+  return nil
 end
 
 -- DCS does not remove a FARP model or its airbase when the static is destroyed. The call still
@@ -1133,7 +1137,7 @@ local function routeSpeed(speedKmh)
   return kmh / 3.6
 end
 
-function dcs.spawnGroup(template, point, alias, headingDeg, routeTo, onRoad)
+function dcs.spawnGroup(template, point, alias, headingDeg, routeTo, onRoad, taskName)
   local record = _DATABASE and _DATABASE.Templates and _DATABASE.Templates.Groups and _DATABASE.Templates.Groups[template]
   local tpl = record and record.Template
   local srcUnits = tpl and tpl.units
@@ -1184,7 +1188,7 @@ function dcs.spawnGroup(template, point, alias, headingDeg, routeTo, onRoad)
     visible = true,
     lateActivation = false,
     hidden = false,
-    task = (onRoad and "Ground Nothing") or tpl.task or "Ground Nothing",
+    task = taskName or (onRoad and "Ground Nothing") or tpl.task or "Ground Nothing",
     name = groupName,
     x = vec.x,
     y = vec.y,
@@ -4698,6 +4702,26 @@ function outposts.namedOutpost(name)
   return best
 end
 
+function outposts.suppress(name)
+  if type(name) ~= "string" or name == "" then return end
+  outposts.suppressed = outposts.suppressed or {}
+  outposts.suppressed[name] = true
+end
+
+function outposts.suppressedLoss(name)
+  if type(name) ~= "string" or not outposts.suppressed then return false end
+  if outposts.suppressed[name] then return true end
+  for kept, _ in pairs(outposts.suppressed) do
+    if name:sub(1, #kept + 1) == kept .. "-" then return true end
+  end
+  return false
+end
+
+local function living(name)
+  if CTD.dcs.unitExists and CTD.dcs.unitExists(name) then return true end
+  return CTD.dcs.groupAliveCount and CTD.dcs.groupAliveCount(name) > 0
+end
+
 function outposts.respondToLoss(event)
   if outposts.quiet then return end
   local name, side, category, pos
@@ -4708,6 +4732,7 @@ function outposts.respondToLoss(event)
   else
     return
   end
+  if outposts.suppressedLoss(name) then return end
   local named = outposts.namedOutpost(name)
   if side and side ~= "red" then return end
   if not side and not named then return end
@@ -4732,9 +4757,11 @@ function outposts.respondToLoss(event)
 end
 
 function outposts.onDead(event)
-  local o = event.initiatorName and outposts.staticOwner[event.initiatorName]
-  if o and outposts.status(o) == "intact" and outposts.allStaticsDead(o) then
-    outposts.markDestroyed(o)
+  if not outposts.suppressedLoss(event.initiatorName) then
+    local o = event.initiatorName and outposts.staticOwner[event.initiatorName]
+    if o and outposts.status(o) == "intact" and outposts.allStaticsDead(o) then
+      outposts.markDestroyed(o)
+    end
   end
   if type(event.initiatorName) == "string" and event.initiatorName:sub(1, 10) == "Roadblock " then
     outposts.tickRoadblocks()
@@ -4920,17 +4947,28 @@ function outposts.seed()
       local prefix = "Red outpost " .. o.label .. " #"
       local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(prefix) or {}
       local uname = "Red outpost " .. o.label
-      if st.forceFill and CTD.dcs.destroyGroup then
-        CTD.dcs.destroyGroup(uname)
-        for _, name in ipairs(existing) do CTD.dcs.destroyGroup(name) end
+      local buildingAlive = living(uname)
+      if (st.forceFill or not buildingAlive) and CTD.dcs.destroyGroup then
+        for _, name in ipairs(existing) do
+          if name ~= uname then
+            outposts.suppress(name)
+            CTD.dcs.destroyGroup(name)
+          end
+        end
         existing = {}
       end
       st.forceFill = nil
-      if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(uname) end
-      local info = CTD.dcs.spawnGround and CTD.dcs.spawnGround(uname, cfg().structureType or "outpost", o.point, "red")
+      local info = uname
+      if not buildingAlive then
+        info = CTD.dcs.spawnGround and CTD.dcs.spawnGround(uname, cfg().structureType or "outpost", o.point, "red")
+        if not info or not living(info) then
+          info = CTD.dcs.spawnGround and CTD.dcs.spawnGround(uname .. " b", cfg().structureType or "outpost", o.point, "red")
+        end
+        if not info or not living(info) then info = nil end
+      end
       if not info then util.log("outpost %s road outpost did not spawn", o.label) end
-      o.statics = info and { { name = uname, kind = "unit", typeName = cfg().structureType or "outpost", point = o.point } } or {}
-      if info then outposts.staticOwner[uname] = o end
+      o.statics = info and { { name = info, kind = "unit", typeName = cfg().structureType or "outpost", point = o.point } } or {}
+      if info then outposts.staticOwner[info] = o end
       st.built = info and true or nil
       local alive = 0
       for _, name in ipairs(existing) do
@@ -4952,7 +4990,7 @@ function outposts.seed()
             placed[#placed + 1] = util.toVec2(spot)
           end
           if spot then
-            local name = CTD.dcs.spawnGroup(template, spot, string.format("Red outpost %s #%d", o.label, i), facing)
+            local name = CTD.dcs.spawnGroup(template, spot, string.format("Red outpost %s #%d", o.label, i), facing, nil, false, "Ground Nothing")
             if name then spawned = spawned + 1 end
           end
         end
@@ -4993,8 +5031,12 @@ function outposts.reroll()
     local st = outpostState(o.name)
     if outposts.needsReroll(o) then
       if CTD.dcs.groupNamesWithPrefix then
+        local building = "Red outpost " .. o.label
         for _, name in ipairs(CTD.dcs.groupNamesWithPrefix("Red outpost " .. o.label)) do
-          if outpostOwned(name, o.label) then CTD.dcs.destroyGroup(name) end
+          if name ~= building and outpostOwned(name, o.label) then
+            outposts.suppress(name)
+            CTD.dcs.destroyGroup(name)
+          end
         end
       end
       if CTD.dcs.removeDrawing then
@@ -5127,17 +5169,22 @@ function factories.reliefColumn(outpost)
   if not outpost then return 0 end
   local f = factories.forOutpost(outpost.name)
   if not f or factories.status(f) == "captured" then return 0 end
-  local pool = CTD.config.outpost.roadblockTemplates or {}
+  local pool = {}
+  for _, name in ipairs(CTD.config.outpost.columnPool or CTD.config.outpost.roadblockTemplates or {}) do
+    if type(name) == "string" and not name:find("INF", 1, true) then pool[#pool + 1] = name end
+  end
   if #pool == 0 then return 0 end
   local n = math.random(10, 20)
   local spots = factories.columnSpots(f.point, outpost.point, n, outpost.label)
+  local dests = factories.columnDestinations(outpost.point, outpost.radius or outpost.zoneRadius, n)
   local heading = bearingDeg(f.point, outpost.point)
   local spawned = 0
   local function send(template, i)
     local spot = spots[i]
-    if not spot then return end
-    local name = CTD.dcs.spawnGroup(template, spot, string.format("Relief %s %d", outpost.label, i), heading, outpost.point, true)
-    if name and CTD.dcs.routeGroup then CTD.dcs.routeGroup(name, outpost.point, true, 80) end
+    local dest = dests[i]
+    if not spot or not dest then return end
+    local name = CTD.dcs.spawnGroup(template, spot, string.format("Relief %s %d", outpost.label, i), heading, dest, true)
+    if name and CTD.dcs.routeGroup then CTD.dcs.routeGroup(name, dest, true, 80) end
     if name then spawned = spawned + 1 end
   end
   for i = 1, n - 1 do send(pool[((i - 1) % #pool) + 1], i) end
@@ -5319,6 +5366,31 @@ function factories.columnSpots(fromPoint, toPoint, n, label)
     end
   end
   return spots
+end
+
+-- One point per vehicle, inside the outpost circle, off the building, and not on top of each other.
+function factories.columnDestinations(center, radius, n)
+  local c = util.toVec2(center)
+  local limit = math.max(40, (radius or 500) * 0.7)
+  local used = { c }
+  local pts = {}
+  for i = 1, n do
+    local ang = (i - 1) * (math.pi * 2 / math.max(n, 1)) + 0.35
+    local inner = math.min(limit * 0.85, math.max(limit * 0.25, 180))
+    local dist = inner + ((i - 1) % 5) * ((limit - inner) / 5)
+    local p = { x = c.x + math.cos(ang) * dist, y = c.y + math.sin(ang) * dist }
+    if CTD.dcs.inWater and CTD.dcs.inWater(p) then
+      p = factories.drySpot(p, c, c, used)
+    else
+      used[#used + 1] = util.toVec2(p)
+    end
+    local d = util.distance(p, c)
+    if d > limit and d > 1 then
+      p = { x = c.x + (p.x - c.x) / d * limit, y = c.y + (p.y - c.y) / d * limit }
+    end
+    pts[i] = util.toVec2(p)
+  end
+  return pts
 end
 
 -- A spot in the sea moves onto land. `used` keeps the next vehicle off that same point and off the building.

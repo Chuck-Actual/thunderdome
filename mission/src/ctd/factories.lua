@@ -85,17 +85,22 @@ function factories.reliefColumn(outpost)
   if not outpost then return 0 end
   local f = factories.forOutpost(outpost.name)
   if not f or factories.status(f) == "captured" then return 0 end
-  local pool = CTD.config.outpost.roadblockTemplates or {}
+  local pool = {}
+  for _, name in ipairs(CTD.config.outpost.columnPool or CTD.config.outpost.roadblockTemplates or {}) do
+    if type(name) == "string" and not name:find("INF", 1, true) then pool[#pool + 1] = name end
+  end
   if #pool == 0 then return 0 end
   local n = math.random(10, 20)
   local spots = factories.columnSpots(f.point, outpost.point, n, outpost.label)
+  local dests = factories.columnDestinations(outpost.point, outpost.radius or outpost.zoneRadius, n)
   local heading = bearingDeg(f.point, outpost.point)
   local spawned = 0
   local function send(template, i)
     local spot = spots[i]
-    if not spot then return end
-    local name = CTD.dcs.spawnGroup(template, spot, string.format("Relief %s %d", outpost.label, i), heading, outpost.point, true)
-    if name and CTD.dcs.routeGroup then CTD.dcs.routeGroup(name, outpost.point, true, 80) end
+    local dest = dests[i]
+    if not spot or not dest then return end
+    local name = CTD.dcs.spawnGroup(template, spot, string.format("Relief %s %d", outpost.label, i), heading, dest, true)
+    if name and CTD.dcs.routeGroup then CTD.dcs.routeGroup(name, dest, true, 80) end
     if name then spawned = spawned + 1 end
   end
   for i = 1, n - 1 do send(pool[((i - 1) % #pool) + 1], i) end
@@ -277,6 +282,31 @@ function factories.columnSpots(fromPoint, toPoint, n, label)
     end
   end
   return spots
+end
+
+-- One point per vehicle, inside the outpost circle, off the building, and not on top of each other.
+function factories.columnDestinations(center, radius, n)
+  local c = util.toVec2(center)
+  local limit = math.max(40, (radius or 500) * 0.7)
+  local used = { c }
+  local pts = {}
+  for i = 1, n do
+    local ang = (i - 1) * (math.pi * 2 / math.max(n, 1)) + 0.35
+    local inner = math.min(limit * 0.85, math.max(limit * 0.25, 180))
+    local dist = inner + ((i - 1) % 5) * ((limit - inner) / 5)
+    local p = { x = c.x + math.cos(ang) * dist, y = c.y + math.sin(ang) * dist }
+    if CTD.dcs.inWater and CTD.dcs.inWater(p) then
+      p = factories.drySpot(p, c, c, used)
+    else
+      used[#used + 1] = util.toVec2(p)
+    end
+    local d = util.distance(p, c)
+    if d > limit and d > 1 then
+      p = { x = c.x + (p.x - c.x) / d * limit, y = c.y + (p.y - c.y) / d * limit }
+    end
+    pts[i] = util.toVec2(p)
+  end
+  return pts
 end
 
 -- A spot in the sea moves onto land. `used` keeps the next vehicle off that same point and off the building.

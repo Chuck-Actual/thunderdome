@@ -47,12 +47,17 @@ T.test("factory 1 feeds outpost 1 and 1-2, and factory 2 feeds outpost 2", funct
   T.eq(CTD.factories.forOutpost("CTD_OUTPOST_2-3").label, "2")
   T.eq(CTD.factories.forOutpost("CTD_OUTPOST_10").label, "10")
   T.eq(CTD.factories.forOutpost("CTD_OUTPOST_10-1").label, "10")
-  local n = CTD.factories.reliefColumn({ name = "CTD_OUTPOST_1-2", label = "1-2", point = { x = 8000, y = 0 } })
+  local n = CTD.factories.reliefColumn({ name = "CTD_OUTPOST_1-2", label = "1-2", point = { x = 8000, y = 0 }, radius = 3000 })
   T.ok(n >= 10 and n <= 20, "column size " .. n)
-  local sam = 0
+  local sam, seen = 0, {}
   for _, g in pairs(w.groups) do
     if g.alias:sub(1, 7) == "Relief " then
-      T.ok(CTD.util.distance(g.routedTo, { x = 8000, y = 0 }) < 50)
+      T.ok(not g.template:find("INF", 1, true), g.template)
+      local d = CTD.util.distance(g.routedTo, { x = 8000, y = 0 })
+      T.ok(d <= 3000 and d >= 150, "waypoint " .. d)
+      local key = g.routedTo.x .. ":" .. g.routedTo.y
+      T.ok(not seen[key], "shared waypoint")
+      seen[key] = true
       if g.template == "CTD_TPL_RED_SAM" then sam = sam + 1 end
     end
   end
@@ -257,5 +262,20 @@ T.test("a column does not line up into the water or stack on one point", functio
   table.sort(xs)
   for i = 2, #xs do
     T.ok(xs[i] - xs[i - 1] >= 100, "gap " .. (xs[i] - xs[i - 1]))
+  end
+  local dests = {}
+  for _, g in pairs(w.groups) do
+    if g.alias:find("Relief 1", 1, true) and g.alive > 0 then
+      T.ok(not g.template:find("INF", 1, true), "no infantry " .. g.template)
+      T.ok(g.routedTo, "has a waypoint")
+      T.ok(CTD.util.distance(g.routedTo, { x = 20000, y = 0 }) <= 3000, "inside the outpost")
+      T.ok(CTD.util.distance(g.routedTo, { x = 20000, y = 0 }) >= 150, "off the building")
+      dests[#dests + 1] = g.routedTo.x .. ":" .. g.routedTo.y
+    end
+  end
+  local seen = {}
+  for _, key in ipairs(dests) do
+    T.ok(not seen[key], "shared waypoint " .. key)
+    seen[key] = true
   end
 end)

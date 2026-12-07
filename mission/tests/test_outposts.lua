@@ -170,6 +170,20 @@ T.test("a second launch does not roll a new roadblock", function()
   T.eq(#plan.spawn, #first, "the hook puts the same vehicles back")
 end)
 
+T.test("replacing an outpost keeps the road outpost on the map and does not start the clock", function()
+  local w = T.fresh()
+  w.zones = { { name = "CTD_OUTPOST_1", point = { x = 0, y = 0 }, radius = 3000 } }
+  CTD.outposts.start()
+  w.groups["Red outpost 1"].mark = "kept"
+  CTD.state.outposts.CTD_OUTPOST_1.layout = 0
+  CTD.outposts.start()
+  local o = CTD.outposts.list[1]
+  T.eq(w.groups["Red outpost 1"].mark, "kept")
+  T.ok(w.groups["Red outpost 1"].alive > 0)
+  T.eq(CTD.outposts.status(o), "intact")
+  T.eq(o.timerEndsAt, nil)
+end)
+
 T.test("a wet outpost zone does not stack its vehicles on the building", function()
   local w = T.fresh()
   w.zones = { { name = "CTD_OUTPOST_1", point = { x = 0, y = 0 }, radius = 3000 } }

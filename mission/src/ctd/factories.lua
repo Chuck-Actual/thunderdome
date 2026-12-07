@@ -695,6 +695,7 @@ function factories.seed()
         st.seeded = true
         st.hallSeen = true
         st.layout = cfg().layout or 4
+        st.fill = cfg().fill or st.layout
         util.log("factory %s seeded %d vehicles and the hall", f.label, spawned)
       end
     end
@@ -711,8 +712,8 @@ end
 
 function factories.needsReroll(f)
   local st = factoryState(f.name)
-  local layout = cfg().layout or 4
-  if st.layout == layout then return false end
+  local layout = cfg().fill or cfg().layout or 4
+  if st.fill == layout then return false end
   if st.seeded then return true end
   local hall = "Red factory " .. f.label .. " hall"
   if CTD.dcs.isStaticAlive and CTD.dcs.isStaticAlive(hall) then return true end
@@ -736,7 +737,10 @@ function factories.reroll()
       end
       local hall = "Red factory " .. f.label .. " hall"
       if CTD.dcs.destroyStatic then CTD.dcs.destroyStatic(hall) end
-      if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("factory-lost-" .. f.name) end
+      if CTD.dcs.removeDrawing then
+        CTD.dcs.removeDrawing("factory-lost-" .. f.name)
+        CTD.dcs.removeDrawing("factory-" .. f.name)
+      end
       f.statics = {}
       factories.staticOwner[hall] = nil
       st.seeded = nil

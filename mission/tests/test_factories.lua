@@ -240,6 +240,29 @@ T.test("a water check that flags every point still spawns the factory and the co
   T.ok(column >= 10, "column " .. column)
 end)
 
+T.test("a destroyed factory rolls back to a live hall and the outpost column stays", function()
+  local w = T.fresh()
+  w.zones = {
+    { name = "CTD_FACTORY_1", point = { x = 0, y = 0 }, radius = 3000 },
+    { name = "CTD_OUTPOST_1", point = { x = 8000, y = 0 }, radius = 3000 },
+  }
+  w.statics["Red factory 1 hall"] = { side = "red", point = { x = 0, y = 0 }, alive = false, type = "Shelter" }
+  w.groups["Red factory 1 #1"] = { template = "CTD_TPL_RED_ARMOR", alias = "Red factory 1 #1", pos = { x = 200, y = 0 }, alive = 1, side = "red", kind = "ground" }
+  w.groups["Column 1#001"] = { template = "CTD_TPL_RED_ARMOR", alias = "Column 1", pos = { x = 4000, y = 0 }, alive = 1, side = "red", kind = "ground" }
+  w.groups["Red outpost 1"] = { template = "outpost", alias = "Red outpost 1", pos = { x = 8000, y = 0 }, alive = 1, side = "red", kind = "ground" }
+  CTD.state.factories.CTD_FACTORY_1 = { status = "destroyed", seeded = true, layout = 10, hallSeen = true }
+  CTD.state.outposts.CTD_OUTPOST_1 = { status = "intact", seeded = true, built = true, layout = 10, columnSent = true }
+  CTD.outposts.start()
+  CTD.factories.start()
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "active")
+  T.ok(w.statics["Red factory 1 hall"].alive)
+  T.eq(CTD.state.factories.CTD_FACTORY_1.fill, 11)
+  T.eq(#groupsWithAlias(w, "Mi-26"), 0)
+  T.eq(w.groups["Column 1#001"].alive, 1)
+  T.eq(CTD.state.outposts.CTD_OUTPOST_1.columnSent, true)
+  T.eq(w.groups["Red outpost 1"].alive, 1)
+end)
+
 T.test("a factory that already has a building is left as it was placed", function()
   local w = setup()
   T.eq(#groupsWithAlias(w, "Red factory"), 0)

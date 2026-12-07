@@ -63,8 +63,8 @@ CTD.config = {
     seedKeepout = 80,
     -- Mission Editor: Structures, Shelter. The type id is Shelter. Do not pass a separate shape.
     hallType = "Shelter",
-    -- Bump this to tear down a factory or outpost and roll it again on the next start.
-    layout = 9,
+    -- 10 rolls the garrisons again so the one-column flag starts clean. Columns stay in the save after that.
+    layout = 10,
     seedTorMin = 2,
     seedTorMax = 4,
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.

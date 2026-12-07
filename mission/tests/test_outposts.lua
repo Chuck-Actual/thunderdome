@@ -378,6 +378,37 @@ T.test("the factory hall inside an outpost zone does not start the capture clock
   T.eq(CTD.outposts.list[1].timerEndsAt, nil)
 end)
 
+T.test("a column already on the map is still there after the next start", function()
+  local w = T.fresh()
+  w.zones = {
+    { name = "CTD_OUTPOST_1", point = { x = 0, y = 0 }, radius = 3000 },
+    { name = "CTD_FACTORY_1", point = { x = 8000, y = 0 }, radius = 3000 },
+  }
+  w.groups["Red outpost 1"] = { template = "outpost", alias = "Red outpost 1", pos = { x = 0, y = 0 }, alive = 1, side = "red", kind = "ground" }
+  w.statics["Red factory 1 hall"] = { side = "red", point = { x = 8000, y = 0 }, alive = true, type = "Shelter" }
+  w.groups["Relief 1 1#001"] = { template = "CTD_TPL_RED_ARMOR", alias = "Relief 1 1", pos = { x = 1000, y = 0 }, alive = 1, side = "red", kind = "ground" }
+  CTD.state.outposts.CTD_OUTPOST_1 = { status = "intact", seeded = true, built = true, layout = CTD.config.factory.layout, columnSent = true }
+  CTD.state.factories.CTD_FACTORY_1 = { status = "active", seeded = true, layout = CTD.config.factory.layout, hallSeen = true }
+  CTD.outposts.start()
+  CTD.factories.start()
+  T.eq(w.groups["Relief 1 1#001"].alive, 1)
+  T.eq(CTD.state.outposts.CTD_OUTPOST_1.columnSent, true)
+end)
+
+T.test("a layout roll removes that outpost's column and leaves the next outpost's column", function()
+  local w = T.fresh()
+  w.zones = { { name = "CTD_OUTPOST_1", point = { x = 0, y = 0 }, radius = 3000 } }
+  w.groups["Relief 1 1#001"] = { template = "CTD_TPL_RED_ARMOR", alias = "Relief 1 1", pos = { x = 1000, y = 0 }, alive = 1, side = "red", kind = "ground" }
+  w.groups["Relief 1-1 1#001"] = { template = "CTD_TPL_RED_IFV", alias = "Relief 1-1 1", pos = { x = 2000, y = 0 }, alive = 1, side = "red", kind = "ground" }
+  CTD.state.routes = { ["Relief 1 1#001"] = { x = 5000, y = 0, onRoad = true, speed = 80 } }
+  CTD.state.outposts.CTD_OUTPOST_1 = { status = "intact", seeded = true, layout = 1, columnSent = true }
+  CTD.outposts.start()
+  T.eq(w.groups["Relief 1 1#001"].alive, 0)
+  T.eq(w.groups["Relief 1-1 1#001"].alive, 1)
+  T.eq(CTD.state.outposts.CTD_OUTPOST_1.columnSent, nil)
+  T.eq(CTD.state.routes["Relief 1 1#001"], nil)
+end)
+
 T.test("a captured script outpost is rebuilt once when its layout is old", function()
   local w = T.fresh()
   w.zones = { { name = "CTD_OUTPOST_1", point = { x = 0, y = 0 }, radius = 3000 } }

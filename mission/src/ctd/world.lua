@@ -8,6 +8,7 @@ local world = {}
 CTD.world = world
 
 -- Recreated by other campaign systems. Saving them here would spawn a second copy.
+-- A relief column is not in this list. It is saved where it stands, with the waypoint it is still driving to.
 local EXCLUDE_PREFIXES = {
   "Garrison ",
   "Convoy ",
@@ -19,8 +20,6 @@ local EXCLUDE_PREFIXES = {
   "Supply convoy",
   "Convoy escort",
   "Mi-26 ",
-  "Relief ",
-  "Column ",
   "CTD Pilot ",
   "Downed Pilot",
 }
@@ -283,6 +282,60 @@ function world.saveCopyIsStale(saved)
   return saved.savedAt - stamp > world.STALE_AFTER
 end
 
+-- The destination a script gave a group. The campaign save keeps it, and the mission file
+-- gets a route from the vehicle's position to that point.
+function world.rememberRoute(groupName, point, onRoad, speedKmh)
+  if type(groupName) ~= "string" or groupName == "" or type(point) ~= "table" then return end
+  local dest = util.toVec2(point)
+  if not dest or dest.x == nil or dest.y == nil then return end
+  CTD.state.routes = CTD.state.routes or {}
+  CTD.state.routes[groupName] = {
+    x = dest.x, y = dest.y, onRoad = onRoad == true, speed = speedKmh or (onRoad and 80 or 20),
+  }
+end
+
+-- Close enough to the waypoint that the next launch should leave the vehicle parked.
+world.ARRIVED_M = 120
+
+function world.attachRoutes(objects)
+  local routes = CTD.state and CTD.state.routes
+  if type(routes) ~= "table" then return end
+  local alive = {}
+  for _, obj in ipairs(objects or {}) do
+    if obj.name then
+      alive[obj.name] = true
+      local route = routes[obj.name]
+      if type(route) == "table" and route.x and route.y then
+        if util.distance(obj, route) > world.ARRIVED_M then
+          obj.route = { x = route.x, y = route.y, onRoad = route.onRoad == true, speed = route.speed or 80 }
+        else
+          routes[obj.name] = nil
+          obj.route = { hold = true }
+        end
+      end
+    end
+  end
+  for name in pairs(routes) do
+    if not alive[name] then routes[name] = nil end
+  end
+end
+
+-- The mission file may have parked the column. Task it again so it keeps driving.
+function world.resumeRoutes()
+  local routes = CTD.state and CTD.state.routes
+  if type(routes) ~= "table" or not CTD.dcs or not CTD.dcs.routeGroup then return end
+  for name, route in pairs(routes) do
+    if type(route) == "table" and route.x and route.y and CTD.dcs.groupPosition then
+      local pos = CTD.dcs.groupPosition(name)
+      if pos and util.distance(pos, route) > world.ARRIVED_M then
+        CTD.dcs.routeGroup(name, route, route.onRoad == true, route.speed)
+      elseif pos then
+        routes[name] = nil
+      end
+    end
+  end
+end
+
 function world.capture()
   if not CTD.dcs.snapshotGround then return false end
   local roster = CTD.dcs.snapshotGround() or {}
@@ -313,6 +366,7 @@ function world.capture()
     end
   end
   table.sort(objects, function(a, b) return tostring(a.name) < tostring(b.name) end)
+  world.attachRoutes(objects)
   state.objects = objects
   state.seen = state.seen or {}
   for _, obj in ipairs(objects) do state.seen[obj.name] = true end
@@ -382,7 +436,10 @@ end
 
 function world.restore()
   local saved = CTD.state.world
-  if not saved or not saved.baselineReady or not CTD.dcs.groundRoster then return { spawn = {}, destroy = {}, adopt = {}, refresh = {} } end
+  if not saved or not saved.baselineReady or not CTD.dcs.groundRoster then
+    world.resumeRoutes()
+    return { spawn = {}, destroy = {}, adopt = {}, refresh = {} }
+  end
   world.hostingSaveCopy = world.isSaveCopy()
   if world.hostingSaveCopy and world.saveCopyIsStale(saved) then
     world.hostingSaveCopy = false
@@ -410,6 +467,7 @@ function world.restore()
   for _, name in ipairs(plan.adopt) do saved.baseline[name] = true end
   util.log("world restore: %d spawned, %d moved, %d removed, %d new editor units kept",
     #plan.spawn, #plan.refresh, #plan.destroy, #plan.adopt)
+  world.resumeRoutes()
   return plan
 end
 

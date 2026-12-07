@@ -330,7 +330,8 @@ local function factoryUnit(name)
 end
 
 local function reliefUnit(name)
-  return type(name) == "string" and name:sub(1, 7) == "Relief "
+  if type(name) ~= "string" then return false end
+  return name:sub(1, 7) == "Relief " or name:sub(1, 7) == "Column "
 end
 
 -- Dead units in DCS usually cannot be asked where they were. Remember who was standing
@@ -373,7 +374,7 @@ function outposts.respondToLoss(event)
   end
   local remembered = outposts.remembered(name) or outposts.remembered(groupName)
   if not remembered and (outposts.suppressedLoss(name) or outposts.suppressedLoss(groupName)) then return end
-  if factoryUnit(name) or factoryUnit(groupName) then return end
+  if factoryUnit(name) or factoryUnit(groupName) or reliefUnit(name) or reliefUnit(groupName) then return end
   if side and side ~= "red" then return end
   if category and category ~= "ground" and category ~= "structure" and category ~= "static" then return end
   local named = outposts.namedOutpost(name) or outposts.namedOutpost(groupName)
@@ -625,6 +626,18 @@ function outposts.seed()
   end
 end
 
+-- "Relief 1 1#004" belongs to outpost 1. "Relief 1-1 1#004" does not.
+local function columnFor(name, label)
+  if type(name) ~= "string" or type(label) ~= "string" then return false end
+  for _, prefix in ipairs({ "Column ", "Relief " }) do
+    local stem = prefix .. label
+    if name == stem or name:sub(1, #stem + 1) == stem .. "#" or name:sub(1, #stem + 1) == stem .. " " then
+      return true
+    end
+  end
+  return false
+end
+
 local function outpostOwned(name, label)
   local exact = "Red outpost " .. label
   if name == exact then return true end
@@ -668,6 +681,16 @@ function outposts.reroll()
       st.seeded = nil
       st.built = nil
       st.columnSent = nil
+      if CTD.dcs.groupNamesWithPrefix and CTD.dcs.destroyGroup then
+        for _, prefix in ipairs({ "Column ", "Relief " }) do
+          for _, name in ipairs(CTD.dcs.groupNamesWithPrefix(prefix)) do
+            if columnFor(name, o.label) then
+              CTD.dcs.destroyGroup(name)
+              if CTD.state.routes then CTD.state.routes[name] = nil end
+            end
+          end
+        end
+      end
       st.forceFill = true
       st.status = "intact"
       o.color = nil

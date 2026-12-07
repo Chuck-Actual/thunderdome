@@ -345,8 +345,8 @@ CTD.config = {
     seedKeepout = 80,
     -- Mission Editor: Structures, Shelter. The type id is Shelter. Do not pass a separate shape.
     hallType = "Shelter",
-    -- Bump this to tear down a factory or outpost and roll it again on the next start.
-    layout = 9,
+    -- 10 rolls the garrisons again so the one-column flag starts clean. Columns stay in the save after that.
+    layout = 10,
     seedTorMin = 2,
     seedTorMax = 4,
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.
@@ -1292,8 +1292,11 @@ function dcs.spawnGroup(template, point, alias, headingDeg, routeTo, onRoad, tas
     util.log("spawn %s failed: %s", tostring(alias), tostring(g))
     return nil
   end
-  if g and g.getName then return g:getName() end
-  if Group and Group.getByName and Group.getByName(groupName) then return groupName end
+  local spawned = (g and g.getName and g:getName()) or (Group and Group.getByName and Group.getByName(groupName) and groupName)
+  if spawned and dest and CTD.world and CTD.world.rememberRoute then
+    CTD.world.rememberRoute(spawned, dest, onRoad == true, onRoad and 80 or 20)
+  end
+  if spawned then return spawned end
   util.log("spawn %s failed", tostring(alias))
   return nil
 end
@@ -1312,6 +1315,9 @@ function dcs.routeGroup(groupName, point, onRoad, speedKmh)
   end
   local action = onRoad and "On Road" or "Off Road"
   local speed = routeSpeed(speedKmh or (onRoad and 80 or 20))
+  if CTD.world and CTD.world.rememberRoute then
+    CTD.world.rememberRoute(groupName, dest, onRoad == true, speedKmh or (onRoad and 80 or 20))
+  end
   local from = dcs.groupPosition(groupName) or dest
   local task = {
     id = "Mission",
@@ -1929,13 +1935,26 @@ function dcs.spawnSnapshot(obj)
     }
   end
   if #units == 0 then return false end
+  local x, y = obj.x or units[1].x, obj.y or units[1].y
+  local dest = obj.route
+  local points
+  if type(dest) == "table" and dest.x and dest.y and not dest.hold then
+    local action = dest.onRoad and "On Road" or "Off Road"
+    local speed = routeSpeed(dest.speed or (dest.onRoad and 80 or 20))
+    points = {
+      { x = x, y = y, type = action, action = action, speed = speed, speed_locked = false },
+      { x = dest.x, y = dest.y, type = action, action = action, speed = speed, speed_locked = false },
+    }
+  else
+    points = { { x = x, y = y, type = "Off Road", action = "Off Road", speed = 0 } }
+  end
   local groupData = {
     visible = true,
     task = "Ground Nothing",
     name = obj.name,
-    x = obj.x or units[1].x,
-    y = obj.y or units[1].y,
-    route = { points = { { x = obj.x or units[1].x, y = obj.y or units[1].y, type = "Off Road", action = "Off Road", speed = 0 } } },
+    x = x,
+    y = y,
+    route = { points = points },
     units = units,
   }
   local category = obj.kind == "ship" and Group.Category.SHIP or Group.Category.GROUND
@@ -2193,6 +2212,7 @@ local world = {}
 CTD.world = world
 
 -- Recreated by other campaign systems. Saving them here would spawn a second copy.
+-- A relief column is not in this list. It is saved where it stands, with the waypoint it is still driving to.
 local EXCLUDE_PREFIXES = {
   "Garrison ",
   "Convoy ",
@@ -2204,8 +2224,6 @@ local EXCLUDE_PREFIXES = {
   "Supply convoy",
   "Convoy escort",
   "Mi-26 ",
-  "Relief ",
-  "Column ",
   "CTD Pilot ",
   "Downed Pilot",
 }
@@ -2468,6 +2486,60 @@ function world.saveCopyIsStale(saved)
   return saved.savedAt - stamp > world.STALE_AFTER
 end
 
+-- The destination a script gave a group. The campaign save keeps it, and the mission file
+-- gets a route from the vehicle's position to that point.
+function world.rememberRoute(groupName, point, onRoad, speedKmh)
+  if type(groupName) ~= "string" or groupName == "" or type(point) ~= "table" then return end
+  local dest = util.toVec2(point)
+  if not dest or dest.x == nil or dest.y == nil then return end
+  CTD.state.routes = CTD.state.routes or {}
+  CTD.state.routes[groupName] = {
+    x = dest.x, y = dest.y, onRoad = onRoad == true, speed = speedKmh or (onRoad and 80 or 20),
+  }
+end
+
+-- Close enough to the waypoint that the next launch should leave the vehicle parked.
+world.ARRIVED_M = 120
+
+function world.attachRoutes(objects)
+  local routes = CTD.state and CTD.state.routes
+  if type(routes) ~= "table" then return end
+  local alive = {}
+  for _, obj in ipairs(objects or {}) do
+    if obj.name then
+      alive[obj.name] = true
+      local route = routes[obj.name]
+      if type(route) == "table" and route.x and route.y then
+        if util.distance(obj, route) > world.ARRIVED_M then
+          obj.route = { x = route.x, y = route.y, onRoad = route.onRoad == true, speed = route.speed or 80 }
+        else
+          routes[obj.name] = nil
+          obj.route = { hold = true }
+        end
+      end
+    end
+  end
+  for name in pairs(routes) do
+    if not alive[name] then routes[name] = nil end
+  end
+end
+
+-- The mission file may have parked the column. Task it again so it keeps driving.
+function world.resumeRoutes()
+  local routes = CTD.state and CTD.state.routes
+  if type(routes) ~= "table" or not CTD.dcs or not CTD.dcs.routeGroup then return end
+  for name, route in pairs(routes) do
+    if type(route) == "table" and route.x and route.y and CTD.dcs.groupPosition then
+      local pos = CTD.dcs.groupPosition(name)
+      if pos and util.distance(pos, route) > world.ARRIVED_M then
+        CTD.dcs.routeGroup(name, route, route.onRoad == true, route.speed)
+      elseif pos then
+        routes[name] = nil
+      end
+    end
+  end
+end
+
 function world.capture()
   if not CTD.dcs.snapshotGround then return false end
   local roster = CTD.dcs.snapshotGround() or {}
@@ -2498,6 +2570,7 @@ function world.capture()
     end
   end
   table.sort(objects, function(a, b) return tostring(a.name) < tostring(b.name) end)
+  world.attachRoutes(objects)
   state.objects = objects
   state.seen = state.seen or {}
   for _, obj in ipairs(objects) do state.seen[obj.name] = true end
@@ -2567,7 +2640,10 @@ end
 
 function world.restore()
   local saved = CTD.state.world
-  if not saved or not saved.baselineReady or not CTD.dcs.groundRoster then return { spawn = {}, destroy = {}, adopt = {}, refresh = {} } end
+  if not saved or not saved.baselineReady or not CTD.dcs.groundRoster then
+    world.resumeRoutes()
+    return { spawn = {}, destroy = {}, adopt = {}, refresh = {} }
+  end
   world.hostingSaveCopy = world.isSaveCopy()
   if world.hostingSaveCopy and world.saveCopyIsStale(saved) then
     world.hostingSaveCopy = false
@@ -2595,6 +2671,7 @@ function world.restore()
   for _, name in ipairs(plan.adopt) do saved.baseline[name] = true end
   util.log("world restore: %d spawned, %d moved, %d removed, %d new editor units kept",
     #plan.spawn, #plan.refresh, #plan.destroy, #plan.adopt)
+  world.resumeRoutes()
   return plan
 end
 
@@ -4881,7 +4958,8 @@ local function factoryUnit(name)
 end
 
 local function reliefUnit(name)
-  return type(name) == "string" and name:sub(1, 7) == "Relief "
+  if type(name) ~= "string" then return false end
+  return name:sub(1, 7) == "Relief " or name:sub(1, 7) == "Column "
 end
 
 -- Dead units in DCS usually cannot be asked where they were. Remember who was standing
@@ -4924,7 +5002,7 @@ function outposts.respondToLoss(event)
   end
   local remembered = outposts.remembered(name) or outposts.remembered(groupName)
   if not remembered and (outposts.suppressedLoss(name) or outposts.suppressedLoss(groupName)) then return end
-  if factoryUnit(name) or factoryUnit(groupName) then return end
+  if factoryUnit(name) or factoryUnit(groupName) or reliefUnit(name) or reliefUnit(groupName) then return end
   if side and side ~= "red" then return end
   if category and category ~= "ground" and category ~= "structure" and category ~= "static" then return end
   local named = outposts.namedOutpost(name) or outposts.namedOutpost(groupName)
@@ -5176,6 +5254,18 @@ function outposts.seed()
   end
 end
 
+-- "Relief 1 1#004" belongs to outpost 1. "Relief 1-1 1#004" does not.
+local function columnFor(name, label)
+  if type(name) ~= "string" or type(label) ~= "string" then return false end
+  for _, prefix in ipairs({ "Column ", "Relief " }) do
+    local stem = prefix .. label
+    if name == stem or name:sub(1, #stem + 1) == stem .. "#" or name:sub(1, #stem + 1) == stem .. " " then
+      return true
+    end
+  end
+  return false
+end
+
 local function outpostOwned(name, label)
   local exact = "Red outpost " .. label
   if name == exact then return true end
@@ -5219,6 +5309,16 @@ function outposts.reroll()
       st.seeded = nil
       st.built = nil
       st.columnSent = nil
+      if CTD.dcs.groupNamesWithPrefix and CTD.dcs.destroyGroup then
+        for _, prefix in ipairs({ "Column ", "Relief " }) do
+          for _, name in ipairs(CTD.dcs.groupNamesWithPrefix(prefix)) do
+            if columnFor(name, o.label) then
+              CTD.dcs.destroyGroup(name)
+              if CTD.state.routes then CTD.state.routes[name] = nil end
+            end
+          end
+        end
+      end
       st.forceFill = true
       st.status = "intact"
       o.color = nil
@@ -5467,19 +5567,6 @@ function factories.recoverUnbuilt()
       st.status = "active"
     end
   end
-end
-
-function factories.clearRelief()
-  if not CTD.dcs.groupNamesWithPrefix or not CTD.dcs.destroyGroup then return 0 end
-  local n = 0
-  for _, prefix in ipairs({ "Relief ", "Column " }) do
-    for _, name in ipairs(CTD.dcs.groupNamesWithPrefix(prefix)) do
-      CTD.dcs.destroyGroup(name)
-      n = n + 1
-    end
-  end
-  if n > 0 then util.log("removed %d relief vehicles", n) end
-  return n
 end
 
 function factories.columnLine(fromPoint, toPoint, label, index)
@@ -5935,7 +6022,6 @@ function factories.start()
   factories.reroll()
   factories.applySavedState()
   factories.recoverUnbuilt()
-  factories.clearRelief()
   factories.seed()
   if CTD.outposts then CTD.outposts.quiet = false end
   for _, f in ipairs(factories.list) do

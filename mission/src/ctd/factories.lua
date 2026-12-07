@@ -212,19 +212,6 @@ function factories.recoverUnbuilt()
   end
 end
 
-function factories.clearRelief()
-  if not CTD.dcs.groupNamesWithPrefix or not CTD.dcs.destroyGroup then return 0 end
-  local n = 0
-  for _, prefix in ipairs({ "Relief ", "Column " }) do
-    for _, name in ipairs(CTD.dcs.groupNamesWithPrefix(prefix)) do
-      CTD.dcs.destroyGroup(name)
-      n = n + 1
-    end
-  end
-  if n > 0 then util.log("removed %d relief vehicles", n) end
-  return n
-end
-
 function factories.columnLine(fromPoint, toPoint, label, index)
   local spots = factories.columnSpots(fromPoint, toPoint, index or 1, label)
   return spots[index or 1]
@@ -678,7 +665,6 @@ function factories.start()
   factories.reroll()
   factories.applySavedState()
   factories.recoverUnbuilt()
-  factories.clearRelief()
   factories.seed()
   if CTD.outposts then CTD.outposts.quiet = false end
   for _, f in ipairs(factories.list) do

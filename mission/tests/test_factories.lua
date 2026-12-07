@@ -219,7 +219,7 @@ T.test("a factory marked destroyed before its hangar existed is filled on the ne
   T.eq(w.statics["Red factory 1 hall"].type, "Shelter")
 end)
 
-T.test("relief vehicles are spaced and the next start removes them", function()
+T.test("relief vehicles are spaced and the next start keeps them", function()
   local w = T.fresh()
   w.zones = {
     { name = "CTD_FACTORY_1", point = { x = 0, y = 0 }, radius = 3000 },
@@ -239,13 +239,13 @@ T.test("relief vehicles are spaced and the next start removes them", function()
   for i = 2, #xs do
     T.ok(xs[i] - xs[i - 1] >= 100, "gap " .. (xs[i] - xs[i - 1]))
   end
-  T.ok(CTD.world.excluded("Relief 1 1#001"))
+  T.eq(CTD.world.excluded("Relief 1 1#001"), false)
   CTD.factories.start()
   local left = 0
   for _, g in pairs(w.groups) do
     if g.alias:find("Relief", 1, true) and g.alive > 0 then left = left + 1 end
   end
-  T.eq(left, 0)
+  T.eq(left, n)
 end)
 
 T.test("a column does not line up into the water or stack on one point", function()

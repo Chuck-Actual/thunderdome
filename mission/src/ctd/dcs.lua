@@ -513,8 +513,11 @@ function dcs.spawnGroup(template, point, alias, headingDeg, routeTo, onRoad, tas
     util.log("spawn %s failed: %s", tostring(alias), tostring(g))
     return nil
   end
-  if g and g.getName then return g:getName() end
-  if Group and Group.getByName and Group.getByName(groupName) then return groupName end
+  local spawned = (g and g.getName and g:getName()) or (Group and Group.getByName and Group.getByName(groupName) and groupName)
+  if spawned and dest and CTD.world and CTD.world.rememberRoute then
+    CTD.world.rememberRoute(spawned, dest, onRoad == true, onRoad and 80 or 20)
+  end
+  if spawned then return spawned end
   util.log("spawn %s failed", tostring(alias))
   return nil
 end
@@ -533,6 +536,9 @@ function dcs.routeGroup(groupName, point, onRoad, speedKmh)
   end
   local action = onRoad and "On Road" or "Off Road"
   local speed = routeSpeed(speedKmh or (onRoad and 80 or 20))
+  if CTD.world and CTD.world.rememberRoute then
+    CTD.world.rememberRoute(groupName, dest, onRoad == true, speedKmh or (onRoad and 80 or 20))
+  end
   local from = dcs.groupPosition(groupName) or dest
   local task = {
     id = "Mission",
@@ -1150,13 +1156,26 @@ function dcs.spawnSnapshot(obj)
     }
   end
   if #units == 0 then return false end
+  local x, y = obj.x or units[1].x, obj.y or units[1].y
+  local dest = obj.route
+  local points
+  if type(dest) == "table" and dest.x and dest.y and not dest.hold then
+    local action = dest.onRoad and "On Road" or "Off Road"
+    local speed = routeSpeed(dest.speed or (dest.onRoad and 80 or 20))
+    points = {
+      { x = x, y = y, type = action, action = action, speed = speed, speed_locked = false },
+      { x = dest.x, y = dest.y, type = action, action = action, speed = speed, speed_locked = false },
+    }
+  else
+    points = { { x = x, y = y, type = "Off Road", action = "Off Road", speed = 0 } }
+  end
   local groupData = {
     visible = true,
     task = "Ground Nothing",
     name = obj.name,
-    x = obj.x or units[1].x,
-    y = obj.y or units[1].y,
-    route = { points = { { x = obj.x or units[1].x, y = obj.y or units[1].y, type = "Off Road", action = "Off Road", speed = 0 } } },
+    x = x,
+    y = y,
+    route = { points = points },
     units = units,
   }
   local category = obj.kind == "ship" and Group.Category.SHIP or Group.Category.GROUND

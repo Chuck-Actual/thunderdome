@@ -660,3 +660,66 @@ T.test("every group in the campaign file has the fields the Mission Editor needs
     if zone.name == "CTD_SAVE_COPY" then T.eq(zone.heading, 0) end
   end
 end)
+
+T.test("a moving column is written with a road route to its waypoint", function()
+  local miz = loadMiz()
+  local mission = sampleMission()
+  local function column()
+    for _, group in ipairs(mission.coalition.blue.country[1].vehicle.group) do
+      if group.name == "Column 1#001" then return group end
+    end
+  end
+  local function tankRoute()
+    for _, group in ipairs(mission.coalition.blue.country[1].vehicle.group) do
+      if group.name == "Tank 1" then return group.route.points[1].action end
+    end
+  end
+  miz.patch(mission, {
+    baseline = { ["Tank 1"] = true },
+    seen = {},
+    objects = {
+      { name = "Tank 1", kind = "vehicle", x = 0, y = 0, units = { { name = "Tank 1", x = 0, y = 0 } } },
+      { name = "Column 1#001", kind = "vehicle", coalition = "blue", country = 2, x = 100, y = 40,
+        units = { { name = "Column 1#001-01", type = "T-72B", x = 100, y = 40, heading = 0 } },
+        route = { x = 8000, y = 40, onRoad = true, speed = 80 } },
+    },
+  })
+  local g = column()
+  T.ok(g, "the column is in the mission")
+  T.eq(#g.route.points, 2)
+  T.eq(g.route.points[1].x, 100)
+  T.eq(g.route.points[1].action, "On Road")
+  T.eq(g.route.points[1].type, "On Road")
+  T.eq(g.route.points[1].speed_locked, false)
+  T.eq(g.route.points[2].x, 8000)
+  T.eq(g.route.points[2].y, 40)
+  T.eq(missing(g.route.points[2], EDITOR_FIELDS.vehiclePoint), "")
+  T.eq(tankRoute(), "On Road", "a parked group keeps the route it already had")
+  miz.patch(mission, {
+    baseline = { ["Tank 1"] = true },
+    seen = { ["Column 1#001"] = true },
+    objects = {
+      { name = "Tank 1", kind = "vehicle", x = 0, y = 0, units = { { name = "Tank 1", x = 0, y = 0 } } },
+      { name = "Column 1#001", kind = "vehicle", coalition = "blue", country = 2, x = 500, y = 40,
+        units = { { name = "Column 1#001-01", type = "T-72B", x = 500, y = 40, heading = 0 } },
+        route = { x = 8000, y = 40, onRoad = true, speed = 80 } },
+    },
+  })
+  T.eq(g.route.points[1].x, 500)
+  T.eq(g.route.points[2].x, 8000)
+  T.eq(g.units[1].x, 500)
+  miz.patch(mission, {
+    baseline = { ["Tank 1"] = true },
+    seen = { ["Column 1#001"] = true },
+    objects = {
+      { name = "Tank 1", kind = "vehicle", x = 0, y = 0, units = { { name = "Tank 1", x = 0, y = 0 } } },
+      { name = "Column 1#001", kind = "vehicle", x = 7900, y = 40,
+        units = { { name = "Column 1#001-01", type = "T-72B", x = 7900, y = 40 } },
+        route = { hold = true } },
+    },
+  })
+  T.eq(#g.route.points, 1)
+  T.eq(g.route.points[1].action, "Off Road")
+  T.eq(g.route.points[1].speed, 0)
+  T.eq(g.route.points[1].speed_locked, true)
+end)

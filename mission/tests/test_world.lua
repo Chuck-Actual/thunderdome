@@ -279,3 +279,56 @@ T.test("td_syria_start.miz has no marker, so missing units come back as before",
   T.eq(CTD.world.hostingSaveCopy, false)
   T.eq(spawned[1], "Built Humvee")
 end)
+
+T.test("a relief column is saved with the waypoint it has not reached", function()
+  local w = T.fresh()
+  CTD.world.rememberRoute("Column 1#001", { x = 5000, y = 0 }, true, 80)
+  CTD.world.rememberRoute("Relief 1-2 3#009", { x = 9000, y = 40 }, true, 80)
+  w.dcs.snapshotGround = function()
+    return {
+      { name = "Column 1#001", kind = "vehicle", x = 100, y = 0, coalition = "red",
+        units = { { name = "Column 1#001-01", type = "T-72B", x = 100, y = 0 } } },
+      { name = "Relief 1-2 3#009", kind = "vehicle", x = 200, y = 40, coalition = "red",
+        units = { { name = "Relief 1-2 3#009-01", type = "BMP-2", x = 200, y = 40 } } },
+    }
+  end
+  T.ok(CTD.world.capture())
+  T.eq(CTD.world.excluded("Column 1#001"), false)
+  T.eq(CTD.world.excluded("Relief 1 1#001"), false)
+  local byName = {}
+  for _, obj in ipairs(CTD.state.world.objects) do byName[obj.name] = obj end
+  T.eq(byName["Column 1#001"].route.x, 5000)
+  T.eq(byName["Column 1#001"].route.onRoad, true)
+  T.eq(byName["Relief 1-2 3#009"].route.y, 40)
+  T.ok(w.files["save/world.lua"]:find("Column 1#001", 1, true))
+end)
+
+T.test("a column that arrived is parked and a dead column's waypoint is dropped", function()
+  local w = T.fresh()
+  CTD.state.routes = {
+    ["Column 1#001"] = { x = 100, y = 0, onRoad = true, speed = 80 },
+    ["Column 1#002"] = { x = 9000, y = 0, onRoad = true, speed = 80 },
+  }
+  w.dcs.snapshotGround = function()
+    return { { name = "Column 1#001", kind = "vehicle", x = 80, y = 0, units = { { name = "Column 1#001-01", x = 80, y = 0 } } } }
+  end
+  CTD.world.capture()
+  T.eq(CTD.state.world.objects[1].route.hold, true)
+  T.eq(CTD.state.routes["Column 1#001"], nil)
+  T.eq(CTD.state.routes["Column 1#002"], nil)
+end)
+
+T.test("mission start tasks a saved column onward and leaves one that arrived parked", function()
+  local w = T.fresh()
+  CTD.state.routes = {
+    ["Column 1#001"] = { x = 5000, y = 0, onRoad = true, speed = 80 },
+    ["Column 1#002"] = { x = 90, y = 0, onRoad = true, speed = 80 },
+  }
+  w.groups["Column 1#001"] = { pos = { x = 100, y = 0 }, alive = 1, side = "red", alias = "Column 1" }
+  w.groups["Column 1#002"] = { pos = { x = 80, y = 0 }, alive = 1, side = "red", alias = "Column 1" }
+  CTD.world.resumeRoutes()
+  T.eq(w.groups["Column 1#001"].routedTo.x, 5000)
+  T.eq(w.groups["Column 1#002"].routedTo, nil)
+  T.eq(CTD.state.routes["Column 1#002"], nil)
+  T.eq(CTD.state.routes["Column 1#001"].x, 5000)
+end)

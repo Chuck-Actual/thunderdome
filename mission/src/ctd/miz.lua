@@ -398,15 +398,31 @@ local function nextId(state)
 end
 
 -- Groups are written with every field the Mission Editor writes. The editor stops loading on a group that lacks them.
-local function vehicleRoute(x, y)
+local function routePoint(x, y, action, speed, locked)
+  return {
+    alt = 0, alt_type = "BARO", type = action == "On Road" and "On Road" or "Turning Point", action = action,
+    formation_template = "", ETA = 0, ETA_locked = locked, speed = speed, speed_locked = locked, x = x, y = y,
+    task = { id = "ComboTask", params = { tasks = {} } },
+  }
+end
+
+local function vehicleRoute(x, y, dest)
+  if type(dest) == "table" and dest.x and dest.y and not dest.hold then
+    local action = dest.onRoad and "On Road" or "Off Road"
+    local kmh = tonumber(dest.speed) or (dest.onRoad and 80 or 20)
+    if kmh > 80 then kmh = 80 end
+    if kmh < 10 then kmh = 10 end
+    local speed = kmh / 3.6
+    return {
+      spans = {},
+      routeRelativeTOT = true,
+      points = { routePoint(x, y, action, speed, false), routePoint(dest.x, dest.y, action, speed, false) },
+    }
+  end
   return {
     spans = {},
     routeRelativeTOT = true,
-    points = { {
-      alt = 0, alt_type = "BARO", type = "Turning Point", action = "Off Road", formation_template = "",
-      ETA = 0, ETA_locked = true, speed = 0, speed_locked = true, x = x, y = y,
-      task = { id = "ComboTask", params = { tasks = {} } },
-    } },
+    points = { routePoint(x, y, "Off Road", 0, true) },
   }
 end
 
@@ -446,7 +462,7 @@ local function vehicleGroup(obj, ids)
     uncontrollable = false,
     start_time = 0,
     groupId = nextId(ids),
-    route = vehicleRoute(x, y),
+    route = vehicleRoute(x, y, obj.route),
     units = units,
   }
 end
@@ -561,6 +577,12 @@ local function updateGroup(group, obj)
   end
   -- A unit killed inside a living group stays out. A save with no matching names leaves the group alone.
   if #kept > 0 then group.units = kept end
+  -- A column keeps the waypoint it has not reached. The first point is where it is now.
+  if type(obj.route) == "table" then
+    local ux, uy = group.x, group.y
+    if kept[1] then ux, uy = kept[1].x or ux, kept[1].y or uy end
+    group.route = vehicleRoute(ux, uy, obj.route)
+  end
 end
 
 local function findGroup(mission, name)

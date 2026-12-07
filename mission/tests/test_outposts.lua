@@ -170,6 +170,18 @@ T.test("a second launch does not roll a new roadblock", function()
   T.eq(#plan.spawn, #first, "the hook puts the same vehicles back")
 end)
 
+T.test("the factory hall inside an outpost zone does not start the capture clock", function()
+  local w = T.fresh()
+  w.zones = { { name = "CTD_OUTPOST_1", point = { x = 0, y = 0 }, radius = 3000 } }
+  w.statics["Red factory 1 hall"] = { side = "red", point = { x = 100, y = 0 }, alive = true }
+  CTD.outposts.start()
+  w.statics["Red factory 1 hall"].alive = false
+  CTD.events.dispatch({ id = "dead", initiatorName = "Red factory 1 hall" })
+  w.advance(40)
+  T.eq(CTD.outposts.status(CTD.outposts.list[1]), "intact")
+  T.eq(CTD.outposts.list[1].timerEndsAt, nil)
+end)
+
 T.test("a captured script outpost is rebuilt once when its layout is old", function()
   local w = T.fresh()
   w.zones = { { name = "CTD_OUTPOST_1", point = { x = 0, y = 0 }, radius = 3000 } }

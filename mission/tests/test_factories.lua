@@ -172,6 +172,23 @@ T.test("an empty factory zone is filled once with a hall, a Tor, and two Strelas
   T.eq(again, 16)
 end)
 
+T.test("a water check that flags every point still spawns the factory and the column on the zone", function()
+  local w = T.fresh()
+  w.zones = {
+    { name = "CTD_FACTORY_1", point = { x = 0, y = 0 }, radius = 3000 },
+  }
+  CTD.dcs.inWater = function() return true end
+  CTD.factories.start()
+  T.ok(w.statics["Red factory 1 hall"] and w.statics["Red factory 1 hall"].alive)
+  local n = 0
+  for _, g in pairs(w.groups) do
+    if g.alias:find("Red factory 1 #", 1, true) and g.alive > 0 then n = n + 1 end
+  end
+  T.eq(n, 16)
+  local column = CTD.factories.reliefColumn({ name = "CTD_OUTPOST_1", label = "1", point = { x = 8000, y = 0 } })
+  T.ok(column >= 10, "column " .. column)
+end)
+
 T.test("a factory that already has a building is left as it was placed", function()
   local w = setup()
   T.eq(#groupsWithAlias(w, "Red factory"), 0)

@@ -222,21 +222,40 @@ function factories.columnLine(fromPoint, toPoint, label, index)
   lane = (lane % 5 - 2) * 90
   local back = 200 + (index - 1) * 120
   local spot = { x = from.x - ux * back + px * lane, y = from.y - uy * back + py * lane }
-  return factories.drySpot(spot, to)
+  return factories.drySpot(spot, to, from)
 end
 
--- A spot in the sea walks toward the destination until it finds land. A column does not spawn in the water.
-function factories.drySpot(spot, toward)
-  if not CTD.dcs.inWater or not CTD.dcs.inWater(spot) then return spot end
-  local from, to = util.toVec2(spot), util.toVec2(toward)
-  local dx, dy = to.x - from.x, to.y - from.y
-  local len = math.sqrt(dx * dx + dy * dy)
-  if len < 1 then return nil end
-  for step = 1, 40 do
-    local p = { x = from.x + (dx / len) * step * 80, y = from.y + (dy / len) * step * 80 }
-    if not CTD.dcs.inWater(p) then return p end
+-- A spot in the sea moves onto land. The zone center is the last resort, because that point was placed on land.
+function factories.drySpot(spot, toward, anchor)
+  local function dry(p)
+    return p and (not CTD.dcs.inWater or not CTD.dcs.inWater(p))
   end
-  return nil
+  if dry(spot) then return util.toVec2(spot) end
+  local function walk(fromPoint, toPoint)
+    if not fromPoint or not toPoint then return nil end
+    local a, b = util.toVec2(fromPoint), util.toVec2(toPoint)
+    local dx, dy = b.x - a.x, b.y - a.y
+    local len = math.sqrt(dx * dx + dy * dy)
+    if len < 1 then return dry(b) and b or nil end
+    for step = 1, 40 do
+      local p = { x = a.x + (dx / len) * step * 80, y = a.y + (dy / len) * step * 80 }
+      if dry(p) then return p end
+    end
+    return nil
+  end
+  local found = walk(spot, toward) or walk(spot, anchor)
+  if found then return found end
+  if dry(anchor) then return util.toVec2(anchor) end
+  if dry(toward) then return util.toVec2(toward) end
+  local origin = util.toVec2(anchor or toward or spot)
+  for ring = 1, 15 do
+    for dir = 0, 15 do
+      local ang = dir * (math.pi / 8)
+      local p = { x = origin.x + math.cos(ang) * ring * 80, y = origin.y + math.sin(ang) * ring * 80 }
+      if dry(p) then return p end
+    end
+  end
+  return origin
 end
 
 function factories.grid(f)
@@ -431,15 +450,19 @@ function factories.seed()
     local st = factoryState(f.name)
     if factories.status(f) == "active" and (st.forceFill or not factories.noteHall(f)) then
       local prefix = "Red factory " .. f.label .. " #"
-      local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(prefix) or {}
+      local existing = {}
+      if CTD.dcs.groupNamesWithPrefix then
+        for _, name in ipairs(CTD.dcs.groupNamesWithPrefix(prefix)) do
+          if not CTD.dcs.groupAliveCount or CTD.dcs.groupAliveCount(name) > 0 then existing[#existing + 1] = name end
+        end
+      end
       if st.forceFill and CTD.dcs.destroyGroup then
         for _, name in ipairs(existing) do CTD.dcs.destroyGroup(name) end
         existing = {}
       end
       st.forceFill = nil
-      if #existing > 0 then
-        st.seeded = true
-      else
+      local spawned = #existing
+      if #existing == 0 then
         local tors = math.random(cfg().seedTorMin or 2, cfg().seedTorMax or 4)
         local templates = {}
         local body = n - tors - 2
@@ -450,28 +473,28 @@ function factories.seed()
         for _ = 1, tors do templates[#templates + 1] = cfg().seedTor or "CTD_TPL_RED_TOR" end
         local facing = facingDegrees(f.point)
         local spots = clusterPoints(f.point, math.min(reach, math.max(f.radius or reach, keepout + 40)), #templates, keepout)
-        local spawned = {}
+        spawned = 0
         for i, template in ipairs(templates) do
           local spot = spots[i]
-          if CTD.dcs.inWater and CTD.dcs.inWater(spot) then spot = factories.drySpot(spot, f.point) end
+          if CTD.dcs.inWater and CTD.dcs.inWater(spot) then spot = factories.drySpot(spot, f.point, f.point) end
           if spot then
             local name = CTD.dcs.spawnGroup(template, spot, string.format("Red factory %s #%d", f.label, i), facing)
-            if name then spawned[#spawned + 1] = name end
+            if name then spawned = spawned + 1 end
           end
         end
-        local hallName = "Red factory " .. f.label .. " hall"
-        if CTD.dcs.destroyStatic then CTD.dcs.destroyStatic(hallName) end
-        local hall = CTD.dcs.spawnStatic(hallName, cfg().hallType or "Shelter", f.point, 0)
-        if not hall then
-          util.log("factory %s hall did not spawn", f.label)
-        else
-          f.statics = { hall }
-          factories.staticOwner[hall.name] = f
-          st.seeded = true
-          st.hallSeen = true
-          st.layout = cfg().layout or 4
-          util.log("factory %s seeded %d vehicles and the hall", f.label, #spawned)
-        end
+      end
+      local hallName = "Red factory " .. f.label .. " hall"
+      if CTD.dcs.destroyStatic then CTD.dcs.destroyStatic(hallName) end
+      local hall = CTD.dcs.spawnStatic(hallName, cfg().hallType or "Shelter", f.point, 0)
+      if not hall then
+        util.log("factory %s hall did not spawn", f.label)
+      else
+        f.statics = { hall }
+        factories.staticOwner[hall.name] = f
+        st.seeded = true
+        st.hallSeen = true
+        st.layout = cfg().layout or 4
+        util.log("factory %s seeded %d vehicles and the hall", f.label, spawned)
       end
     end
   end
@@ -527,12 +550,14 @@ function factories.reroll()
 end
 
 function factories.start()
+  if CTD.outposts then CTD.outposts.quiet = true end
   factories.discover()
   factories.reroll()
   factories.applySavedState()
   factories.recoverUnbuilt()
   factories.clearRelief()
   factories.seed()
+  if CTD.outposts then CTD.outposts.quiet = false end
   for _, f in ipairs(factories.list) do
     if factories.status(f) == "destroyed" then factories.launchRepair(f) end
   end

@@ -31,12 +31,17 @@ function outposts.discover()
       label = zone.name:sub(#prefix + 1),
       point = zone.point,
       radius = zone.radius or 0,
-      statics = CTD.dcs.staticsInZone(zone, "red"),
+      statics = {},
       color = nil,
       timerEndsAt = nil,
     }
+    for _, s in ipairs(CTD.dcs.staticsInZone(zone, "red")) do
+      if outposts.ownStatic(s.name) then
+        o.statics[#o.statics + 1] = s
+        outposts.staticOwner[s.name] = o
+      end
+    end
     table.insert(outposts.list, o)
-    for _, s in ipairs(o.statics) do outposts.staticOwner[s.name] = o end
     outposts.noteBuilt(o)
   end
   util.log("outposts: %d red outposts", #outposts.list)
@@ -55,6 +60,7 @@ function outposts.applySavedState()
       outposts.markLost(o)
     else
       st.status = "intact"
+      st.columnSent = nil
     end
   end
 end
@@ -89,6 +95,11 @@ function outposts.areaCaptured(area)
     owner = best
   end
   return owner and outposts.status(owner) == "captured" or false
+end
+
+-- The factory hall can sit inside a 3 km outpost circle. It is not the outpost building.
+function outposts.ownStatic(name)
+  return type(name) == "string" and name:sub(1, 12) ~= "Red factory "
 end
 
 function outposts.structureAlive(s)
@@ -141,6 +152,7 @@ function outposts.markDestroyed(o)
   st.status = "contested"
   o.color = nil
   o.timerEndsAt = CTD.dcs.now() + (cfg().holdSeconds or 120)
+  o.flashMinute = nil
   outposts.setColor(o, outposts.evaluateColor(o))
   if CTD.redair then CTD.redair.respondToOutpostLoss(o.point) end
   CTD.dcs.notify("outpost_destroyed", { outpost = o.label })
@@ -203,16 +215,21 @@ function outposts.countdown()
   local lines = {}
   for _, o in ipairs(outposts.list) do
     if outposts.status(o) == "contested" and o.timerEndsAt and o.timerEndsAt > now then
-      local left = math.floor(o.timerEndsAt - now + 0.5)
-      lines[#lines + 1] = string.format("Outpost %s  %d:%02d", outposts.grid(o), math.floor(left / 60), left % 60)
+      local mins = math.ceil((o.timerEndsAt - now) / 60)
+      if mins >= 1 and o.flashMinute ~= mins then
+        o.flashMinute = mins
+        local word = mins == 1 and "minute" or "minutes"
+        lines[#lines + 1] = string.format("Outpost %s  %d %s", outposts.grid(o), mins, word)
+      end
     end
   end
   if #lines > 0 and CTD.dcs.message then
-    CTD.dcs.message("all", table.concat(lines, "\n"), 2, true)
+    CTD.dcs.message("all", table.concat(lines, "\n"), 15)
   end
 end
 
 function outposts.respondToLoss(event)
+  if outposts.quiet then return end
   local name, side, category, pos
   if event.id == "kill" then
     name, side, category, pos = event.targetName, event.targetCoalition, event.targetCategory, event.targetPos or event.pos
@@ -229,8 +246,7 @@ function outposts.respondToLoss(event)
     if outposts.status(o) ~= "captured" and radius > 0 and util.distance(point, o.point) <= radius then
       local st = outpostState(o.name)
       if not st.columnSent and CTD.factories and CTD.factories.reliefColumn then
-        st.columnSent = true
-        CTD.factories.reliefColumn(o)
+        if CTD.factories.reliefColumn(o) > 0 then st.columnSent = true end
       end
       return
     end
@@ -452,7 +468,7 @@ function outposts.seed()
           local template = pool[((i - 1) % #pool) + 1]
           local spot = spots[i]
           if spot and CTD.dcs.inWater and CTD.dcs.inWater(spot) and CTD.factories and CTD.factories.drySpot then
-            spot = CTD.factories.drySpot(spot, o.point)
+            spot = CTD.factories.drySpot(spot, o.point, o.point)
           end
           if spot then
             local name = CTD.dcs.spawnGroup(template, spot, string.format("Red outpost %s #%d", o.label, i), facing)
@@ -518,6 +534,7 @@ function outposts.reroll()
 end
 
 function outposts.start()
+  outposts.quiet = true
   outposts.discover()
   outposts.reroll()
   outposts.applySavedState()
@@ -529,6 +546,7 @@ function outposts.start()
   CTD.every(cfg().evaluateInterval, outposts.tick, 15)
   CTD.every(1, outposts.countdown, 1)
   CTD.every(cfg().evaluateInterval, outposts.tickRoadblocks, 20)
+  outposts.quiet = false
 end
 
 return outposts

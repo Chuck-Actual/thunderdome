@@ -398,10 +398,10 @@ local function nextId(state)
 end
 
 -- Groups are written with every field the Mission Editor writes. The editor stops loading on a group that lacks them.
-local function routePoint(x, y, action, speed, locked)
+local function routePoint(x, y, action, speed, speedLocked, etaLocked)
   return {
     alt = 0, alt_type = "BARO", type = action == "On Road" and "On Road" or "Turning Point", action = action,
-    formation_template = "", ETA = 0, ETA_locked = locked, speed = speed, speed_locked = locked, x = x, y = y,
+    formation_template = "", ETA = 0, ETA_locked = etaLocked, speed = speed, speed_locked = speedLocked, x = x, y = y,
     task = { id = "ComboTask", params = { tasks = {} } },
   }
 end
@@ -416,13 +416,18 @@ local function vehicleRoute(x, y, dest)
     return {
       spans = {},
       routeRelativeTOT = true,
-      points = { routePoint(x, y, action, speed, false), routePoint(dest.x, dest.y, action, speed, false) },
+      -- Speed stays unlocked so the vehicle runs at its own top speed. The first departure time
+      -- is locked: the editor will not save a route whose every point has ETA_locked false.
+      points = {
+        routePoint(x, y, action, speed, false, true),
+        routePoint(dest.x, dest.y, action, speed, false, false),
+      },
     }
   end
   return {
     spans = {},
     routeRelativeTOT = true,
-    points = { routePoint(x, y, "Off Road", 0, true) },
+    points = { routePoint(x, y, "Off Road", 0, true, true) },
   }
 end
 
@@ -460,6 +465,7 @@ local function vehicleGroup(obj, ids)
     hidden = false,
     lateActivation = false,
     uncontrollable = false,
+    probability = 1,
     start_time = 0,
     groupId = nextId(ids),
     route = vehicleRoute(x, y, obj.route),
@@ -1010,6 +1016,28 @@ function miz.barePads(mission, drop, farpByName)
   return bare
 end
 
+-- The editor opens a file that is missing these, then refuses to save. The dialog lists every
+-- ground group whose probability is not a number, and every route with no locked departure.
+local function repairEditorGroups(mission)
+  walkCountries(mission, function(_, country)
+    local groups = country.vehicle and country.vehicle.group
+    if type(groups) ~= "table" then return end
+    for _, group in pairs(groups) do
+      if type(group) == "table" then
+        if type(group.probability) ~= "number" then group.probability = 1 end
+        local points = group.route and group.route.points
+        if type(points) == "table" and type(points[1]) == "table" then
+          local locked = false
+          for _, point in ipairs(points) do
+            if type(point) == "table" and point.ETA_locked then locked = true end
+          end
+          if not locked then points[1].ETA_locked = true end
+        end
+      end
+    end
+  end)
+end
+
 -- Returns what the warehouses file needs: unit ids that left the mission and pads that joined it.
 function miz.patch(mission, world)
   -- Everything the campaign has ever saved and is no longer alive leaves the file, so a
@@ -1173,6 +1201,7 @@ function miz.patch(mission, world)
 
   local first = (world.farps or {})[1]
   ensureMarker(mission, first and { x = first.x, y = first.y } or nil, world.savedAt)
+  repairEditorGroups(mission)
   return mission, result
 end
 

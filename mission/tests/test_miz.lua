@@ -579,7 +579,7 @@ end)
 
 -- The field lists below are what the Mission Editor writes in td_syria_start.miz. A group missing them keeps the editor on its loading screen.
 local EDITOR_FIELDS = {
-  vehicleGroup = { "groupId", "hidden", "name", "route", "start_time", "task", "taskSelected", "tasks", "uncontrollable", "units", "visible", "x", "y" },
+  vehicleGroup = { "groupId", "hidden", "name", "probability", "route", "start_time", "task", "taskSelected", "tasks", "uncontrollable", "units", "visible", "x", "y" },
   vehicleUnit = { "coldAtStart", "heading", "name", "playerCanDrive", "skill", "type", "unitId", "x", "y" },
   vehiclePoint = { "ETA", "ETA_locked", "action", "alt", "alt_type", "formation_template", "speed", "speed_locked", "task", "type", "x", "y" },
   staticGroup = { "dead", "groupId", "heading", "name", "route", "units", "x", "y" },
@@ -691,6 +691,9 @@ T.test("a moving column is written with a road route to its waypoint", function(
   T.eq(g.route.points[1].action, "On Road")
   T.eq(g.route.points[1].type, "On Road")
   T.eq(g.route.points[1].speed_locked, false)
+  T.eq(g.route.points[1].ETA_locked, true)
+  T.eq(g.route.points[2].ETA_locked, false)
+  T.eq(g.probability, 1)
   T.eq(g.route.points[2].x, 8000)
   T.eq(g.route.points[2].y, 40)
   T.eq(missing(g.route.points[2], EDITOR_FIELDS.vehiclePoint), "")

@@ -400,7 +400,9 @@ end
 -- Groups are written with every field the Mission Editor writes. The editor stops loading on a group that lacks them.
 local function routePoint(x, y, action, speed, speedLocked, etaLocked)
   return {
-    alt = 0, alt_type = "BARO", type = action == "On Road" and "On Road" or "Turning Point", action = action,
+    -- Ground waypoints are always a Turning Point. "On Road" is the action. A type of "On Road"
+    -- is not a waypoint type the editor can open.
+    alt = 0, alt_type = "BARO", type = "Turning Point", action = action,
     formation_template = "", ETA = 0, ETA_locked = etaLocked, speed = speed, speed_locked = speedLocked, x = x, y = y,
     task = { id = "ComboTask", params = { tasks = {} } },
   }
@@ -416,12 +418,12 @@ local function vehicleRoute(x, y, dest)
     return {
       spans = {},
       routeRelativeTOT = true,
-      -- The editor refuses the last waypoint when its speed and its time are both unlocked, because
-      -- that point is not between two waypoints that have a locked time. The first point keeps the
-      -- departure time locked and the speed unlocked. The last point locks the speed. Mission start
+      -- Clicking the unit opens the route panel, and that panel errors out of me_route.lua when
+      -- the first waypoint has its speed unlocked: "waypoint 1 with both unlocked speed and TOT".
+      -- The last waypoint also has to lock its speed, or the save dialog rejects it. Mission start
       -- tasks the vehicle again with the speed unlocked, so it still runs at its own top speed.
       points = {
-        routePoint(x, y, action, speed, false, true),
+        routePoint(x, y, action, speed, true, true),
         routePoint(dest.x, dest.y, action, speed, true, false),
       },
     }
@@ -1053,8 +1055,12 @@ local function repairEditorGroups(mission)
           end
           if not locked then points[1].ETA_locked = true end
           for i, point in ipairs(points) do
-            if type(point) == "table" and not point.speed_locked and not point.ETA_locked and not surroundedByLockedTime(points, i) then
-              point.speed_locked = true
+            if type(point) == "table" then
+              if point.type == "On Road" or point.type == nil or point.type == "" then point.type = "Turning Point" end
+              -- A first waypoint with an unlocked speed cannot be selected. The panel dies in
+              -- me_route.lua before the group opens. Lock the speed unless the point sits between
+              -- two locked times, which is the one place an unlocked speed is legal.
+              if not point.speed_locked and not surroundedByLockedTime(points, i) then point.speed_locked = true end
             end
           end
         end

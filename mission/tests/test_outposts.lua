@@ -233,6 +233,75 @@ T.test("a wet outpost zone does not stack its vehicles on the building", functio
   end
 end)
 
+T.test("each outpost gets one convoy for the unit that died, and a restart keeps that", function()
+  local w = T.fresh()
+  w.zones = {
+    { name = "CTD_FACTORY_1", point = { x = 0, y = 0 }, radius = 500 },
+    { name = "CTD_OUTPOST_1", point = { x = 0, y = 0 }, radius = 3000 },
+    { name = "CTD_OUTPOST_1-2", point = { x = 20000, y = 0 }, radius = 3000 },
+  }
+  CTD.factories.start()
+  CTD.outposts.start()
+  local function relief(label)
+    local n = 0
+    for _, g in pairs(w.groups) do
+      if g.alias:find("Relief " .. label .. " ", 1, true) and g.alive > 0 then n = n + 1 end
+    end
+    return n
+  end
+  CTD.events.dispatch({
+    id = "dead",
+    initiatorName = "BMP-2",
+    initiatorCoalition = "red",
+    initiatorCategory = "ground",
+    pos = { x = 100, y = 0 },
+  })
+  T.ok(relief("1") >= 10, "outpost 1 column " .. relief("1"))
+  T.eq(relief("1-2"), 0)
+  local first = relief("1")
+  CTD.events.dispatch({
+    id = "kill",
+    pos = { x = 100, y = 0 },
+    targetName = "Red outpost 1-2 #1#010-01",
+    targetCoalition = "red",
+    targetCategory = "ground",
+    targetPos = { x = 20100, y = 0 },
+  })
+  T.ok(relief("1-2") >= 10, "outpost 1-2 column " .. relief("1-2"))
+  T.eq(relief("1"), first, "the shooter zone does not take a second convoy")
+  local second = relief("1-2")
+  CTD.events.dispatch({
+    id = "dead",
+    initiatorName = "editor truck",
+    initiatorCoalition = "red",
+    initiatorCategory = "ground",
+    pos = { x = 20200, y = 0 },
+  })
+  T.eq(relief("1-2"), second)
+  local far
+  for _, o in ipairs(CTD.outposts.list) do
+    if o.label == "1-2" then far = o end
+  end
+  CTD.outposts.rebuild(far)
+  CTD.events.dispatch({
+    id = "dead",
+    initiatorName = "editor truck 2",
+    initiatorCoalition = "red",
+    initiatorCategory = "ground",
+    pos = { x = 20300, y = 0 },
+  })
+  T.eq(relief("1-2"), second, "recapture does not earn another convoy")
+  CTD.outposts.start()
+  CTD.events.dispatch({
+    id = "dead",
+    initiatorName = "editor truck 3",
+    initiatorCoalition = "red",
+    initiatorCategory = "ground",
+    pos = { x = 20400, y = 0 },
+  })
+  T.eq(relief("1-2"), second, "a restart does not earn another convoy")
+end)
+
 T.test("a dead outpost vehicle with no position still sends the factory column", function()
   local w = T.fresh()
   w.zones = {

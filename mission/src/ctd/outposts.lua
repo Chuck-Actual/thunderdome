@@ -61,7 +61,6 @@ function outposts.applySavedState()
       outposts.markLost(o)
     else
       st.status = "intact"
-      st.columnSent = nil
     end
   end
 end
@@ -200,6 +199,7 @@ function outposts.markDestroyed(o)
   outposts.setColor(o, outposts.evaluateColor(o))
   if CTD.redair then CTD.redair.respondToOutpostLoss(o.point) end
   CTD.dcs.notify("outpost_destroyed", { outpost = o.label })
+  outposts.requestColumn(o)
 end
 
 function outposts.evaluateColor(o)
@@ -224,7 +224,6 @@ function outposts.rebuild(o)
     end
   end
   CTD.dcs.removeDrawing("outpost-" .. o.name)
-  st.columnSent = nil
   CTD.dcs.message("all", string.format("Outpost in %s was recaptured", outposts.grid(o)), 20)
 end
 
@@ -304,38 +303,49 @@ local function living(name)
   return CTD.dcs.groupAliveCount and CTD.dcs.groupAliveCount(name) > 0
 end
 
+function outposts.zoneAt(point)
+  if not point then return nil end
+  local best, bestD
+  for _, o in ipairs(outposts.list) do
+    local radius = o.radius or o.zoneRadius or 0
+    if radius > 0 then
+      local d = util.distance(point, o.point)
+      if d <= radius and (not bestD or d < bestD) then best, bestD = o, d end
+    end
+  end
+  return best
+end
+
+-- One convoy per outpost for the life of the campaign. Recapture and a restart do not reset it.
+function outposts.requestColumn(o)
+  if not o or outposts.status(o) == "captured" then return end
+  local st = outpostState(o.name)
+  if st.columnSent or not CTD.factories or not CTD.factories.reliefColumn then return end
+  if CTD.factories.reliefColumn(o) > 0 then st.columnSent = true end
+end
+
+local function factoryUnit(name)
+  return type(name) == "string" and name:sub(1, 12) == "Red factory "
+end
+
 function outposts.respondToLoss(event)
   if outposts.quiet then return end
-  local name, side, category, pos
+  local name, side, category, pos, groupName
   if event.id == "kill" then
-    name, side, category, pos = event.targetName, event.targetCoalition, event.targetCategory, event.targetPos or event.pos
+    name, side, category, pos, groupName = event.targetName, event.targetCoalition, event.targetCategory, event.targetPos, event.targetGroupName
   elseif event.id == "dead" then
-    name, side, category, pos = event.initiatorName, event.initiatorCoalition, event.initiatorCategory, event.pos
+    name, side, category, pos, groupName = event.initiatorName, event.initiatorCoalition, event.initiatorCategory, event.pos, event.groupName
   else
     return
   end
-  if outposts.suppressedLoss(name) then return end
-  local named = outposts.namedOutpost(name)
+  if outposts.suppressedLoss(name) or outposts.suppressedLoss(groupName) then return end
+  if factoryUnit(name) or factoryUnit(groupName) then return end
   if side and side ~= "red" then return end
-  if not side and not named then return end
   if category and category ~= "ground" and category ~= "structure" and category ~= "static" then return end
-  local function send(o)
-    if not o or outposts.status(o) == "captured" then return end
-    local st = outpostState(o.name)
-    if st.columnSent or not CTD.factories or not CTD.factories.reliefColumn then return end
-    if CTD.factories.reliefColumn(o) > 0 then st.columnSent = true end
-  end
-  if pos then
-    local point = util.toVec2(pos)
-    for _, o in ipairs(outposts.list) do
-      local radius = o.radius or o.zoneRadius or 0
-      if outposts.status(o) ~= "captured" and radius > 0 and util.distance(point, o.point) <= radius then
-        send(o)
-        return
-      end
-    end
-  end
-  send(named)
+  local named = outposts.namedOutpost(name) or outposts.namedOutpost(groupName)
+  local o = named or outposts.zoneAt(pos)
+  if not o and not side then return end
+  outposts.requestColumn(o)
 end
 
 function outposts.onDead(event)

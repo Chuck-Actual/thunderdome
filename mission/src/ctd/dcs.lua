@@ -95,22 +95,37 @@ local EVENT_NAMES = {
 
 local UNIT_CATEGORIES = { [0] = "plane", [1] = "helicopter", [2] = "ground", [3] = "ship", [4] = "structure" }
 
+local function call(obj, method)
+  if not obj or type(obj[method]) ~= "function" then return nil end
+  local ok, value = pcall(obj[method], obj)
+  if ok then return value end
+end
+
+-- A unit in S_EVENT_DEAD has usually already failed isExist. The name, side, and last point
+-- are still readable, and the convoy needs them.
 local function describe(obj)
-  if not obj or not obj.isExist or not obj:isExist() then return nil end
-  local info = { name = obj:getName(), typeName = obj:getTypeName(), coalition = SIDES[obj:getCoalition()] }
-  local cat = Object.getCategory(obj)
-  if cat == Object.Category.UNIT then
-    info.category = UNIT_CATEGORIES[obj:getDesc().category]
-    info.playerName = obj.getPlayerName and obj:getPlayerName() or nil
-    local g = obj:getGroup()
-    info.groupName = g and g:getName()
-    info.groupId = g and g:getID()
-    info.inAir = obj:inAir()
-  elseif cat == Object.Category.STATIC then
+  if not obj then return nil end
+  local name = call(obj, "getName")
+  if type(name) ~= "string" or name == "" then return nil end
+  local info = { name = name, typeName = call(obj, "getTypeName") }
+  info.coalition = SIDES[call(obj, "getCoalition")]
+  local okCat, cat = pcall(Object.getCategory, obj)
+  if okCat and cat == Object.Category.UNIT then
+    local desc = call(obj, "getDesc")
+    if desc then info.category = UNIT_CATEGORIES[desc.category] end
+    info.playerName = call(obj, "getPlayerName")
+    local g = call(obj, "getGroup")
+    if g then
+      info.groupName = call(g, "getName")
+      info.groupId = call(g, "getID")
+    end
+    local inAir = call(obj, "inAir")
+    if inAir ~= nil then info.inAir = inAir end
+  elseif okCat and cat == Object.Category.STATIC then
     info.category = "static"
   end
-  local ok, p = pcall(obj.getPoint, obj)
-  if ok and p then info.pos = p end
+  local p = call(obj, "getPoint")
+  if type(p) == "table" then info.pos = p end
   return info
 end
 

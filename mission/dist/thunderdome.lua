@@ -274,7 +274,7 @@ CTD.config = {
     -- Mission Editor: Structures, Shelter. The type id is Shelter. Do not pass a separate shape.
     hallType = "Shelter",
     -- Bump this to tear down a factory or outpost and roll it again on the next start.
-    layout = 4,
+    layout = 5,
     seedTorMin = 2,
     seedTorMax = 4,
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.
@@ -800,22 +800,37 @@ local EVENT_NAMES = {
 
 local UNIT_CATEGORIES = { [0] = "plane", [1] = "helicopter", [2] = "ground", [3] = "ship", [4] = "structure" }
 
+local function call(obj, method)
+  if not obj or type(obj[method]) ~= "function" then return nil end
+  local ok, value = pcall(obj[method], obj)
+  if ok then return value end
+end
+
+-- A unit in S_EVENT_DEAD has usually already failed isExist. The name, side, and last point
+-- are still readable, and the convoy needs them.
 local function describe(obj)
-  if not obj or not obj.isExist or not obj:isExist() then return nil end
-  local info = { name = obj:getName(), typeName = obj:getTypeName(), coalition = SIDES[obj:getCoalition()] }
-  local cat = Object.getCategory(obj)
-  if cat == Object.Category.UNIT then
-    info.category = UNIT_CATEGORIES[obj:getDesc().category]
-    info.playerName = obj.getPlayerName and obj:getPlayerName() or nil
-    local g = obj:getGroup()
-    info.groupName = g and g:getName()
-    info.groupId = g and g:getID()
-    info.inAir = obj:inAir()
-  elseif cat == Object.Category.STATIC then
+  if not obj then return nil end
+  local name = call(obj, "getName")
+  if type(name) ~= "string" or name == "" then return nil end
+  local info = { name = name, typeName = call(obj, "getTypeName") }
+  info.coalition = SIDES[call(obj, "getCoalition")]
+  local okCat, cat = pcall(Object.getCategory, obj)
+  if okCat and cat == Object.Category.UNIT then
+    local desc = call(obj, "getDesc")
+    if desc then info.category = UNIT_CATEGORIES[desc.category] end
+    info.playerName = call(obj, "getPlayerName")
+    local g = call(obj, "getGroup")
+    if g then
+      info.groupName = call(g, "getName")
+      info.groupId = call(g, "getID")
+    end
+    local inAir = call(obj, "inAir")
+    if inAir ~= nil then info.inAir = inAir end
+  elseif okCat and cat == Object.Category.STATIC then
     info.category = "static"
   end
-  local ok, p = pcall(obj.getPoint, obj)
-  if ok and p then info.pos = p end
+  local p = call(obj, "getPoint")
+  if type(p) == "table" then info.pos = p end
   return info
 end
 
@@ -4620,6 +4635,18 @@ function outposts.countdown()
   end
 end
 
+-- Dead units often have no position left. The spawn name still says which outpost they belonged to.
+function outposts.namedOutpost(name)
+  if type(name) ~= "string" then return nil end
+  local best
+  for _, o in ipairs(outposts.list) do
+    local exact = "Red outpost " .. o.label
+    local owned = name == exact or name:sub(1, #exact + 1) == exact .. " " or name:sub(1, #exact + 1) == exact .. "#"
+    if owned and (not best or #o.label > #best.label) then best = o end
+  end
+  return best
+end
+
 function outposts.respondToLoss(event)
   if outposts.quiet then return end
   local name, side, category, pos
@@ -4630,19 +4657,27 @@ function outposts.respondToLoss(event)
   else
     return
   end
-  if side ~= "red" or not pos then return end
-  if category and category ~= "ground" and category ~= "structure" then return end
-  local point = util.toVec2(pos)
-  for _, o in ipairs(outposts.list) do
-    local radius = o.radius or o.zoneRadius or 0
-    if outposts.status(o) ~= "captured" and radius > 0 and util.distance(point, o.point) <= radius then
-      local st = outpostState(o.name)
-      if not st.columnSent and CTD.factories and CTD.factories.reliefColumn then
-        if CTD.factories.reliefColumn(o) > 0 then st.columnSent = true end
+  local named = outposts.namedOutpost(name)
+  if side and side ~= "red" then return end
+  if not side and not named then return end
+  if category and category ~= "ground" and category ~= "structure" and category ~= "static" then return end
+  local function send(o)
+    if not o or outposts.status(o) == "captured" then return end
+    local st = outpostState(o.name)
+    if st.columnSent or not CTD.factories or not CTD.factories.reliefColumn then return end
+    if CTD.factories.reliefColumn(o) > 0 then st.columnSent = true end
+  end
+  if pos then
+    local point = util.toVec2(pos)
+    for _, o in ipairs(outposts.list) do
+      local radius = o.radius or o.zoneRadius or 0
+      if outposts.status(o) ~= "captured" and radius > 0 and util.distance(point, o.point) <= radius then
+        send(o)
+        return
       end
-      return
     end
   end
+  send(named)
 end
 
 function outposts.onDead(event)
@@ -5044,6 +5079,7 @@ function factories.reliefColumn(outpost)
   end
   for i = 1, n - 1 do send(pool[((i - 1) % #pool) + 1], i) end
   send("CTD_TPL_RED_SAM", n)
+  util.log("outpost %s column: %d vehicles from factory %s", outpost.label, spawned, f.label)
   return spawned
 end
 

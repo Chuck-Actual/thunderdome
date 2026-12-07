@@ -91,6 +91,7 @@ function factories.reliefColumn(outpost)
   end
   for i = 1, n - 1 do send(pool[((i - 1) % #pool) + 1], i) end
   send("CTD_TPL_RED_SAM", n)
+  util.log("outpost %s column: %d vehicles from factory %s", outpost.label, spawned, f.label)
   return spawned
 end
 

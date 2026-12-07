@@ -170,6 +170,27 @@ T.test("a second launch does not roll a new roadblock", function()
   T.eq(#plan.spawn, #first, "the hook puts the same vehicles back")
 end)
 
+T.test("a dead outpost vehicle with no position still sends the factory column", function()
+  local w = T.fresh()
+  w.zones = {
+    { name = "CTD_FACTORY_1", point = { x = 0, y = 0 }, radius = 500 },
+    { name = "CTD_OUTPOST_1", point = { x = 4000, y = 0 }, radius = 3000 },
+  }
+  CTD.factories.start()
+  CTD.outposts.start()
+  CTD.events.dispatch({
+    id = "dead",
+    initiatorName = "Red outpost 1 #1#001-01",
+    initiatorCoalition = "red",
+    initiatorCategory = "ground",
+  })
+  local n = 0
+  for _, g in pairs(w.groups) do
+    if g.alias:find("Relief 1 ", 1, true) and g.alive > 0 then n = n + 1 end
+  end
+  T.ok(n >= 10, "column " .. n)
+end)
+
 T.test("the factory hall inside an outpost zone does not start the capture clock", function()
   local w = T.fresh()
   w.zones = { { name = "CTD_OUTPOST_1", point = { x = 0, y = 0 }, radius = 3000 } }

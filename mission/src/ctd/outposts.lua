@@ -228,6 +228,18 @@ function outposts.countdown()
   end
 end
 
+-- Dead units often have no position left. The spawn name still says which outpost they belonged to.
+function outposts.namedOutpost(name)
+  if type(name) ~= "string" then return nil end
+  local best
+  for _, o in ipairs(outposts.list) do
+    local exact = "Red outpost " .. o.label
+    local owned = name == exact or name:sub(1, #exact + 1) == exact .. " " or name:sub(1, #exact + 1) == exact .. "#"
+    if owned and (not best or #o.label > #best.label) then best = o end
+  end
+  return best
+end
+
 function outposts.respondToLoss(event)
   if outposts.quiet then return end
   local name, side, category, pos
@@ -238,19 +250,27 @@ function outposts.respondToLoss(event)
   else
     return
   end
-  if side ~= "red" or not pos then return end
-  if category and category ~= "ground" and category ~= "structure" then return end
-  local point = util.toVec2(pos)
-  for _, o in ipairs(outposts.list) do
-    local radius = o.radius or o.zoneRadius or 0
-    if outposts.status(o) ~= "captured" and radius > 0 and util.distance(point, o.point) <= radius then
-      local st = outpostState(o.name)
-      if not st.columnSent and CTD.factories and CTD.factories.reliefColumn then
-        if CTD.factories.reliefColumn(o) > 0 then st.columnSent = true end
+  local named = outposts.namedOutpost(name)
+  if side and side ~= "red" then return end
+  if not side and not named then return end
+  if category and category ~= "ground" and category ~= "structure" and category ~= "static" then return end
+  local function send(o)
+    if not o or outposts.status(o) == "captured" then return end
+    local st = outpostState(o.name)
+    if st.columnSent or not CTD.factories or not CTD.factories.reliefColumn then return end
+    if CTD.factories.reliefColumn(o) > 0 then st.columnSent = true end
+  end
+  if pos then
+    local point = util.toVec2(pos)
+    for _, o in ipairs(outposts.list) do
+      local radius = o.radius or o.zoneRadius or 0
+      if outposts.status(o) ~= "captured" and radius > 0 and util.distance(point, o.point) <= radius then
+        send(o)
+        return
       end
-      return
     end
   end
+  send(named)
 end
 
 function outposts.onDead(event)

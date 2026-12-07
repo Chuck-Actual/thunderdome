@@ -142,3 +142,37 @@ T.test("factories are revealed only when a blue unit is within 5 km", function()
   w.advance(31)
   T.ok(w.drawings["factory-CTD_FACTORY_IDLIB"] ~= nil)
 end)
+
+T.test("an empty factory zone is filled once with a hall, a Tor, and two Strelas", function()
+  local w = T.fresh()
+  w.zones = { { name = "CTD_FACTORY_1", point = { x = 0, y = 0 }, radius = 3000 } }
+  CTD.factories.start()
+  local f = CTD.factories.list[1]
+  T.eq(#f.statics, 1)
+  T.ok(w.statics["Red factory 1 hall"].alive)
+  T.eq(w.statics["Red factory 1 hall"].type, "Workshop A")
+  local n, tor, sam = 0, 0, 0
+  for _, g in pairs(w.groups) do
+    if g.alias:find("Red factory 1 #", 1, true) and g.alive > 0 then
+      n = n + 1
+      if g.template == "CTD_TPL_RED_TOR" then tor = tor + 1 end
+      if g.template == "CTD_TPL_RED_SAM" then sam = sam + 1 end
+      local d = CTD.util.distance(g.pos, { x = 0, y = 0 })
+      T.ok(d >= 80 and d <= 600, "inside the factory cluster " .. d)
+    end
+  end
+  T.eq(n, 16)
+  T.eq(tor, 1)
+  T.eq(sam, 2)
+  CTD.factories.start()
+  local again = 0
+  for _, g in pairs(w.groups) do
+    if g.alias:find("Red factory 1 #", 1, true) and g.alive > 0 then again = again + 1 end
+  end
+  T.eq(again, 16)
+end)
+
+T.test("a factory that already has a building is left as it was placed", function()
+  local w = setup()
+  T.eq(#groupsWithAlias(w, "Red factory"), 0)
+end)

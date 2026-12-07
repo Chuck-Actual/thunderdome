@@ -76,6 +76,11 @@ function fake.new()
   function dcs.isStaticAlive(name) return w.statics[name] ~= nil and w.statics[name].alive end
   function dcs.respawnStatic(info) w.statics[info.name].alive = true end
   function dcs.destroyStatic(name) if w.statics[name] then w.statics[name].alive = false end end
+  function dcs.spawnStatic(name, typeName, point)
+    local vec = util.toVec2(point)
+    w.statics[name] = { side = "red", point = vec, alive = true, type = typeName }
+    return { name = name, country = 0, data = { type = typeName, name = name, x = vec.x, y = vec.y, heading = 0 } }
+  end
 
   local function unitsOf(side, point, radius, groundOnly)
     local out = {}

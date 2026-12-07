@@ -30,6 +30,7 @@ function outposts.discover()
       name = zone.name,
       label = zone.name:sub(#prefix + 1),
       point = zone.point,
+      radius = zone.radius or 0,
       statics = CTD.dcs.staticsInZone(zone, "red"),
       color = nil,
       timerEndsAt = nil,
@@ -307,9 +308,76 @@ function outposts.tickRoadblocks()
   end
 end
 
+local function clusterPoints(center, reach, n, keepout)
+  local points = {}
+  local function clear(spot)
+    if util.distance(spot, center) < keepout then return false end
+    for _, p in ipairs(points) do
+      if util.distance(spot, p) < 40 then return false end
+    end
+    return true
+  end
+  local guard = 0
+  while #points < n and guard < n * 80 do
+    guard = guard + 1
+    local spot = util.randomPointInCircle(center, reach)
+    if clear(spot) then points[#points + 1] = spot end
+  end
+  while #points < n do
+    points[#points + 1] = util.offset(center, #points * 2.4, keepout + 20 + #points * 12)
+  end
+  return points
+end
+
+function outposts.seed()
+  local pool = cfg().roadblockTemplates
+  if not pool or #pool == 0 or not CTD.dcs.spawnStatic or not CTD.dcs.spawnGroup then return end
+  local n = cfg().seedVehicles or 8
+  local halls = cfg().seedStatics or 3
+  local reach = cfg().seedRadius or 500
+  local keepout = cfg().seedKeepout or 130
+  for _, o in ipairs(outposts.list) do
+    local st = outpostState(o.name)
+    if outposts.status(o) == "intact" and #o.statics == 0 and not st.seeded then
+      local prefix = "Red outpost " .. o.label .. " #"
+      local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(prefix) or {}
+      if #existing > 0 then
+        st.seeded = true
+      else
+        local statics = {}
+        for i = 1, halls do
+          local spot = i == 1 and o.point or util.offset(o.point, (i - 2) * (math.pi / 2), 80)
+          local info = CTD.dcs.spawnStatic(string.format("Red outpost %s hall %d", o.label, i), cfg().staticType or ".Command Center", spot, 0)
+          if info then
+            statics[#statics + 1] = info
+            outposts.staticOwner[info.name] = o
+          end
+        end
+        if #statics == 0 then
+          util.log("outpost %s buildings did not spawn", o.label)
+        else
+          local facing = approachDegrees(o.point)
+          local zoneReach = math.min(reach, math.max(o.radius or reach, keepout + 40))
+          local spots = clusterPoints(o.point, zoneReach, n, keepout)
+          local spawned = 0
+          for i = 1, n do
+            local template = pool[((i - 1) % #pool) + 1]
+            local name = CTD.dcs.spawnGroup(template, spots[i], string.format("Red outpost %s #%d", o.label, i), facing)
+            if name then spawned = spawned + 1 end
+          end
+          o.statics = statics
+          st.seeded = true
+          util.log("outpost %s seeded %d vehicles and %d buildings", o.label, spawned, #statics)
+        end
+      end
+    end
+  end
+end
+
 function outposts.start()
   outposts.discover()
   outposts.applySavedState()
+  outposts.seed()
   outposts.seedRoadblocks()
   CTD.events.on("dead", outposts.onDead)
   CTD.every(cfg().evaluateInterval, outposts.tick, 15)

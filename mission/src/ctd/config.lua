@@ -57,6 +57,14 @@ CTD.config = {
     captureRadius = 500,
     captureUnitsRequired = 4,
     smokeInterval = 290,
+    -- An empty CTD_FACTORY_ zone gets one hall and this many vehicles, inside this radius of the center.
+    seedVehicles = 16,
+    seedRadius = 600,
+    seedKeepout = 80,
+    hallType = "Workshop A",
+    -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.
+    seedTor = "CTD_TPL_RED_TOR",
+    seedSam = "CTD_TPL_RED_SAM",
   },
 
   area = {
@@ -69,6 +77,12 @@ CTD.config = {
     evaluateInterval = 30,
     -- The circle is up for this long after the outpost is destroyed. The color at the end decides it.
     holdSeconds = 600,
+    -- An empty CTD_OUTPOST_ zone gets three buildings and this many vehicles around the center.
+    seedVehicles = 8,
+    seedStatics = 3,
+    seedRadius = 500,
+    seedKeepout = 130,
+    staticType = ".Command Center",
     roadblockMin = 4,
     roadblockMax = 12,
     -- Armor, soft vehicles, and AAA guns. No Strela and no Tor on a roadblock.

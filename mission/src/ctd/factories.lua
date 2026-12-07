@@ -2,9 +2,8 @@ CTD = CTD or {}
 
 local util = CTD.util
 
--- Enemy factories feed reinforcement convoys to the areas of operation (AOs) they supply.
--- Factory lifecycle: active -> destroyed (slower spawns, red smoke, Mi-26 repair flights) -> captured at the next restart
--- if at least four blue ground units hold the ruins when the campaign is saved.
+-- An empty CTD_FACTORY_ zone is filled once: one hall at the center, and vehicles around it.
+-- Destroying the hall starts the Mi-26 repair. Four blue ground units inside a cleared zone capture it.
 local factories = { list = {}, byName = {}, areas = {}, staticOwner = {} }
 CTD.factories = factories
 
@@ -23,7 +22,7 @@ function factories.discover()
       name = zone.name,
       label = zone.name:sub(#prefixes.factory + 1),
       point = zone.point,
-      radius = zone.radius,
+      radius = zone.radius or 0,
       statics = CTD.dcs.staticsInZone(zone, "red"),
       convoys = {},
       repairFlight = nil,
@@ -310,9 +309,88 @@ function factories.onDead(event)
   end
 end
 
+local function facingDegrees(point)
+  local prefix = CTD.config.prefixes.farp
+  local best, bestDist
+  if prefix and CTD.dcs.nearestZone then
+    local zone = CTD.dcs.nearestZone(prefix, point)
+    if zone and zone.point then best, bestDist = zone, util.distance(point, zone.point) end
+  end
+  if not best or not bestDist then return 0 end
+  local from, to = util.toVec2(point), util.toVec2(best.point)
+  local bearing = math.atan2(to.y - from.y, to.x - from.x)
+  return math.floor((math.deg(bearing) % 360) + 0.5) % 360
+end
+
+local function clusterPoints(center, reach, n, keepout)
+  local points = {}
+  local function clear(spot)
+    if util.distance(spot, center) < keepout then return false end
+    for _, p in ipairs(points) do
+      if util.distance(spot, p) < 40 then return false end
+    end
+    return true
+  end
+  local guard = 0
+  while #points < n and guard < n * 80 do
+    guard = guard + 1
+    local spot = util.randomPointInCircle(center, reach)
+    if clear(spot) then points[#points + 1] = spot end
+  end
+  while #points < n do
+    points[#points + 1] = util.offset(center, #points * 2.4, keepout + 20 + #points * 12)
+  end
+  return points
+end
+
+function factories.seed()
+  local pool = CTD.config.outpost and CTD.config.outpost.roadblockTemplates
+  if not pool or #pool == 0 or not CTD.dcs.spawnStatic or not CTD.dcs.spawnGroup then return end
+  local n = cfg().seedVehicles or 16
+  local reach = cfg().seedRadius or 600
+  local keepout = cfg().seedKeepout or 80
+  for _, f in ipairs(factories.list) do
+    local st = factoryState(f.name)
+    if factories.status(f) == "active" and #f.statics == 0 and not st.seeded then
+      local prefix = "Red factory " .. f.label .. " #"
+      local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(prefix) or {}
+      if #existing > 0 then
+        st.seeded = true
+      else
+        local templates = {}
+        local body = n - 3
+        if body < 0 then body = 0 end
+        for i = 1, body do templates[i] = pool[((i - 1) % #pool) + 1] end
+        templates[#templates + 1] = cfg().seedSam or "CTD_TPL_RED_SAM"
+        templates[#templates + 1] = cfg().seedSam or "CTD_TPL_RED_SAM"
+        templates[#templates + 1] = cfg().seedTor or "CTD_TPL_RED_TOR"
+        local facing = facingDegrees(f.point)
+        local spots = clusterPoints(f.point, math.min(reach, math.max(f.radius or reach, keepout + 40)), #templates, keepout)
+        local spawned = {}
+        for i, template in ipairs(templates) do
+          local name = CTD.dcs.spawnGroup(template, spots[i], string.format("Red factory %s #%d", f.label, i), facing)
+          if name then spawned[#spawned + 1] = name end
+        end
+        local hallName = "Red factory " .. f.label .. " hall"
+        local hall = CTD.dcs.spawnStatic(hallName, cfg().hallType or "Workshop A", f.point, 0)
+        if not hall then
+          for _, name in ipairs(spawned) do CTD.dcs.destroyGroup(name) end
+          util.log("factory %s hall did not spawn", f.label)
+        else
+          f.statics = { hall }
+          factories.staticOwner[hall.name] = f
+          st.seeded = true
+          util.log("factory %s seeded %d vehicles and the hall", f.label, #spawned)
+        end
+      end
+    end
+  end
+end
+
 function factories.start()
   factories.discover()
   factories.applySavedState()
+  factories.seed()
   for _, f in ipairs(factories.list) do
     if factories.status(f) == "destroyed" then factories.launchRepair(f) end
   end

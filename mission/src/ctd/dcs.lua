@@ -256,6 +256,28 @@ function dcs.destroyStatic(name)
   if s and s:isExist() then s:destroy() end
 end
 
+-- A red building the factory or outpost seeder places. The descriptor is what respawnStatic uses later.
+function dcs.spawnStatic(name, typeName, point, headingDeg)
+  if not coalition or not coalition.addStaticObject or type(name) ~= "string" or name == "" then return nil end
+  local vec = util.toVec2(point)
+  local countryId = country and country.id and country.id.RUSSIA or 0
+  local data = {
+    name = name,
+    type = typeName,
+    category = "Fortifications",
+    x = vec.x,
+    y = vec.y,
+    heading = math.rad(headingDeg or 0),
+    dead = false,
+  }
+  local ok, err = pcall(coalition.addStaticObject, countryId, data)
+  if not ok then
+    util.log("static %s failed: %s", name, tostring(err))
+    return nil
+  end
+  return { name = name, country = countryId, data = data }
+end
+
 -- DCS does not remove a FARP model or its airbase when the static is destroyed. The call still
 -- drops dynamic slots on some builds. Neutral keeps it from being used as a blue spawn until
 -- the next mission file, which is what actually leaves the pad out.

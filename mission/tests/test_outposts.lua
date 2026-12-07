@@ -169,3 +169,36 @@ T.test("a second launch does not roll a new roadblock", function()
   local plan = CTD.world.plan({ baseline = {}, objects = first }, {})
   T.eq(#plan.spawn, #first, "the hook puts the same vehicles back")
 end)
+
+T.test("an empty outpost zone is filled once and a placed outpost is left alone", function()
+  local placed = setup()
+  local extra = 0
+  for _, g in pairs(placed.groups) do
+    if g.alias:find("Red outpost", 1, true) and g.alive > 0 then extra = extra + 1 end
+  end
+  T.eq(extra, 0, "containers already in the zone")
+
+  local w = T.fresh()
+  w.zones = { { name = "CTD_OUTPOST_1", point = { x = 0, y = 0 }, radius = 3000 } }
+  CTD.outposts.start()
+  local o = CTD.outposts.list[1]
+  T.eq(#o.statics, 3)
+  T.ok(w.statics["Red outpost 1 hall 1"].alive)
+  local n, tor = 0, 0
+  for _, g in pairs(w.groups) do
+    if g.alias:find("Red outpost 1 #", 1, true) and g.alive > 0 then
+      n = n + 1
+      if g.template == "CTD_TPL_RED_TOR" then tor = tor + 1 end
+      local d = CTD.util.distance(g.pos, { x = 0, y = 0 })
+      T.ok(d >= 130 and d <= 500, "inside the outpost cluster " .. d)
+    end
+  end
+  T.eq(n, 8)
+  T.eq(tor, 0)
+  CTD.outposts.start()
+  local again = 0
+  for _, g in pairs(w.groups) do
+    if g.alias:find("Red outpost 1 #", 1, true) and g.alive > 0 then again = again + 1 end
+  end
+  T.eq(again, 8)
+end)

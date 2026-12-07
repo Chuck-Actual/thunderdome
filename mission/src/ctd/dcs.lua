@@ -92,6 +92,7 @@ local EVENT_NAMES = {
   [world.event.S_EVENT_MARK_CHANGE] = "markChanged",
   [world.event.S_EVENT_MARK_REMOVED] = "markRemoved",
 }
+if world.event.S_EVENT_HIT then EVENT_NAMES[world.event.S_EVENT_HIT] = "hit" end
 
 local UNIT_CATEGORIES = { [0] = "plane", [1] = "helicopter", [2] = "ground", [3] = "ship", [4] = "structure" }
 
@@ -149,6 +150,16 @@ function dcs.normalize(event)
       e.targetName, e.targetType, e.targetCoalition, e.targetCategory = target.name, target.typeName, target.coalition, target.category
       e.targetPos, e.targetGroupName = target.pos, target.groupName
       e.targetIsCsarPilot = CTD.csar and CTD.csar.isDownedPilot and CTD.csar.isDownedPilot(target.groupName) or false
+    end
+  elseif id == "hit" then
+    local okT, target = pcall(describe, event.target)
+    if okT and target then
+      e.targetName, e.targetType, e.targetCoalition, e.targetCategory = target.name, target.typeName, target.coalition, target.category
+    end
+    if type(event.weapon_name) == "string" and event.weapon_name ~= "" then
+      e.weaponName = event.weapon_name
+    else
+      e.weaponName = call(event.weapon, "getTypeName")
     end
   elseif id == "shot" then
     e.weapon = event.weapon

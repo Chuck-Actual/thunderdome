@@ -21,6 +21,25 @@ local function groupsWithAlias(w, prefix)
   return out
 end
 
+T.test("a 2000 lb bomb removes the hall it hits and a 500 lb bomb does not", function()
+  local w = setup()
+  T.eq(CTD.factories.heavyBomb("GBU-31(V)1/B"), true)
+  T.eq(CTD.factories.heavyBomb("GBU-31(V)3/B"), true)
+  T.eq(CTD.factories.heavyBomb("Mk-84"), true)
+  T.eq(CTD.factories.heavyBomb("GBU-12"), false)
+  T.eq(CTD.factories.heavyBomb("GBU-38"), false)
+  CTD.events.dispatch({ id = "hit", targetName = "hall1", weaponName = "GBU-12" })
+  T.ok(w.statics.hall1.alive)
+  CTD.events.dispatch({ id = "hit", targetName = "Red factory 1 #1", weaponName = "GBU-31(V)1/B" })
+  T.ok(w.statics.hall1.alive, "a garrison vehicle is not the hall")
+  CTD.events.dispatch({ id = "hit", targetName = "hall1", weaponName = "GBU-31(V)1/B" })
+  T.ok(not w.statics.hall1.alive)
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "active", "the other hall is still standing")
+  CTD.events.dispatch({ id = "hit", targetName = "hall2", weaponName = "GBU-31(V)3/B" })
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "destroyed")
+  T.eq(w.notifications[1].kind, "factory_destroyed")
+end)
+
 local function destroyFactory(w)
   for _, n in ipairs({ "hall1", "hall2" }) do
     w.statics[n].alive = false

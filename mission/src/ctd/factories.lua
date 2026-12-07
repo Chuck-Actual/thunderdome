@@ -500,6 +500,25 @@ function factories.tick()
   end
 end
 
+-- DCS scores a GBU-31 on the Shelter and leaves the building standing. A 2000 lb hit removes the hall.
+function factories.heavyBomb(name)
+  if type(name) ~= "string" then return false end
+  local n = name:upper():gsub("_", "-")
+  if n:find("GBU-31", 1, true) or n:find("GBU-10", 1, true) or n:find("GBU-24", 1, true) then return true end
+  if n:find("MK-84", 1, true) or n:find("BLU-109", 1, true) then return true end
+  return false
+end
+
+function factories.onHit(event)
+  if not factories.heavyBomb(event.weaponName) then return end
+  local name = event.targetName
+  if not name then return end
+  local f = factories.staticOwner[name]
+  if not f or factories.status(f) ~= "active" then return end
+  if CTD.dcs.destroyStatic then CTD.dcs.destroyStatic(name) end
+  if factories.allStaticsDead(f) then factories.markDestroyed(f) end
+end
+
 function factories.onDead(event)
   local name = event.initiatorName
   if not name then return end
@@ -671,6 +690,7 @@ function factories.start()
     if factories.status(f) == "destroyed" then factories.launchRepair(f) end
   end
   CTD.events.on("dead", factories.onDead)
+  CTD.events.on("hit", factories.onHit)
   CTD.every(30, factories.tick, 10)
 end
 

@@ -688,17 +688,47 @@ function dcs.destroyWeapon(weapon)
 end
 
 function dcs.spawnHeloLanding(template, from, to, alias)
-  local cruise = 300
+  local fromV, toV = util.toVec2(from), util.toVec2(to)
+  local function heightAt(p)
+    if not land or not land.getHeight then return 0 end
+    local h = land.getHeight(util.toVec2(p))
+    if type(h) ~= "number" then return 0 end
+    return h
+  end
+  local alt = 600
+  if CTD.factories and CTD.factories.cruiseAltitude then
+    alt = CTD.factories.cruiseAltitude(fromV, toV, heightAt)
+  end
+  local ground = heightAt(fromV)
+  if ground < 0 then ground = 0 end
+  local agl = alt - ground
+  if agl < 300 then agl = 300 end
   local kmh = (CTD.config.factory and CTD.config.factory.repairSpeedKmh) or 220
-  local g = airSpawn(template, alias, from, cruise)
+  local g = airSpawn(template, alias, fromV, agl)
   if not g then return nil end
-  local dest = COORDINATE:NewFromVec2(util.toVec2(to))
+  -- Level at the cruise altitude. A landing task on this route makes the Mi-26 descend
+  -- immediately, and the hills between the spawn and the factory stop that descent.
   local route = {
-    COORDINATE:NewFromVec2(util.toVec2(from)):SetAltitude(cruise):WaypointAirTurningPoint("RADIO", kmh, {}, "Depart"),
-    dest:SetAltitude(50):WaypointAirTurningPoint("RADIO", kmh, { g:TaskLandAtVec2(util.toVec2(to), 900) }, "Land"),
+    COORDINATE:NewFromVec2(fromV):SetAltitude(alt):WaypointAirTurningPoint("BARO", kmh, {}, "Depart"),
+    COORDINATE:NewFromVec2(toV):SetAltitude(alt):WaypointAirTurningPoint("BARO", kmh, {}, "Factory"),
   }
   g:Route(route, 1)
   return g:GetName()
+end
+
+function dcs.orderLanding(groupName, point)
+  if not GROUP or not COORDINATE then return false end
+  local g = GROUP:FindByName(groupName)
+  if not g or not g:IsAlive() then return false end
+  local dest = util.toVec2(point)
+  local ground = 0
+  if land and land.getHeight then
+    local h = land.getHeight(dest)
+    if type(h) == "number" and h > ground then ground = h end
+  end
+  local coord = COORDINATE:NewFromVec2(dest):SetAltitude(ground + 30)
+  g:Route({ coord:WaypointAirTurningPoint("BARO", 100, { g:TaskLandAtVec2(dest, 400) }, "Land") }, 1)
+  return true
 end
 
 function dcs.spawnAttackHelo(template, from, target, alias)

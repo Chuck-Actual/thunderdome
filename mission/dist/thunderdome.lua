@@ -347,8 +347,8 @@ CTD.config = {
     hallType = "Shelter",
     -- 10 rolls the garrisons again so the one-column flag starts clean. Columns stay in the save after that.
     layout = 10,
-    -- 11 puts the factory hall and its vehicles back once. Outposts stay on layout and keep their columns.
-    fill = 11,
+    -- 12 puts the factory hall and its vehicles back once. Outposts stay on layout and keep their columns.
+    fill = 12,
     seedTorMin = 2,
     seedTorMax = 4,
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.
@@ -1469,17 +1469,47 @@ function dcs.destroyWeapon(weapon)
 end
 
 function dcs.spawnHeloLanding(template, from, to, alias)
-  local cruise = 300
+  local fromV, toV = util.toVec2(from), util.toVec2(to)
+  local function heightAt(p)
+    if not land or not land.getHeight then return 0 end
+    local h = land.getHeight(util.toVec2(p))
+    if type(h) ~= "number" then return 0 end
+    return h
+  end
+  local alt = 600
+  if CTD.factories and CTD.factories.cruiseAltitude then
+    alt = CTD.factories.cruiseAltitude(fromV, toV, heightAt)
+  end
+  local ground = heightAt(fromV)
+  if ground < 0 then ground = 0 end
+  local agl = alt - ground
+  if agl < 300 then agl = 300 end
   local kmh = (CTD.config.factory and CTD.config.factory.repairSpeedKmh) or 220
-  local g = airSpawn(template, alias, from, cruise)
+  local g = airSpawn(template, alias, fromV, agl)
   if not g then return nil end
-  local dest = COORDINATE:NewFromVec2(util.toVec2(to))
+  -- Level at the cruise altitude. A landing task on this route makes the Mi-26 descend
+  -- immediately, and the hills between the spawn and the factory stop that descent.
   local route = {
-    COORDINATE:NewFromVec2(util.toVec2(from)):SetAltitude(cruise):WaypointAirTurningPoint("RADIO", kmh, {}, "Depart"),
-    dest:SetAltitude(50):WaypointAirTurningPoint("RADIO", kmh, { g:TaskLandAtVec2(util.toVec2(to), 900) }, "Land"),
+    COORDINATE:NewFromVec2(fromV):SetAltitude(alt):WaypointAirTurningPoint("BARO", kmh, {}, "Depart"),
+    COORDINATE:NewFromVec2(toV):SetAltitude(alt):WaypointAirTurningPoint("BARO", kmh, {}, "Factory"),
   }
   g:Route(route, 1)
   return g:GetName()
+end
+
+function dcs.orderLanding(groupName, point)
+  if not GROUP or not COORDINATE then return false end
+  local g = GROUP:FindByName(groupName)
+  if not g or not g:IsAlive() then return false end
+  local dest = util.toVec2(point)
+  local ground = 0
+  if land and land.getHeight then
+    local h = land.getHeight(dest)
+    if type(h) == "number" and h > ground then ground = h end
+  end
+  local coord = COORDINATE:NewFromVec2(dest):SetAltitude(ground + 30)
+  g:Route({ coord:WaypointAirTurningPoint("BARO", 100, { g:TaskLandAtVec2(dest, 400) }, "Land") }, 1)
+  return true
 end
 
 function dcs.spawnAttackHelo(template, from, target, alias)
@@ -5844,6 +5874,19 @@ function factories.markCaptured(f, reason)
   CTD.dcs.notify("factory_captured", { factory = f.label })
 end
 
+-- Level cruise is 400 m above the highest ground on the path. A descent from the spawn hits the hills.
+function factories.cruiseAltitude(from, to, heightAt)
+  local highest = 0
+  local a, b = util.toVec2(from), util.toVec2(to)
+  for i = 0, 8 do
+    local t = i / 8
+    local h = heightAt and heightAt({ x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t }) or 0
+    if type(h) ~= "number" or h < 0 then h = 0 end
+    if h > highest then highest = h end
+  end
+  return highest + 400
+end
+
 -- Six miles from the factory, back toward the nearest FARP, so the spawn stays over the island.
 function factories.inboundPoint(f)
   local meters = cfg().repairInboundMeters or (6 * 1609.344)
@@ -5862,16 +5905,26 @@ function factories.launchRepair(f)
   if f.repairFlight or factories.status(f) ~= "destroyed" then return end
   local from = factories.inboundPoint(f)
   f.repairFlight = CTD.dcs.spawnHeloLanding(CTD.config.templates.repairHelo, from, f.point, "Mi-26 " .. f.label)
+  f.repairLaunchedAt = CTD.dcs.now()
   f.groundSince = nil
   f.flashMinute = nil
+  f.landing = nil
 end
 
 function factories.watchFlight(f, now)
   local g = f.repairFlight
   if not g then return end
   if not CTD.dcs.groupAliveCount or CTD.dcs.groupAliveCount(g) == 0 then
+    local age = now - (f.repairLaunchedAt or now)
     f.repairFlight = nil
     f.groundSince = nil
+    f.landing = nil
+    if age < 20 and (f.repairRetries or 0) < 1 then
+      f.repairRetries = (f.repairRetries or 0) + 1
+      CTD.dcs.message("all", string.format("REDFOR Mi-26 crashed on spawn at factory %s. Another is inbound.", factories.grid(f)), 15)
+      factories.launchRepair(f)
+      return
+    end
     factories.markCaptured(f, "down")
     return
   end
@@ -5880,9 +5933,14 @@ function factories.watchFlight(f, now)
   if not down then
     if f.groundSince then
       CTD.dcs.message("all", string.format("REDFOR Mi-26 lifted off. Factory %s rebuild stopped.", factories.grid(f)), 15)
+      f.landing = nil
     end
     f.groundSince = nil
     f.flashMinute = nil
+    if pos and util.distance(pos, f.point) <= cfg().repairLandingRadius and not f.landing and CTD.dcs.orderLanding then
+      f.landing = true
+      CTD.dcs.orderLanding(g, f.point)
+    end
     return
   end
   if not f.groundSince then

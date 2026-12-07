@@ -117,12 +117,38 @@ T.test("a Mi-26 six miles out rebuilds the factory after two minutes on the grou
   T.ok(w.statics.hall2.alive)
 end)
 
+T.test("the cruise altitude clears the highest ground on the way in", function()
+  T.fresh()
+  local alt = CTD.factories.cruiseAltitude({ x = 0, y = 0 }, { x = 8000, y = 0 }, function(p)
+    if p.x > 3000 and p.x < 5000 then return 900 end
+    return 20
+  end)
+  T.eq(alt, 1300)
+end)
+
+T.test("a Mi-26 that dies in the first seconds is replaced, and a later death gives the factory to blue", function()
+  local w = setup()
+  destroyFactory(w)
+  local halos = groupsWithAlias(w, "Mi-26")
+  w.groups[halos[1]].alive = 0
+  w.advance(2)
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "destroyed")
+  T.eq(#groupsWithAlias(w, "Mi-26"), 1)
+  T.ok(w.lastMessage():find("crashed on spawn"))
+  local again = groupsWithAlias(w, "Mi-26")
+  CTD.factories.list[1].repairLaunchedAt = -100
+  w.groups[again[1]].alive = 0
+  w.advance(2)
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "captured")
+end)
+
 T.test("the Mi-26 spawns toward the nearest FARP, and a dead Mi-26 gives the factory to blue", function()
   local w = setup()
   table.insert(w.zones, { name = "CTD_FARP_WEST", point = { x = -20000, y = 0 }, radius = 200 })
   destroyFactory(w)
   local halos = groupsWithAlias(w, "Mi-26")
   T.ok(w.groups[halos[1]].pos.x < -8000, "toward the FARP")
+  CTD.factories.list[1].repairLaunchedAt = -100
   w.groups[halos[1]].alive = 0
   w.advance(2)
   T.eq(CTD.factories.status(CTD.factories.list[1]), "captured")
@@ -256,7 +282,7 @@ T.test("a destroyed factory rolls back to a live hall and the outpost column sta
   CTD.factories.start()
   T.eq(CTD.factories.status(CTD.factories.list[1]), "active")
   T.ok(w.statics["Red factory 1 hall"].alive)
-  T.eq(CTD.state.factories.CTD_FACTORY_1.fill, 11)
+  T.eq(CTD.state.factories.CTD_FACTORY_1.fill, CTD.config.factory.fill)
   T.eq(#groupsWithAlias(w, "Mi-26"), 0)
   T.eq(w.groups["Column 1#001"].alive, 1)
   T.eq(CTD.state.outposts.CTD_OUTPOST_1.columnSent, true)

@@ -468,6 +468,19 @@ function factories.markCaptured(f, reason)
   CTD.dcs.notify("factory_captured", { factory = f.label })
 end
 
+-- Level cruise is 400 m above the highest ground on the path. A descent from the spawn hits the hills.
+function factories.cruiseAltitude(from, to, heightAt)
+  local highest = 0
+  local a, b = util.toVec2(from), util.toVec2(to)
+  for i = 0, 8 do
+    local t = i / 8
+    local h = heightAt and heightAt({ x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t }) or 0
+    if type(h) ~= "number" or h < 0 then h = 0 end
+    if h > highest then highest = h end
+  end
+  return highest + 400
+end
+
 -- Six miles from the factory, back toward the nearest FARP, so the spawn stays over the island.
 function factories.inboundPoint(f)
   local meters = cfg().repairInboundMeters or (6 * 1609.344)
@@ -486,16 +499,26 @@ function factories.launchRepair(f)
   if f.repairFlight or factories.status(f) ~= "destroyed" then return end
   local from = factories.inboundPoint(f)
   f.repairFlight = CTD.dcs.spawnHeloLanding(CTD.config.templates.repairHelo, from, f.point, "Mi-26 " .. f.label)
+  f.repairLaunchedAt = CTD.dcs.now()
   f.groundSince = nil
   f.flashMinute = nil
+  f.landing = nil
 end
 
 function factories.watchFlight(f, now)
   local g = f.repairFlight
   if not g then return end
   if not CTD.dcs.groupAliveCount or CTD.dcs.groupAliveCount(g) == 0 then
+    local age = now - (f.repairLaunchedAt or now)
     f.repairFlight = nil
     f.groundSince = nil
+    f.landing = nil
+    if age < 20 and (f.repairRetries or 0) < 1 then
+      f.repairRetries = (f.repairRetries or 0) + 1
+      CTD.dcs.message("all", string.format("REDFOR Mi-26 crashed on spawn at factory %s. Another is inbound.", factories.grid(f)), 15)
+      factories.launchRepair(f)
+      return
+    end
     factories.markCaptured(f, "down")
     return
   end
@@ -504,9 +527,14 @@ function factories.watchFlight(f, now)
   if not down then
     if f.groundSince then
       CTD.dcs.message("all", string.format("REDFOR Mi-26 lifted off. Factory %s rebuild stopped.", factories.grid(f)), 15)
+      f.landing = nil
     end
     f.groundSince = nil
     f.flashMinute = nil
+    if pos and util.distance(pos, f.point) <= cfg().repairLandingRadius and not f.landing and CTD.dcs.orderLanding then
+      f.landing = true
+      CTD.dcs.orderLanding(g, f.point)
+    end
     return
   end
   if not f.groundSince then

@@ -693,6 +693,7 @@ T.test("a moving column is written with a road route to its waypoint", function(
   T.eq(g.route.points[1].speed_locked, false)
   T.eq(g.route.points[1].ETA_locked, true)
   T.eq(g.route.points[2].ETA_locked, false)
+  T.eq(g.route.points[2].speed_locked, true)
   T.eq(g.probability, 1)
   T.eq(g.route.points[2].x, 8000)
   T.eq(g.route.points[2].y, 40)
@@ -725,4 +726,42 @@ T.test("a moving column is written with a road route to its waypoint", function(
   T.eq(g.route.points[1].action, "Off Road")
   T.eq(g.route.points[1].speed, 0)
   T.eq(g.route.points[1].speed_locked, true)
+end)
+
+T.test("a column route already in the file gets a locked speed on its last waypoint", function()
+  local miz = loadMiz()
+  local mission = sampleMission()
+  local groups = mission.coalition.blue.country[1].vehicle.group
+  groups[#groups + 1] = {
+    name = "Relief 1 1#053",
+    x = 100, y = 40,
+    probability = 1,
+    route = { points = {
+      { x = 100, y = 40, action = "On Road", speed = 22.2, speed_locked = false, ETA_locked = true },
+      { x = 8000, y = 40, action = "On Road", speed = 22.2, speed_locked = false, ETA_locked = false },
+    } },
+    units = { { name = "Relief 1 1#053", type = "T-72B", x = 100, y = 40, unitId = 90 } },
+  }
+  groups[#groups + 1] = {
+    name = "Relief old",
+    x = 1, y = 1,
+    route = { points = {
+      { x = 1, y = 1, speed_locked = false, ETA_locked = false },
+      { x = 2, y = 2, speed_locked = false, ETA_locked = false },
+    } },
+    units = { { name = "Relief old", type = "T-72B", x = 1, y = 1, unitId = 91 } },
+  }
+  miz.patch(mission, { baseline = {}, seen = {}, objects = {} })
+  local fixed, old
+  for _, g in ipairs(mission.coalition.blue.country[1].vehicle.group) do
+    if g.name == "Relief 1 1#053" then fixed = g end
+    if g.name == "Relief old" then old = g end
+  end
+  T.eq(fixed.route.points[1].speed_locked, false)
+  T.eq(fixed.route.points[1].ETA_locked, true)
+  T.eq(fixed.route.points[2].speed_locked, true)
+  T.eq(fixed.route.points[2].ETA_locked, false)
+  T.eq(old.route.points[1].ETA_locked, true)
+  T.eq(old.route.points[2].speed_locked, true)
+  T.eq(old.probability, 1)
 end)

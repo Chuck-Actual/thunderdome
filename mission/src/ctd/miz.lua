@@ -416,11 +416,13 @@ local function vehicleRoute(x, y, dest)
     return {
       spans = {},
       routeRelativeTOT = true,
-      -- Speed stays unlocked so the vehicle runs at its own top speed. The first departure time
-      -- is locked: the editor will not save a route whose every point has ETA_locked false.
+      -- The editor refuses the last waypoint when its speed and its time are both unlocked, because
+      -- that point is not between two waypoints that have a locked time. The first point keeps the
+      -- departure time locked and the speed unlocked. The last point locks the speed. Mission start
+      -- tasks the vehicle again with the speed unlocked, so it still runs at its own top speed.
       points = {
         routePoint(x, y, action, speed, false, true),
-        routePoint(dest.x, dest.y, action, speed, false, false),
+        routePoint(dest.x, dest.y, action, speed, true, false),
       },
     }
   end
@@ -1016,8 +1018,26 @@ function miz.barePads(mission, drop, farpByName)
   return bare
 end
 
+local function timeLocked(point)
+  return type(point) == "table" and point.ETA_locked == true
+end
+
+-- A waypoint with both the speed and the time unlocked is only legal between two waypoints that
+-- have a locked time. The last point of a column route never is, which is the save dialog.
+local function surroundedByLockedTime(points, index)
+  local before, after = false, false
+  for i = 1, index - 1 do
+    if timeLocked(points[i]) then before = true end
+  end
+  for i = index + 1, #points do
+    if timeLocked(points[i]) then after = true end
+  end
+  return before and after
+end
+
 -- The editor opens a file that is missing these, then refuses to save. The dialog lists every
--- ground group whose probability is not a number, and every route with no locked departure.
+-- ground group whose probability is not a number, and every last waypoint whose speed and time
+-- are both unlocked.
 local function repairEditorGroups(mission)
   walkCountries(mission, function(_, country)
     local groups = country.vehicle and country.vehicle.group
@@ -1029,9 +1049,14 @@ local function repairEditorGroups(mission)
         if type(points) == "table" and type(points[1]) == "table" then
           local locked = false
           for _, point in ipairs(points) do
-            if type(point) == "table" and point.ETA_locked then locked = true end
+            if timeLocked(point) then locked = true end
           end
           if not locked then points[1].ETA_locked = true end
+          for i, point in ipairs(points) do
+            if type(point) == "table" and not point.speed_locked and not point.ETA_locked and not surroundedByLockedTime(points, i) then
+              point.speed_locked = true
+            end
+          end
         end
       end
     end

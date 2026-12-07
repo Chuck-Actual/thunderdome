@@ -43,6 +43,7 @@ function outposts.discover()
     end
     table.insert(outposts.list, o)
     outposts.noteBuilt(o)
+    outposts.trackBuilding(o)
   end
   util.log("outposts: %d red outposts", #outposts.list)
 end
@@ -102,12 +103,15 @@ function outposts.ownStatic(name)
   return type(name) == "string" and name:sub(1, 12) ~= "Red factory "
 end
 
+function outposts.buildingAlive(name)
+  if type(name) ~= "string" or name == "" then return false end
+  if CTD.dcs.groupAliveCount then return CTD.dcs.groupAliveCount(name) > 0 end
+  return CTD.dcs.unitExists and CTD.dcs.unitExists(name) or false
+end
+
 function outposts.structureAlive(s)
   if not s then return false end
-  if s.kind == "unit" then
-    if CTD.dcs.unitExists and CTD.dcs.unitExists(s.name) then return true end
-    return CTD.dcs.groupAliveCount and CTD.dcs.groupAliveCount(s.name) > 0
-  end
+  if s.kind == "unit" then return outposts.buildingAlive(s.name) end
   return CTD.dcs.isStaticAlive(s.name)
 end
 
@@ -118,12 +122,7 @@ function outposts.noteBuilt(o)
       return true
     end
   end
-  local uname = "Red outpost " .. o.label
-  if CTD.dcs.unitExists and CTD.dcs.unitExists(uname) then
-    outpostState(o.name).built = true
-    return true
-  end
-  if CTD.dcs.groupAliveCount and CTD.dcs.groupAliveCount(uname) > 0 then
+  if outposts.buildingAlive("Red outpost " .. o.label) or outposts.buildingAlive("Red outpost " .. o.label .. " b") then
     outpostState(o.name).built = true
     return true
   end
@@ -131,10 +130,55 @@ function outposts.noteBuilt(o)
 end
 
 -- A building that never appeared does not start the capture clock.
+-- The road outpost is a unit, so a restart can have an empty static list and a living building.
 function outposts.allStaticsDead(o)
   if outposts.noteBuilt(o) then return false end
-  if #o.statics == 0 then return false end
   return outpostState(o.name).built == true
+end
+
+function outposts.trackBuilding(o)
+  for _, name in ipairs({ "Red outpost " .. o.label, "Red outpost " .. o.label .. " b" }) do
+    if outposts.buildingAlive(name) then
+      local known = false
+      for _, s in ipairs(o.statics or {}) do
+        if s.name == name then known = true end
+      end
+      if not known then
+        o.statics[#o.statics + 1] = { name = name, kind = "unit", typeName = cfg().structureType or "outpost", point = o.point }
+      end
+      outposts.staticOwner[name] = o
+      outposts.staticOwner[name .. "-01"] = o
+      outpostState(o.name).built = true
+      return
+    end
+  end
+end
+
+function outposts.outpostForBuilding(event)
+  local function match(name)
+    if type(name) ~= "string" then return nil end
+    if outposts.staticOwner[name] and (name:find("Red outpost ", 1, true) and not name:find(" #", 1, true)) then
+      return outposts.staticOwner[name]
+    end
+    local base = name:gsub("%-%d%d$", "")
+    for _, o in ipairs(outposts.list) do
+      local exact = "Red outpost " .. o.label
+      if name == exact or base == exact or name == exact .. " b" or base == exact .. " b" then return o end
+    end
+    return nil
+  end
+  local o = match(event.initiatorName) or match(event.groupName)
+  if o then return o end
+  if event.initiatorType == "outpost" and event.pos then
+    local point = util.toVec2(event.pos)
+    local best, bestD
+    for _, candidate in ipairs(outposts.list) do
+      local radius = candidate.radius or candidate.zoneRadius or 0
+      local d = util.distance(point, candidate.point)
+      if radius > 0 and d <= radius and (not bestD or d < bestD) then best, bestD = candidate, d end
+    end
+    return best
+  end
 end
 
 function outposts.setColor(o, color)
@@ -296,9 +340,16 @@ end
 
 function outposts.onDead(event)
   if not outposts.suppressedLoss(event.initiatorName) then
-    local o = event.initiatorName and outposts.staticOwner[event.initiatorName]
-    if o and outposts.status(o) == "intact" and outposts.allStaticsDead(o) then
-      outposts.markDestroyed(o)
+    local listed = event.initiatorName and outposts.staticOwner[event.initiatorName]
+    local building = outposts.outpostForBuilding(event)
+    local o = building or listed
+    if o and outposts.status(o) == "intact" then
+      if event.initiatorType == "outpost" and building then
+        outpostState(o.name).built = true
+        outposts.markDestroyed(o)
+      elseif outposts.allStaticsDead(o) then
+        outposts.markDestroyed(o)
+      end
     end
   end
   if type(event.initiatorName) == "string" and event.initiatorName:sub(1, 10) == "Roadblock " then
@@ -332,21 +383,8 @@ local function approachDegrees(point)
   return math.floor((math.deg(bearing) % 360) + 0.5) % 360
 end
 
--- One of each type first, then a second pass, so a block of 4 is four different vehicles and 12 is two of each.
 local function mixedTemplates(pool, n)
-  local bag = {}
-  for i, template in ipairs(pool) do bag[i] = template end
-  for i = #bag, 2, -1 do
-    local j = math.random(i)
-    bag[i], bag[j] = bag[j], bag[i]
-  end
-  local out = {}
-  for i = 1, n do out[i] = bag[((i - 1) % #bag) + 1] end
-  for i = #out, 2, -1 do
-    local j = math.random(i)
-    out[i], out[j] = out[j], out[i]
-  end
-  return out
+  return util.mixTemplates(pool, n)
 end
 
 -- Points spread across the circle the editor drew. A larger zone puts the vehicles farther apart.
@@ -457,7 +495,7 @@ local function clusterPoints(center, reach, n, keepout)
   local function clear(spot)
     if util.distance(spot, center) < keepout then return false end
     for _, p in ipairs(points) do
-      if util.distance(spot, p) < 40 then return false end
+      if util.distance(spot, p) < 120 then return false end
     end
     return true
   end
@@ -518,9 +556,10 @@ function outposts.seed()
         local zoneReach = math.min(reach, math.max(o.radius or reach, keepout + 40))
         local spots = clusterPoints(o.point, zoneReach, n, keepout)
         local placed = { util.toVec2(o.point) }
+        local picks = util.mixTemplates(pool, n)
         spawned = 0
         for i = 1, n do
-          local template = pool[((i - 1) % #pool) + 1]
+          local template = picks[i]
           local spot = spots[i]
           if spot and CTD.dcs.inWater and CTD.dcs.inWater(spot) and CTD.factories and CTD.factories.drySpot then
             spot = CTD.factories.drySpot(spot, o.point, o.point, placed)

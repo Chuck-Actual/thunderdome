@@ -64,7 +64,7 @@ CTD.config = {
     -- Mission Editor: Structures, Shelter. The type id is Shelter. Do not pass a separate shape.
     hallType = "Shelter",
     -- Bump this to tear down a factory or outpost and roll it again on the next start.
-    layout = 6,
+    layout = 7,
     seedTorMin = 2,
     seedTorMax = 4,
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.

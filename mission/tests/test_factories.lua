@@ -169,6 +169,16 @@ T.test("an empty factory zone is filled once with a hall, a Tor, and two Strelas
   T.eq(n, 16)
   T.ok(tor >= 2 and tor <= 4, "SA-15 count " .. tor)
   T.eq(sam, 2)
+  local ordered = {}
+  for _, g in pairs(w.groups) do
+    if g.alias:find("Red factory 1 #", 1, true) and g.alive > 0 then
+      ordered[#ordered + 1] = { num = tonumber(g.alias:match("#(%d+)$")) or 0, template = g.template }
+    end
+  end
+  table.sort(ordered, function(a, b) return a.num < b.num end)
+  for i = 2, #ordered do
+    T.ok(ordered[i].template ~= ordered[i - 1].template, "repeat " .. ordered[i].template)
+  end
   CTD.factories.start()
   local again = 0
   for _, g in pairs(w.groups) do

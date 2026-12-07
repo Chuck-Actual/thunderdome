@@ -184,6 +184,37 @@ T.test("replacing an outpost keeps the road outpost on the map and does not star
   T.eq(o.timerEndsAt, nil)
 end)
 
+T.test("destroying the road outpost starts the countdown after a restart", function()
+  local w = T.fresh()
+  w.zones = { { name = "CTD_OUTPOST_1", point = { x = 0, y = 0 }, radius = 3000 } }
+  CTD.outposts.start()
+  local o = CTD.outposts.list[1]
+  o.statics = {}
+  CTD.outposts.staticOwner = {}
+  w.groups["Red outpost 1"].alive = 0
+  CTD.state.outposts[o.name].built = true
+  CTD.state.outposts[o.name].status = "intact"
+  CTD.outposts.tick()
+  T.eq(CTD.outposts.status(o), "contested")
+  T.ok(o.timerEndsAt)
+end)
+
+T.test("the outpost unit death starts the countdown even when the unit name has a suffix", function()
+  local w = T.fresh()
+  w.zones = { { name = "CTD_OUTPOST_1", point = { x = 0, y = 0 }, radius = 3000 } }
+  CTD.outposts.start()
+  local o = CTD.outposts.list[1]
+  CTD.events.dispatch({
+    id = "dead",
+    initiatorName = "Red outpost 1-01",
+    initiatorType = "outpost",
+    groupName = "Red outpost 1",
+    pos = { x = 20, y = 0 },
+  })
+  T.eq(CTD.outposts.status(o), "contested")
+  T.ok(o.timerEndsAt)
+end)
+
 T.test("a wet outpost zone does not stack its vehicles on the building", function()
   local w = T.fresh()
   w.zones = { { name = "CTD_OUTPOST_1", point = { x = 0, y = 0 }, radius = 3000 } }

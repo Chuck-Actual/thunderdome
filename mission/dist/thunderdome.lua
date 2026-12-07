@@ -64,6 +64,78 @@ function util.randomPointInCircle(center, radius, rnd)
   return util.offset(center, a, r)
 end
 
+-- The next draw is random, and it is not the same template as the one just drawn.
+function util.nextTemplate(pool)
+  if type(pool) ~= "table" or #pool == 0 then return nil end
+  local pick = pool[math.random(#pool)]
+  if #pool > 1 then
+    local guard = 0
+    while pick == util.lastTemplate and guard < 12 do
+      pick = pool[math.random(#pool)]
+      guard = guard + 1
+    end
+  end
+  util.lastTemplate = pick
+  return pick
+end
+
+function util.mixTemplates(pool, n)
+  local bag = {}
+  for i, name in ipairs(pool) do bag[i] = name end
+  for i = #bag, 2, -1 do
+    local j = math.random(i)
+    bag[i], bag[j] = bag[j], bag[i]
+  end
+  local out = {}
+  for i = 1, n do
+    local pick = bag[((i - 1) % #bag) + 1]
+    if pick == out[#out] and #bag > 1 then pick = bag[(i % #bag) + 1] end
+    out[i] = pick
+    util.lastTemplate = pick
+  end
+  return out
+end
+
+-- Spread repeated templates so two of the same kind are not next to each other.
+function util.spreadCopies(items)
+  local counts, order = {}, {}
+  for _, name in ipairs(items) do
+    if not counts[name] then order[#order + 1] = name end
+    counts[name] = (counts[name] or 0) + 1
+  end
+  table.sort(order, function(a, b)
+    if counts[a] ~= counts[b] then return counts[a] > counts[b] end
+    return tostring(a) < tostring(b)
+  end)
+  local slots = {}
+  for i = 1, #items do slots[i] = false end
+  for _, name in ipairs(order) do
+    local need, placed = counts[name], 0
+    local start = math.random(#slots)
+    for step = 0, #slots - 1 do
+      if placed >= need then break end
+      local i = ((start + step - 1) % #slots) + 1
+      if not slots[i] then
+        local prev = i > 1 and slots[i - 1] or nil
+        local nxt = i < #slots and slots[i + 1] or nil
+        if prev ~= name and nxt ~= name then
+          slots[i] = name
+          placed = placed + 1
+        end
+      end
+    end
+    for i = 1, #slots do
+      if placed >= need then break end
+      if not slots[i] then
+        slots[i] = name
+        placed = placed + 1
+      end
+    end
+  end
+  if slots[#slots] then util.lastTemplate = slots[#slots] end
+  return slots
+end
+
 function util.startsWith(s, prefix)
   return type(s) == "string" and s:sub(1, #prefix) == prefix
 end
@@ -274,7 +346,7 @@ CTD.config = {
     -- Mission Editor: Structures, Shelter. The type id is Shelter. Do not pass a separate shape.
     hallType = "Shelter",
     -- Bump this to tear down a factory or outpost and roll it again on the next start.
-    layout = 6,
+    layout = 7,
     seedTorMin = 2,
     seedTorMax = 4,
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.
@@ -844,7 +916,7 @@ function dcs.normalize(event)
   init = ok and init or nil
   if init then
     e.initiatorName, e.initiatorType, e.initiatorCoalition = init.name, init.typeName, init.coalition
-    e.initiatorCategory, e.playerName, e.groupId = init.category, init.playerName, init.groupId
+    e.initiatorCategory, e.playerName, e.groupId, e.groupName = init.category, init.playerName, init.groupId, init.groupName
     e.pos, e.initiatorPos, e.onGround = init.pos, init.pos, init.inAir == false
   elseif event.initiator and event.initiator.getName then
     local okName, name = pcall(event.initiator.getName, event.initiator)
@@ -4505,6 +4577,7 @@ function outposts.discover()
     end
     table.insert(outposts.list, o)
     outposts.noteBuilt(o)
+    outposts.trackBuilding(o)
   end
   util.log("outposts: %d red outposts", #outposts.list)
 end
@@ -4564,12 +4637,15 @@ function outposts.ownStatic(name)
   return type(name) == "string" and name:sub(1, 12) ~= "Red factory "
 end
 
+function outposts.buildingAlive(name)
+  if type(name) ~= "string" or name == "" then return false end
+  if CTD.dcs.groupAliveCount then return CTD.dcs.groupAliveCount(name) > 0 end
+  return CTD.dcs.unitExists and CTD.dcs.unitExists(name) or false
+end
+
 function outposts.structureAlive(s)
   if not s then return false end
-  if s.kind == "unit" then
-    if CTD.dcs.unitExists and CTD.dcs.unitExists(s.name) then return true end
-    return CTD.dcs.groupAliveCount and CTD.dcs.groupAliveCount(s.name) > 0
-  end
+  if s.kind == "unit" then return outposts.buildingAlive(s.name) end
   return CTD.dcs.isStaticAlive(s.name)
 end
 
@@ -4580,12 +4656,7 @@ function outposts.noteBuilt(o)
       return true
     end
   end
-  local uname = "Red outpost " .. o.label
-  if CTD.dcs.unitExists and CTD.dcs.unitExists(uname) then
-    outpostState(o.name).built = true
-    return true
-  end
-  if CTD.dcs.groupAliveCount and CTD.dcs.groupAliveCount(uname) > 0 then
+  if outposts.buildingAlive("Red outpost " .. o.label) or outposts.buildingAlive("Red outpost " .. o.label .. " b") then
     outpostState(o.name).built = true
     return true
   end
@@ -4593,10 +4664,55 @@ function outposts.noteBuilt(o)
 end
 
 -- A building that never appeared does not start the capture clock.
+-- The road outpost is a unit, so a restart can have an empty static list and a living building.
 function outposts.allStaticsDead(o)
   if outposts.noteBuilt(o) then return false end
-  if #o.statics == 0 then return false end
   return outpostState(o.name).built == true
+end
+
+function outposts.trackBuilding(o)
+  for _, name in ipairs({ "Red outpost " .. o.label, "Red outpost " .. o.label .. " b" }) do
+    if outposts.buildingAlive(name) then
+      local known = false
+      for _, s in ipairs(o.statics or {}) do
+        if s.name == name then known = true end
+      end
+      if not known then
+        o.statics[#o.statics + 1] = { name = name, kind = "unit", typeName = cfg().structureType or "outpost", point = o.point }
+      end
+      outposts.staticOwner[name] = o
+      outposts.staticOwner[name .. "-01"] = o
+      outpostState(o.name).built = true
+      return
+    end
+  end
+end
+
+function outposts.outpostForBuilding(event)
+  local function match(name)
+    if type(name) ~= "string" then return nil end
+    if outposts.staticOwner[name] and (name:find("Red outpost ", 1, true) and not name:find(" #", 1, true)) then
+      return outposts.staticOwner[name]
+    end
+    local base = name:gsub("%-%d%d$", "")
+    for _, o in ipairs(outposts.list) do
+      local exact = "Red outpost " .. o.label
+      if name == exact or base == exact or name == exact .. " b" or base == exact .. " b" then return o end
+    end
+    return nil
+  end
+  local o = match(event.initiatorName) or match(event.groupName)
+  if o then return o end
+  if event.initiatorType == "outpost" and event.pos then
+    local point = util.toVec2(event.pos)
+    local best, bestD
+    for _, candidate in ipairs(outposts.list) do
+      local radius = candidate.radius or candidate.zoneRadius or 0
+      local d = util.distance(point, candidate.point)
+      if radius > 0 and d <= radius and (not bestD or d < bestD) then best, bestD = candidate, d end
+    end
+    return best
+  end
 end
 
 function outposts.setColor(o, color)
@@ -4758,9 +4874,16 @@ end
 
 function outposts.onDead(event)
   if not outposts.suppressedLoss(event.initiatorName) then
-    local o = event.initiatorName and outposts.staticOwner[event.initiatorName]
-    if o and outposts.status(o) == "intact" and outposts.allStaticsDead(o) then
-      outposts.markDestroyed(o)
+    local listed = event.initiatorName and outposts.staticOwner[event.initiatorName]
+    local building = outposts.outpostForBuilding(event)
+    local o = building or listed
+    if o and outposts.status(o) == "intact" then
+      if event.initiatorType == "outpost" and building then
+        outpostState(o.name).built = true
+        outposts.markDestroyed(o)
+      elseif outposts.allStaticsDead(o) then
+        outposts.markDestroyed(o)
+      end
     end
   end
   if type(event.initiatorName) == "string" and event.initiatorName:sub(1, 10) == "Roadblock " then
@@ -4794,21 +4917,8 @@ local function approachDegrees(point)
   return math.floor((math.deg(bearing) % 360) + 0.5) % 360
 end
 
--- One of each type first, then a second pass, so a block of 4 is four different vehicles and 12 is two of each.
 local function mixedTemplates(pool, n)
-  local bag = {}
-  for i, template in ipairs(pool) do bag[i] = template end
-  for i = #bag, 2, -1 do
-    local j = math.random(i)
-    bag[i], bag[j] = bag[j], bag[i]
-  end
-  local out = {}
-  for i = 1, n do out[i] = bag[((i - 1) % #bag) + 1] end
-  for i = #out, 2, -1 do
-    local j = math.random(i)
-    out[i], out[j] = out[j], out[i]
-  end
-  return out
+  return util.mixTemplates(pool, n)
 end
 
 -- Points spread across the circle the editor drew. A larger zone puts the vehicles farther apart.
@@ -4919,7 +5029,7 @@ local function clusterPoints(center, reach, n, keepout)
   local function clear(spot)
     if util.distance(spot, center) < keepout then return false end
     for _, p in ipairs(points) do
-      if util.distance(spot, p) < 40 then return false end
+      if util.distance(spot, p) < 120 then return false end
     end
     return true
   end
@@ -4980,9 +5090,10 @@ function outposts.seed()
         local zoneReach = math.min(reach, math.max(o.radius or reach, keepout + 40))
         local spots = clusterPoints(o.point, zoneReach, n, keepout)
         local placed = { util.toVec2(o.point) }
+        local picks = util.mixTemplates(pool, n)
         spawned = 0
         for i = 1, n do
-          local template = pool[((i - 1) % #pool) + 1]
+          local template = picks[i]
           local spot = spots[i]
           if spot and CTD.dcs.inWater and CTD.dcs.inWater(spot) and CTD.factories and CTD.factories.drySpot then
             spot = CTD.factories.drySpot(spot, o.point, o.point, placed)
@@ -5187,7 +5298,8 @@ function factories.reliefColumn(outpost)
     if name and CTD.dcs.routeGroup then CTD.dcs.routeGroup(name, dest, true, 80) end
     if name then spawned = spawned + 1 end
   end
-  for i = 1, n - 1 do send(pool[((i - 1) % #pool) + 1], i) end
+  local picks = util.mixTemplates(pool, n - 1)
+  for i = 1, n - 1 do send(picks[i], i) end
   send("CTD_TPL_RED_SAM", n)
   util.log("outpost %s column: %d vehicles from factory %s", outpost.label, spawned, f.label)
   return spawned
@@ -5368,27 +5480,41 @@ function factories.columnSpots(fromPoint, toPoint, n, label)
   return spots
 end
 
--- One point per vehicle, inside the outpost circle, off the building, and not on top of each other.
+-- A fresh random point per vehicle, inside the outpost circle and off the building.
 function factories.columnDestinations(center, radius, n)
   local c = util.toVec2(center)
-  local limit = math.max(40, (radius or 500) * 0.7)
-  local used = { c }
+  local limit = math.max(40, (radius or 500) * 0.85)
+  local inner = math.min(150, limit * 0.2)
   local pts = {}
-  for i = 1, n do
-    local ang = (i - 1) * (math.pi * 2 / math.max(n, 1)) + 0.35
-    local inner = math.min(limit * 0.85, math.max(limit * 0.25, 180))
-    local dist = inner + ((i - 1) % 5) * ((limit - inner) / 5)
-    local p = { x = c.x + math.cos(ang) * dist, y = c.y + math.sin(ang) * dist }
-    if CTD.dcs.inWater and CTD.dcs.inWater(p) then
-      p = factories.drySpot(p, c, c, used)
-    else
-      used[#used + 1] = util.toVec2(p)
-    end
+  local guard = 0
+  while #pts < n and guard < n * 60 do
+    guard = guard + 1
+    local p = util.randomPointInCircle(c, limit)
     local d = util.distance(p, c)
-    if d > limit and d > 1 then
-      p = { x = c.x + (p.x - c.x) / d * limit, y = c.y + (p.y - c.y) / d * limit }
+    if d < inner then
+      if d < 1 then
+        p = { x = c.x + inner, y = c.y }
+      else
+        p = { x = c.x + (p.x - c.x) / d * inner, y = c.y + (p.y - c.y) / d * inner }
+      end
     end
-    pts[i] = util.toVec2(p)
+    if CTD.dcs.inWater and CTD.dcs.inWater(p) then
+      p = factories.drySpot(p, c, c, pts)
+      d = util.distance(p, c)
+      if d > limit and d > 1 then
+        p = { x = c.x + (p.x - c.x) / d * limit, y = c.y + (p.y - c.y) / d * limit }
+      end
+    end
+    local clear = true
+    for _, other in ipairs(pts) do
+      if util.distance(p, other) < 80 then clear = false break end
+    end
+    if clear then pts[#pts + 1] = util.toVec2(p) end
+  end
+  while #pts < n do
+    local dist = math.min(limit, inner + #pts * 40)
+    local ang = #pts * 2.3
+    pts[#pts + 1] = { x = c.x + math.cos(ang) * dist, y = c.y + math.sin(ang) * dist }
   end
   return pts
 end
@@ -5609,7 +5735,7 @@ local function clusterPoints(center, reach, n, keepout)
   local function clear(spot)
     if util.distance(spot, center) < keepout then return false end
     for _, p in ipairs(points) do
-      if util.distance(spot, p) < 40 then return false end
+      if util.distance(spot, p) < 120 then return false end
     end
     return true
   end
@@ -5649,13 +5775,15 @@ function factories.seed()
       local spawned = #existing
       if #existing == 0 then
         local tors = math.random(cfg().seedTorMin or 2, cfg().seedTorMax or 4)
-        local templates = {}
         local body = n - tors - 2
         if body < 0 then body = 0 end
-        for i = 1, body do templates[i] = pool[((i - 1) % #pool) + 1] end
-        templates[#templates + 1] = cfg().seedSam or "CTD_TPL_RED_SAM"
-        templates[#templates + 1] = cfg().seedSam or "CTD_TPL_RED_SAM"
-        for _ = 1, tors do templates[#templates + 1] = cfg().seedTor or "CTD_TPL_RED_TOR" end
+        local bag = util.mixTemplates(pool, body)
+        local sam = cfg().seedSam or "CTD_TPL_RED_SAM"
+        local tor = cfg().seedTor or "CTD_TPL_RED_TOR"
+        bag[#bag + 1] = sam
+        bag[#bag + 1] = sam
+        for _ = 1, tors do bag[#bag + 1] = tor end
+        local templates = util.spreadCopies(bag)
         local facing = facingDegrees(f.point)
         local spots = clusterPoints(f.point, math.min(reach, math.max(f.radius or reach, keepout + 40)), #templates, keepout)
         local placed = { util.toVec2(f.point) }

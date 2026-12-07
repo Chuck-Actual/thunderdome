@@ -59,6 +59,78 @@ function util.randomPointInCircle(center, radius, rnd)
   return util.offset(center, a, r)
 end
 
+-- The next draw is random, and it is not the same template as the one just drawn.
+function util.nextTemplate(pool)
+  if type(pool) ~= "table" or #pool == 0 then return nil end
+  local pick = pool[math.random(#pool)]
+  if #pool > 1 then
+    local guard = 0
+    while pick == util.lastTemplate and guard < 12 do
+      pick = pool[math.random(#pool)]
+      guard = guard + 1
+    end
+  end
+  util.lastTemplate = pick
+  return pick
+end
+
+function util.mixTemplates(pool, n)
+  local bag = {}
+  for i, name in ipairs(pool) do bag[i] = name end
+  for i = #bag, 2, -1 do
+    local j = math.random(i)
+    bag[i], bag[j] = bag[j], bag[i]
+  end
+  local out = {}
+  for i = 1, n do
+    local pick = bag[((i - 1) % #bag) + 1]
+    if pick == out[#out] and #bag > 1 then pick = bag[(i % #bag) + 1] end
+    out[i] = pick
+    util.lastTemplate = pick
+  end
+  return out
+end
+
+-- Spread repeated templates so two of the same kind are not next to each other.
+function util.spreadCopies(items)
+  local counts, order = {}, {}
+  for _, name in ipairs(items) do
+    if not counts[name] then order[#order + 1] = name end
+    counts[name] = (counts[name] or 0) + 1
+  end
+  table.sort(order, function(a, b)
+    if counts[a] ~= counts[b] then return counts[a] > counts[b] end
+    return tostring(a) < tostring(b)
+  end)
+  local slots = {}
+  for i = 1, #items do slots[i] = false end
+  for _, name in ipairs(order) do
+    local need, placed = counts[name], 0
+    local start = math.random(#slots)
+    for step = 0, #slots - 1 do
+      if placed >= need then break end
+      local i = ((start + step - 1) % #slots) + 1
+      if not slots[i] then
+        local prev = i > 1 and slots[i - 1] or nil
+        local nxt = i < #slots and slots[i + 1] or nil
+        if prev ~= name and nxt ~= name then
+          slots[i] = name
+          placed = placed + 1
+        end
+      end
+    end
+    for i = 1, #slots do
+      if placed >= need then break end
+      if not slots[i] then
+        slots[i] = name
+        placed = placed + 1
+      end
+    end
+  end
+  if slots[#slots] then util.lastTemplate = slots[#slots] end
+  return slots
+end
+
 function util.startsWith(s, prefix)
   return type(s) == "string" and s:sub(1, #prefix) == prefix
 end

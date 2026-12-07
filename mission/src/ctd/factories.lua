@@ -103,7 +103,8 @@ function factories.reliefColumn(outpost)
     if name and CTD.dcs.routeGroup then CTD.dcs.routeGroup(name, dest, true, 80) end
     if name then spawned = spawned + 1 end
   end
-  for i = 1, n - 1 do send(pool[((i - 1) % #pool) + 1], i) end
+  local picks = util.mixTemplates(pool, n - 1)
+  for i = 1, n - 1 do send(picks[i], i) end
   send("CTD_TPL_RED_SAM", n)
   util.log("outpost %s column: %d vehicles from factory %s", outpost.label, spawned, f.label)
   return spawned
@@ -284,27 +285,41 @@ function factories.columnSpots(fromPoint, toPoint, n, label)
   return spots
 end
 
--- One point per vehicle, inside the outpost circle, off the building, and not on top of each other.
+-- A fresh random point per vehicle, inside the outpost circle and off the building.
 function factories.columnDestinations(center, radius, n)
   local c = util.toVec2(center)
-  local limit = math.max(40, (radius or 500) * 0.7)
-  local used = { c }
+  local limit = math.max(40, (radius or 500) * 0.85)
+  local inner = math.min(150, limit * 0.2)
   local pts = {}
-  for i = 1, n do
-    local ang = (i - 1) * (math.pi * 2 / math.max(n, 1)) + 0.35
-    local inner = math.min(limit * 0.85, math.max(limit * 0.25, 180))
-    local dist = inner + ((i - 1) % 5) * ((limit - inner) / 5)
-    local p = { x = c.x + math.cos(ang) * dist, y = c.y + math.sin(ang) * dist }
-    if CTD.dcs.inWater and CTD.dcs.inWater(p) then
-      p = factories.drySpot(p, c, c, used)
-    else
-      used[#used + 1] = util.toVec2(p)
-    end
+  local guard = 0
+  while #pts < n and guard < n * 60 do
+    guard = guard + 1
+    local p = util.randomPointInCircle(c, limit)
     local d = util.distance(p, c)
-    if d > limit and d > 1 then
-      p = { x = c.x + (p.x - c.x) / d * limit, y = c.y + (p.y - c.y) / d * limit }
+    if d < inner then
+      if d < 1 then
+        p = { x = c.x + inner, y = c.y }
+      else
+        p = { x = c.x + (p.x - c.x) / d * inner, y = c.y + (p.y - c.y) / d * inner }
+      end
     end
-    pts[i] = util.toVec2(p)
+    if CTD.dcs.inWater and CTD.dcs.inWater(p) then
+      p = factories.drySpot(p, c, c, pts)
+      d = util.distance(p, c)
+      if d > limit and d > 1 then
+        p = { x = c.x + (p.x - c.x) / d * limit, y = c.y + (p.y - c.y) / d * limit }
+      end
+    end
+    local clear = true
+    for _, other in ipairs(pts) do
+      if util.distance(p, other) < 80 then clear = false break end
+    end
+    if clear then pts[#pts + 1] = util.toVec2(p) end
+  end
+  while #pts < n do
+    local dist = math.min(limit, inner + #pts * 40)
+    local ang = #pts * 2.3
+    pts[#pts + 1] = { x = c.x + math.cos(ang) * dist, y = c.y + math.sin(ang) * dist }
   end
   return pts
 end
@@ -525,7 +540,7 @@ local function clusterPoints(center, reach, n, keepout)
   local function clear(spot)
     if util.distance(spot, center) < keepout then return false end
     for _, p in ipairs(points) do
-      if util.distance(spot, p) < 40 then return false end
+      if util.distance(spot, p) < 120 then return false end
     end
     return true
   end
@@ -565,13 +580,15 @@ function factories.seed()
       local spawned = #existing
       if #existing == 0 then
         local tors = math.random(cfg().seedTorMin or 2, cfg().seedTorMax or 4)
-        local templates = {}
         local body = n - tors - 2
         if body < 0 then body = 0 end
-        for i = 1, body do templates[i] = pool[((i - 1) % #pool) + 1] end
-        templates[#templates + 1] = cfg().seedSam or "CTD_TPL_RED_SAM"
-        templates[#templates + 1] = cfg().seedSam or "CTD_TPL_RED_SAM"
-        for _ = 1, tors do templates[#templates + 1] = cfg().seedTor or "CTD_TPL_RED_TOR" end
+        local bag = util.mixTemplates(pool, body)
+        local sam = cfg().seedSam or "CTD_TPL_RED_SAM"
+        local tor = cfg().seedTor or "CTD_TPL_RED_TOR"
+        bag[#bag + 1] = sam
+        bag[#bag + 1] = sam
+        for _ = 1, tors do bag[#bag + 1] = tor end
+        local templates = util.spreadCopies(bag)
         local facing = facingDegrees(f.point)
         local spots = clusterPoints(f.point, math.min(reach, math.max(f.radius or reach, keepout + 40)), #templates, keepout)
         local placed = { util.toVec2(f.point) }

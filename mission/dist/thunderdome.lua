@@ -271,9 +271,12 @@ CTD.config = {
     seedVehicles = 16,
     seedRadius = 600,
     seedKeepout = 80,
-    -- Mission Editor name "Earth in bunkered hangar". The type id is Hangar A, shape angar_a.
-    hallType = "Hangar A",
-    hallShape = "angar_a",
+    -- Mission Editor: Structures, Shelter. The type id is Shelter. Do not pass a separate shape.
+    hallType = "Shelter",
+    -- Bump this to tear down a factory or outpost and roll it again on the next start.
+    layout = 3,
+    seedTorMin = 2,
+    seedTorMax = 4,
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.
     seedTor = "CTD_TPL_RED_TOR",
     seedSam = "CTD_TPL_RED_SAM",
@@ -288,7 +291,8 @@ CTD.config = {
     contestedRadius = 1.5 * 1852,
     evaluateInterval = 30,
     -- The circle is up for this long after the outpost is destroyed. The color at the end decides it.
-    holdSeconds = 600,
+    -- Two minutes while the capture clock is being tested. Put this back up after the tests.
+    holdSeconds = 120,
     -- An empty CTD_OUTPOST_ zone gets one road outpost, the same unit type the blue outpost uses.
     seedVehicles = 8,
     seedRadius = 500,
@@ -1163,11 +1167,12 @@ local function airSpawn(template, alias, from, altitude)
   return sp:SpawnFromVec3(vec3(from, land.getHeight(util.toVec2(from)) + altitude))
 end
 
-function dcs.routeGroup(groupName, point, onRoad)
+function dcs.routeGroup(groupName, point, onRoad, speedKmh)
   local g = GROUP:FindByName(groupName)
   if not g or not g:IsAlive() then return end
   local to = COORDINATE:NewFromVec2(util.toVec2(point))
-  if onRoad then g:RouteGroundOnRoad(to, 40, 1, "Off Road") else g:RouteGroundTo(to, 20, "Off Road", 1) end
+  local speed = speedKmh or (onRoad and 40 or 20)
+  if onRoad then g:RouteGroundOnRoad(to, speed, 0, "Off Road") else g:RouteGroundTo(to, speed, "Off Road", 0) end
 end
 
 function dcs.holdGroup(groupName)
@@ -1566,12 +1571,25 @@ function dcs.drawRect(id, side, corner, opposite, lineColor, fillColor, text)
   dcs.drawIds[id] = ids
 end
 
-function dcs.message(side, text, duration)
+function dcs.message(side, text, duration, clear)
+  duration = duration or 10
   if side == "all" then
-    trigger.action.outText(text, duration or 10)
+    if clear then
+      local ok = pcall(trigger.action.outText, text, duration, true)
+      if ok then return end
+    end
+    trigger.action.outText(text, duration)
   else
-    trigger.action.outTextForCoalition(SIDE_IDS[side], text, duration or 10)
+    trigger.action.outTextForCoalition(SIDE_IDS[side], text, duration)
   end
+end
+
+function dcs.inWater(point)
+  if not land or not land.getSurfaceType or not land.SurfaceType or not point then return false end
+  local p = util.toVec2(point)
+  local ok, kind = pcall(land.getSurfaceType, { x = p.x, y = p.y })
+  if not ok or type(kind) ~= "number" then return false end
+  return kind == land.SurfaceType.WATER or kind == land.SurfaceType.SHALLOW_WATER
 end
 
 function dcs.messageToUnit(unitName, text, duration)
@@ -4422,16 +4440,29 @@ function outposts.applySavedState()
     local st = outpostState(o.name)
     if st.status == "captured" then
       for _, s in ipairs(o.statics) do CTD.dcs.destroyStatic(s.name) end
-      outposts.drawCaptured(o)
+      if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup("Red outpost " .. o.label) end
+      outposts.markLost(o)
     else
       st.status = "intact"
     end
   end
 end
 
+function outposts.grid(o)
+  local grid = CTD.dcs.mgrsGrid and CTD.dcs.mgrsGrid(o.point) or nil
+  if type(grid) == "string" and grid ~= "" then return grid end
+  return o.label
+end
+
+function outposts.markLost(o)
+  if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("outpost-" .. o.name) end
+  if CTD.dcs.drawLabel then
+    CTD.dcs.drawLabel("outpost-lost-" .. o.name, "all", o.point, "Outpost destroyed", 10, nil, { 0.75, 0.75, 0.75, 0.65 })
+  end
+end
+
 function outposts.drawCaptured(o)
-  CTD.dcs.drawCircle("outpost-" .. o.name, "all", o.point, cfg().contestedRadius, COLORS.blue.line, COLORS.blue.fill,
-    "Captured outpost " .. o.label)
+  outposts.markLost(o)
 end
 
 -- An AO belongs to the nearest outpost within 20 km; capturing that outpost takes the AO off the REDFOR front.
@@ -4498,11 +4529,9 @@ function outposts.markDestroyed(o)
   if st.status ~= "intact" then return end
   st.status = "contested"
   o.color = nil
-  o.timerEndsAt = CTD.dcs.now() + (cfg().holdSeconds or 600)
+  o.timerEndsAt = CTD.dcs.now() + (cfg().holdSeconds or 120)
   outposts.setColor(o, outposts.evaluateColor(o))
-  CTD.dcs.message("all", string.format("REDFOR outpost %s destroyed. The circle is up for 10 minutes.", o.label), 20)
   if CTD.redair then CTD.redair.respondToOutpostLoss(o.point) end
-  if CTD.factories and CTD.factories.reliefColumn then CTD.factories.reliefColumn(o) end
   CTD.dcs.notify("outpost_destroyed", { outpost = o.label })
 end
 
@@ -4528,7 +4557,8 @@ function outposts.rebuild(o)
     end
   end
   CTD.dcs.removeDrawing("outpost-" .. o.name)
-  CTD.dcs.message("all", string.format("REDFOR has rebuilt outpost %s.", o.label), 15)
+  st.columnSent = nil
+  CTD.dcs.message("all", string.format("Outpost in %s was recaptured", outposts.grid(o)), 20)
 end
 
 function outposts.resolve(o)
@@ -4537,7 +4567,7 @@ function outposts.resolve(o)
     st.status = "captured"
     o.timerEndsAt = nil
     outposts.drawCaptured(o)
-    CTD.dcs.message("all", string.format("Outpost %s captured. It stays destroyed.", o.label), 20)
+    CTD.dcs.message("all", string.format("Outpost in %s was destroyed", outposts.grid(o)), 20)
     CTD.dcs.notify("outpost_captured", { outpost = o.label })
   else
     outposts.rebuild(o)
@@ -4553,6 +4583,45 @@ function outposts.tick()
     elseif status == "contested" then
       outposts.setColor(o, outposts.evaluateColor(o))
       if o.timerEndsAt and now >= o.timerEndsAt then outposts.resolve(o) end
+    end
+  end
+end
+
+function outposts.countdown()
+  local now = CTD.dcs.now()
+  local lines = {}
+  for _, o in ipairs(outposts.list) do
+    if outposts.status(o) == "contested" and o.timerEndsAt and o.timerEndsAt > now then
+      local left = math.floor(o.timerEndsAt - now + 0.5)
+      lines[#lines + 1] = string.format("Outpost %s  %d:%02d", outposts.grid(o), math.floor(left / 60), left % 60)
+    end
+  end
+  if #lines > 0 and CTD.dcs.message then
+    CTD.dcs.message("all", table.concat(lines, "\n"), 2, true)
+  end
+end
+
+function outposts.respondToLoss(event)
+  local name, side, category, pos
+  if event.id == "kill" then
+    name, side, category, pos = event.targetName, event.targetCoalition, event.targetCategory, event.targetPos or event.pos
+  elseif event.id == "dead" then
+    name, side, category, pos = event.initiatorName, event.initiatorCoalition, event.initiatorCategory, event.pos
+  else
+    return
+  end
+  if side ~= "red" or not pos then return end
+  if category and category ~= "ground" and category ~= "structure" then return end
+  local point = util.toVec2(pos)
+  for _, o in ipairs(outposts.list) do
+    local radius = o.radius or o.zoneRadius or 0
+    if outposts.status(o) ~= "captured" and radius > 0 and util.distance(point, o.point) <= radius then
+      local st = outpostState(o.name)
+      if not st.columnSent and CTD.factories and CTD.factories.reliefColumn then
+        st.columnSent = true
+        CTD.factories.reliefColumn(o)
+      end
+      return
     end
   end
 end
@@ -4754,6 +4823,7 @@ function outposts.seed()
         outposts.staticOwner[uname] = o
         st.built = true
         st.seeded = true
+        st.layout = cfg().layout or CTD.config.factory.layout or 3
         local spawned = #existing
         if #existing == 0 then
           local facing = approachDegrees(o.point)
@@ -4772,13 +4842,44 @@ function outposts.seed()
   end
 end
 
+local function outpostOwned(name, label)
+  local exact = "Red outpost " .. label
+  if name == exact then return true end
+  if name:sub(1, #exact + 2) == exact .. " #" then return true end
+  if name:sub(1, #exact + 1) == exact .. "#" then return true end
+  return false
+end
+
+function outposts.reroll()
+  local layout = (CTD.config.factory and CTD.config.factory.layout) or 3
+  if not CTD.dcs.groupNamesWithPrefix or not CTD.dcs.destroyGroup then return end
+  for _, o in ipairs(outposts.list) do
+    local st = outpostState(o.name)
+    if st.status == "intact" and st.seeded and st.layout ~= layout then
+      for _, name in ipairs(CTD.dcs.groupNamesWithPrefix("Red outpost " .. o.label)) do
+        if outpostOwned(name, o.label) then CTD.dcs.destroyGroup(name) end
+      end
+      o.statics = {}
+      st.seeded = nil
+      st.built = nil
+      st.columnSent = nil
+      st.status = "intact"
+      util.log("outpost %s rerolled", o.label)
+    end
+  end
+end
+
 function outposts.start()
   outposts.discover()
   outposts.applySavedState()
+  outposts.reroll()
   outposts.seed()
   outposts.seedRoadblocks()
   CTD.events.on("dead", outposts.onDead)
+  CTD.events.on("dead", outposts.respondToLoss)
+  CTD.events.on("kill", outposts.respondToLoss)
   CTD.every(cfg().evaluateInterval, outposts.tick, 15)
+  CTD.every(1, outposts.countdown, 1)
   CTD.every(cfg().evaluateInterval, outposts.tickRoadblocks, 20)
 end
 
@@ -4878,8 +4979,9 @@ function factories.reliefColumn(outpost)
   local spawned = 0
   local function send(template, i)
     local spot = factories.columnLine(f.point, outpost.point, outpost.label, i)
+    if not spot then return end
     local name = CTD.dcs.spawnGroup(template, spot, string.format("Relief %s %d", outpost.label, i))
-    if name and CTD.dcs.routeGroup then CTD.dcs.routeGroup(name, outpost.point, true) end
+    if name and CTD.dcs.routeGroup then CTD.dcs.routeGroup(name, outpost.point, true, 200) end
     if name then spawned = spawned + 1 end
   end
   for i = 1, n - 1 do send(pool[((i - 1) % #pool) + 1], i) end
@@ -4895,6 +4997,7 @@ function factories.applySavedState()
     if st.status == "captured" or st.status == "destroyed" then
       for _, s in ipairs(f.statics) do CTD.dcs.destroyStatic(s.name) end
     end
+    if st.status == "captured" then factories.markLost(f) end
   end
 end
 
@@ -5013,7 +5116,35 @@ function factories.columnLine(fromPoint, toPoint, label, index)
   for i = 1, #label do lane = lane + string.byte(label, i) end
   lane = (lane % 5 - 2) * 90
   local back = 200 + (index - 1) * 120
-  return { x = from.x - ux * back + px * lane, y = from.y - uy * back + py * lane }
+  local spot = { x = from.x - ux * back + px * lane, y = from.y - uy * back + py * lane }
+  return factories.drySpot(spot, to)
+end
+
+-- A spot in the sea walks toward the destination until it finds land. A column does not spawn in the water.
+function factories.drySpot(spot, toward)
+  if not CTD.dcs.inWater or not CTD.dcs.inWater(spot) then return spot end
+  local from, to = util.toVec2(spot), util.toVec2(toward)
+  local dx, dy = to.x - from.x, to.y - from.y
+  local len = math.sqrt(dx * dx + dy * dy)
+  if len < 1 then return nil end
+  for step = 1, 40 do
+    local p = { x = from.x + (dx / len) * step * 80, y = from.y + (dy / len) * step * 80 }
+    if not CTD.dcs.inWater(p) then return p end
+  end
+  return nil
+end
+
+function factories.grid(f)
+  local grid = CTD.dcs.mgrsGrid and CTD.dcs.mgrsGrid(f.point) or nil
+  if type(grid) == "string" and grid ~= "" then return grid end
+  return f.label
+end
+
+function factories.markLost(f)
+  if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("factory-" .. f.name) end
+  if CTD.dcs.drawLabel then
+    CTD.dcs.drawLabel("factory-lost-" .. f.name, "all", f.point, "Factory destroyed", 10, nil, { 0.75, 0.75, 0.75, 0.65 })
+  end
 end
 
 function factories.markDestroyed(f)
@@ -5056,7 +5187,8 @@ function factories.markCaptured(f)
   f.groundSince = nil
   if f.repairFlight and CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(f.repairFlight) end
   f.repairFlight = nil
-  CTD.dcs.message("all", string.format("Factory %s has been captured by BLUFOR.", f.label), 20)
+  factories.markLost(f)
+  CTD.dcs.message("all", string.format("Factory in %s was destroyed", factories.grid(f)), 20)
   CTD.dcs.notify("factory_captured", { factory = f.label })
 end
 
@@ -5198,22 +5330,27 @@ function factories.seed()
       if #existing > 0 then
         st.seeded = true
       else
+        local tors = math.random(cfg().seedTorMin or 2, cfg().seedTorMax or 4)
         local templates = {}
-        local body = n - 3
+        local body = n - tors - 2
         if body < 0 then body = 0 end
         for i = 1, body do templates[i] = pool[((i - 1) % #pool) + 1] end
         templates[#templates + 1] = cfg().seedSam or "CTD_TPL_RED_SAM"
         templates[#templates + 1] = cfg().seedSam or "CTD_TPL_RED_SAM"
-        templates[#templates + 1] = cfg().seedTor or "CTD_TPL_RED_TOR"
+        for _ = 1, tors do templates[#templates + 1] = cfg().seedTor or "CTD_TPL_RED_TOR" end
         local facing = facingDegrees(f.point)
         local spots = clusterPoints(f.point, math.min(reach, math.max(f.radius or reach, keepout + 40)), #templates, keepout)
         local spawned = {}
         for i, template in ipairs(templates) do
-          local name = CTD.dcs.spawnGroup(template, spots[i], string.format("Red factory %s #%d", f.label, i), facing)
-          if name then spawned[#spawned + 1] = name end
+          local spot = spots[i]
+          if CTD.dcs.inWater and CTD.dcs.inWater(spot) then spot = factories.drySpot(spot, f.point) end
+          if spot then
+            local name = CTD.dcs.spawnGroup(template, spot, string.format("Red factory %s #%d", f.label, i), facing)
+            if name then spawned[#spawned + 1] = name end
+          end
         end
         local hallName = "Red factory " .. f.label .. " hall"
-        local hall = CTD.dcs.spawnStatic(hallName, cfg().hallType or "Hangar A", f.point, 0, cfg().hallShape)
+        local hall = CTD.dcs.spawnStatic(hallName, cfg().hallType or "Shelter", f.point, 0)
         if not hall then
           for _, name in ipairs(spawned) do CTD.dcs.destroyGroup(name) end
           util.log("factory %s hall did not spawn", f.label)
@@ -5222,9 +5359,39 @@ function factories.seed()
           factories.staticOwner[hall.name] = f
           st.seeded = true
           st.hallSeen = true
+          st.layout = cfg().layout or 3
           util.log("factory %s seeded %d vehicles and the hall", f.label, #spawned)
         end
       end
+    end
+  end
+end
+
+local function factoryOwned(name, label)
+  local exact = "Red factory " .. label
+  if name == exact .. " hall" then return true end
+  if name:sub(1, #exact + 2) == exact .. " #" then return true end
+  if name:sub(1, #exact + 1) == exact .. "#" then return true end
+  return false
+end
+
+function factories.reroll()
+  local layout = cfg().layout or 3
+  if not CTD.dcs.groupNamesWithPrefix or not CTD.dcs.destroyGroup then return end
+  for _, f in ipairs(factories.list) do
+    local st = factoryState(f.name)
+    if st.status == "active" and st.seeded and st.layout ~= layout then
+      for _, name in ipairs(CTD.dcs.groupNamesWithPrefix("Red factory " .. f.label)) do
+        if factoryOwned(name, f.label) then CTD.dcs.destroyGroup(name) end
+      end
+      local hall = "Red factory " .. f.label .. " hall"
+      if CTD.dcs.destroyStatic then CTD.dcs.destroyStatic(hall) end
+      f.statics = {}
+      factories.staticOwner[hall] = nil
+      st.seeded = nil
+      st.hallSeen = nil
+      st.status = "active"
+      util.log("factory %s rerolled", f.label)
     end
   end
 end
@@ -5234,6 +5401,7 @@ function factories.start()
   factories.applySavedState()
   factories.recoverUnbuilt()
   factories.clearRelief()
+  factories.reroll()
   factories.seed()
   for _, f in ipairs(factories.list) do
     if factories.status(f) == "destroyed" then factories.launchRepair(f) end

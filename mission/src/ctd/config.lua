@@ -61,9 +61,12 @@ CTD.config = {
     seedVehicles = 16,
     seedRadius = 600,
     seedKeepout = 80,
-    -- Mission Editor name "Earth in bunkered hangar". The type id is Hangar A, shape angar_a.
-    hallType = "Hangar A",
-    hallShape = "angar_a",
+    -- Mission Editor: Structures, Shelter. The type id is Shelter. Do not pass a separate shape.
+    hallType = "Shelter",
+    -- Bump this to tear down a factory or outpost and roll it again on the next start.
+    layout = 3,
+    seedTorMin = 2,
+    seedTorMax = 4,
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.
     seedTor = "CTD_TPL_RED_TOR",
     seedSam = "CTD_TPL_RED_SAM",
@@ -78,7 +81,8 @@ CTD.config = {
     contestedRadius = 1.5 * 1852,
     evaluateInterval = 30,
     -- The circle is up for this long after the outpost is destroyed. The color at the end decides it.
-    holdSeconds = 600,
+    -- Two minutes while the capture clock is being tested. Put this back up after the tests.
+    holdSeconds = 120,
     -- An empty CTD_OUTPOST_ zone gets one road outpost, the same unit type the blue outpost uses.
     seedVehicles = 8,
     seedRadius = 500,

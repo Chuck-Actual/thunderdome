@@ -462,11 +462,12 @@ local function airSpawn(template, alias, from, altitude)
   return sp:SpawnFromVec3(vec3(from, land.getHeight(util.toVec2(from)) + altitude))
 end
 
-function dcs.routeGroup(groupName, point, onRoad)
+function dcs.routeGroup(groupName, point, onRoad, speedKmh)
   local g = GROUP:FindByName(groupName)
   if not g or not g:IsAlive() then return end
   local to = COORDINATE:NewFromVec2(util.toVec2(point))
-  if onRoad then g:RouteGroundOnRoad(to, 40, 1, "Off Road") else g:RouteGroundTo(to, 20, "Off Road", 1) end
+  local speed = speedKmh or (onRoad and 40 or 20)
+  if onRoad then g:RouteGroundOnRoad(to, speed, 0, "Off Road") else g:RouteGroundTo(to, speed, "Off Road", 0) end
 end
 
 function dcs.holdGroup(groupName)
@@ -865,12 +866,25 @@ function dcs.drawRect(id, side, corner, opposite, lineColor, fillColor, text)
   dcs.drawIds[id] = ids
 end
 
-function dcs.message(side, text, duration)
+function dcs.message(side, text, duration, clear)
+  duration = duration or 10
   if side == "all" then
-    trigger.action.outText(text, duration or 10)
+    if clear then
+      local ok = pcall(trigger.action.outText, text, duration, true)
+      if ok then return end
+    end
+    trigger.action.outText(text, duration)
   else
-    trigger.action.outTextForCoalition(SIDE_IDS[side], text, duration or 10)
+    trigger.action.outTextForCoalition(SIDE_IDS[side], text, duration)
   end
+end
+
+function dcs.inWater(point)
+  if not land or not land.getSurfaceType or not land.SurfaceType or not point then return false end
+  local p = util.toVec2(point)
+  local ok, kind = pcall(land.getSurfaceType, { x = p.x, y = p.y })
+  if not ok or type(kind) ~= "number" then return false end
+  return kind == land.SurfaceType.WATER or kind == land.SurfaceType.SHALLOW_WATER
 end
 
 function dcs.messageToUnit(unitName, text, duration)

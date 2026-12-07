@@ -43,7 +43,7 @@ T.test("holding the zone with blue units captures the outpost after the hidden t
   w.advance(CTD.config.outpost.holdSeconds + 60)
   T.eq(CTD.outposts.status(o), "captured")
   T.ok(CTD.outposts.areaCaptured(CTD.factories.areas[1] or { name = "CTD_AO_TAFTANAZ", point = { x = 3000, y = 0 } }))
-  T.ok(w.anyMessage("captured"))
+  T.ok(w.anyMessage("was destroyed"))
 end)
 
 T.test("red presence in the zone repairs the outpost", function()

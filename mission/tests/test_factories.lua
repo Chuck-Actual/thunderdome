@@ -150,7 +150,7 @@ T.test("an empty factory zone is filled once with a hall, a Tor, and two Strelas
   local f = CTD.factories.list[1]
   T.eq(#f.statics, 1)
   T.ok(w.statics["Red factory 1 hall"].alive)
-  T.eq(w.statics["Red factory 1 hall"].type, "Hangar A")
+  T.eq(w.statics["Red factory 1 hall"].type, "Shelter")
   local n, tor, sam = 0, 0, 0
   for _, g in pairs(w.groups) do
     if g.alias:find("Red factory 1 #", 1, true) and g.alive > 0 then
@@ -162,7 +162,7 @@ T.test("an empty factory zone is filled once with a hall, a Tor, and two Strelas
     end
   end
   T.eq(n, 16)
-  T.eq(tor, 1)
+  T.ok(tor >= 2 and tor <= 4, "SA-15 count " .. tor)
   T.eq(sam, 2)
   CTD.factories.start()
   local again = 0
@@ -184,7 +184,7 @@ T.test("a factory marked destroyed before its hangar existed is filled on the ne
   CTD.factories.start()
   T.eq(CTD.factories.status(CTD.factories.list[1]), "active")
   T.ok(w.statics["Red factory 1 hall"].alive)
-  T.eq(w.statics["Red factory 1 hall"].type, "Hangar A")
+  T.eq(w.statics["Red factory 1 hall"].type, "Shelter")
 end)
 
 T.test("relief vehicles are spaced and the next start removes them", function()
@@ -193,7 +193,7 @@ T.test("relief vehicles are spaced and the next start removes them", function()
     { name = "CTD_FACTORY_1", point = { x = 0, y = 0 }, radius = 3000 },
     { name = "CTD_OUTPOST_1", point = { x = 20000, y = 0 }, radius = 3000 },
   }
-  w.statics["Red factory 1 hall"] = { side = "red", point = { x = 0, y = 0 }, alive = true, type = "Hangar A" }
+  w.statics["Red factory 1 hall"] = { side = "red", point = { x = 0, y = 0 }, alive = true, type = "Shelter" }
   CTD.factories.start()
   local o = { name = "CTD_OUTPOST_1", label = "1", point = { x = 20000, y = 0 } }
   local n = CTD.factories.reliefColumn(o)

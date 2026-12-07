@@ -51,16 +51,29 @@ function outposts.applySavedState()
     local st = outpostState(o.name)
     if st.status == "captured" then
       for _, s in ipairs(o.statics) do CTD.dcs.destroyStatic(s.name) end
-      outposts.drawCaptured(o)
+      if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup("Red outpost " .. o.label) end
+      outposts.markLost(o)
     else
       st.status = "intact"
     end
   end
 end
 
+function outposts.grid(o)
+  local grid = CTD.dcs.mgrsGrid and CTD.dcs.mgrsGrid(o.point) or nil
+  if type(grid) == "string" and grid ~= "" then return grid end
+  return o.label
+end
+
+function outposts.markLost(o)
+  if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("outpost-" .. o.name) end
+  if CTD.dcs.drawLabel then
+    CTD.dcs.drawLabel("outpost-lost-" .. o.name, "all", o.point, "Outpost destroyed", 10, nil, { 0.75, 0.75, 0.75, 0.65 })
+  end
+end
+
 function outposts.drawCaptured(o)
-  CTD.dcs.drawCircle("outpost-" .. o.name, "all", o.point, cfg().contestedRadius, COLORS.blue.line, COLORS.blue.fill,
-    "Captured outpost " .. o.label)
+  outposts.markLost(o)
 end
 
 -- An AO belongs to the nearest outpost within 20 km; capturing that outpost takes the AO off the REDFOR front.
@@ -127,11 +140,9 @@ function outposts.markDestroyed(o)
   if st.status ~= "intact" then return end
   st.status = "contested"
   o.color = nil
-  o.timerEndsAt = CTD.dcs.now() + (cfg().holdSeconds or 600)
+  o.timerEndsAt = CTD.dcs.now() + (cfg().holdSeconds or 120)
   outposts.setColor(o, outposts.evaluateColor(o))
-  CTD.dcs.message("all", string.format("REDFOR outpost %s destroyed. The circle is up for 10 minutes.", o.label), 20)
   if CTD.redair then CTD.redair.respondToOutpostLoss(o.point) end
-  if CTD.factories and CTD.factories.reliefColumn then CTD.factories.reliefColumn(o) end
   CTD.dcs.notify("outpost_destroyed", { outpost = o.label })
 end
 
@@ -157,7 +168,8 @@ function outposts.rebuild(o)
     end
   end
   CTD.dcs.removeDrawing("outpost-" .. o.name)
-  CTD.dcs.message("all", string.format("REDFOR has rebuilt outpost %s.", o.label), 15)
+  st.columnSent = nil
+  CTD.dcs.message("all", string.format("Outpost in %s was recaptured", outposts.grid(o)), 20)
 end
 
 function outposts.resolve(o)
@@ -166,7 +178,7 @@ function outposts.resolve(o)
     st.status = "captured"
     o.timerEndsAt = nil
     outposts.drawCaptured(o)
-    CTD.dcs.message("all", string.format("Outpost %s captured. It stays destroyed.", o.label), 20)
+    CTD.dcs.message("all", string.format("Outpost in %s was destroyed", outposts.grid(o)), 20)
     CTD.dcs.notify("outpost_captured", { outpost = o.label })
   else
     outposts.rebuild(o)
@@ -182,6 +194,45 @@ function outposts.tick()
     elseif status == "contested" then
       outposts.setColor(o, outposts.evaluateColor(o))
       if o.timerEndsAt and now >= o.timerEndsAt then outposts.resolve(o) end
+    end
+  end
+end
+
+function outposts.countdown()
+  local now = CTD.dcs.now()
+  local lines = {}
+  for _, o in ipairs(outposts.list) do
+    if outposts.status(o) == "contested" and o.timerEndsAt and o.timerEndsAt > now then
+      local left = math.floor(o.timerEndsAt - now + 0.5)
+      lines[#lines + 1] = string.format("Outpost %s  %d:%02d", outposts.grid(o), math.floor(left / 60), left % 60)
+    end
+  end
+  if #lines > 0 and CTD.dcs.message then
+    CTD.dcs.message("all", table.concat(lines, "\n"), 2, true)
+  end
+end
+
+function outposts.respondToLoss(event)
+  local name, side, category, pos
+  if event.id == "kill" then
+    name, side, category, pos = event.targetName, event.targetCoalition, event.targetCategory, event.targetPos or event.pos
+  elseif event.id == "dead" then
+    name, side, category, pos = event.initiatorName, event.initiatorCoalition, event.initiatorCategory, event.pos
+  else
+    return
+  end
+  if side ~= "red" or not pos then return end
+  if category and category ~= "ground" and category ~= "structure" then return end
+  local point = util.toVec2(pos)
+  for _, o in ipairs(outposts.list) do
+    local radius = o.radius or o.zoneRadius or 0
+    if outposts.status(o) ~= "captured" and radius > 0 and util.distance(point, o.point) <= radius then
+      local st = outpostState(o.name)
+      if not st.columnSent and CTD.factories and CTD.factories.reliefColumn then
+        st.columnSent = true
+        CTD.factories.reliefColumn(o)
+      end
+      return
     end
   end
 end
@@ -383,6 +434,7 @@ function outposts.seed()
         outposts.staticOwner[uname] = o
         st.built = true
         st.seeded = true
+        st.layout = cfg().layout or CTD.config.factory.layout or 3
         local spawned = #existing
         if #existing == 0 then
           local facing = approachDegrees(o.point)
@@ -401,13 +453,44 @@ function outposts.seed()
   end
 end
 
+local function outpostOwned(name, label)
+  local exact = "Red outpost " .. label
+  if name == exact then return true end
+  if name:sub(1, #exact + 2) == exact .. " #" then return true end
+  if name:sub(1, #exact + 1) == exact .. "#" then return true end
+  return false
+end
+
+function outposts.reroll()
+  local layout = (CTD.config.factory and CTD.config.factory.layout) or 3
+  if not CTD.dcs.groupNamesWithPrefix or not CTD.dcs.destroyGroup then return end
+  for _, o in ipairs(outposts.list) do
+    local st = outpostState(o.name)
+    if st.status == "intact" and st.seeded and st.layout ~= layout then
+      for _, name in ipairs(CTD.dcs.groupNamesWithPrefix("Red outpost " .. o.label)) do
+        if outpostOwned(name, o.label) then CTD.dcs.destroyGroup(name) end
+      end
+      o.statics = {}
+      st.seeded = nil
+      st.built = nil
+      st.columnSent = nil
+      st.status = "intact"
+      util.log("outpost %s rerolled", o.label)
+    end
+  end
+end
+
 function outposts.start()
   outposts.discover()
   outposts.applySavedState()
+  outposts.reroll()
   outposts.seed()
   outposts.seedRoadblocks()
   CTD.events.on("dead", outposts.onDead)
+  CTD.events.on("dead", outposts.respondToLoss)
+  CTD.events.on("kill", outposts.respondToLoss)
   CTD.every(cfg().evaluateInterval, outposts.tick, 15)
+  CTD.every(1, outposts.countdown, 1)
   CTD.every(cfg().evaluateInterval, outposts.tickRoadblocks, 20)
 end
 

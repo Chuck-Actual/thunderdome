@@ -232,3 +232,30 @@ T.test("relief vehicles are spaced and the next start removes them", function()
   end
   T.eq(left, 0)
 end)
+
+T.test("a column does not line up into the water or stack on one point", function()
+  local w = T.fresh()
+  w.zones = {
+    { name = "CTD_FACTORY_1", point = { x = 0, y = 0 }, radius = 3000 },
+    { name = "CTD_OUTPOST_1", point = { x = 20000, y = 0 }, radius = 3000 },
+  }
+  w.statics["Red factory 1 hall"] = { side = "red", point = { x = 0, y = 0 }, alive = true, type = "Shelter" }
+  CTD.dcs.inWater = function(p)
+    local v = CTD.util.toVec2(p)
+    return v.x < 50
+  end
+  CTD.factories.start()
+  local n = CTD.factories.reliefColumn({ name = "CTD_OUTPOST_1", label = "1", point = { x = 20000, y = 0 } })
+  T.ok(n >= 10, "column " .. n)
+  local xs = {}
+  for _, g in pairs(w.groups) do
+    if g.alias:find("Relief 1", 1, true) and g.alive > 0 then
+      T.ok(g.pos.x >= 50, "on land " .. g.pos.x)
+      xs[#xs + 1] = g.pos.x
+    end
+  end
+  table.sort(xs)
+  for i = 2, #xs do
+    T.ok(xs[i] - xs[i - 1] >= 100, "gap " .. (xs[i] - xs[i - 1]))
+  end
+end)

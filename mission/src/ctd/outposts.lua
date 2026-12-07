@@ -483,12 +483,15 @@ function outposts.seed()
         local facing = approachDegrees(o.point)
         local zoneReach = math.min(reach, math.max(o.radius or reach, keepout + 40))
         local spots = clusterPoints(o.point, zoneReach, n, keepout)
+        local placed = { util.toVec2(o.point) }
         spawned = 0
         for i = 1, n do
           local template = pool[((i - 1) % #pool) + 1]
           local spot = spots[i]
           if spot and CTD.dcs.inWater and CTD.dcs.inWater(spot) and CTD.factories and CTD.factories.drySpot then
-            spot = CTD.factories.drySpot(spot, o.point, o.point)
+            spot = CTD.factories.drySpot(spot, o.point, o.point, placed)
+          elseif spot then
+            placed[#placed + 1] = util.toVec2(spot)
           end
           if spot then
             local name = CTD.dcs.spawnGroup(template, spot, string.format("Red outpost %s #%d", o.label, i), facing)

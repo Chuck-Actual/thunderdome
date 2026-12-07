@@ -73,7 +73,14 @@ function factories.forOutpost(outpostName)
   return best
 end
 
--- One column from the named factory. 10 to 20 vehicles, the last of them a Strela, on the road at 40 km/h.
+local function bearingDeg(fromPoint, toPoint)
+  local from, to = util.toVec2(fromPoint), util.toVec2(toPoint)
+  return math.floor((math.deg(math.atan2(to.y - from.y, to.x - from.x)) % 360) + 0.5) % 360
+end
+
+-- One column from the named factory. 10 to 20 vehicles, the last of them a Strela.
+-- Each one is on land, 120 m from the next, with its own road route. A single shared point
+-- leaves them inside each other and DCS only drives the top vehicle.
 function factories.reliefColumn(outpost)
   if not outpost then return 0 end
   local f = factories.forOutpost(outpost.name)
@@ -81,12 +88,14 @@ function factories.reliefColumn(outpost)
   local pool = CTD.config.outpost.roadblockTemplates or {}
   if #pool == 0 then return 0 end
   local n = math.random(10, 20)
+  local spots = factories.columnSpots(f.point, outpost.point, n, outpost.label)
+  local heading = bearingDeg(f.point, outpost.point)
   local spawned = 0
   local function send(template, i)
-    local spot = factories.columnLine(f.point, outpost.point, outpost.label, i)
+    local spot = spots[i]
     if not spot then return end
-    local name = CTD.dcs.spawnGroup(template, spot, string.format("Relief %s %d", outpost.label, i))
-    if name and CTD.dcs.routeGroup then CTD.dcs.routeGroup(name, outpost.point, true, 200) end
+    local name = CTD.dcs.spawnGroup(template, spot, string.format("Relief %s %d", outpost.label, i), heading, outpost.point, true)
+    if name and CTD.dcs.routeGroup then CTD.dcs.routeGroup(name, outpost.point, true, 80) end
     if name then spawned = spawned + 1 end
   end
   for i = 1, n - 1 do send(pool[((i - 1) % #pool) + 1], i) end
@@ -211,52 +220,113 @@ function factories.clearRelief()
 end
 
 function factories.columnLine(fromPoint, toPoint, label, index)
+  local spots = factories.columnSpots(fromPoint, toPoint, index or 1, label)
+  return spots[index or 1]
+end
+
+-- A column sits on land, 120 m apart, on the way to the outpost. The old line ran back from the
+-- factory into the sea, and every wet vehicle then collapsed onto the same shore point.
+function factories.columnSpots(fromPoint, toPoint, n, label)
   local from, to = util.toVec2(fromPoint), util.toVec2(toPoint)
   local dx, dy = to.x - from.x, to.y - from.y
   local len = math.sqrt(dx * dx + dy * dy)
   if len < 1 then dx, dy, len = 1, 0, 1 end
   local ux, uy = dx / len, dy / len
-  local px, py = -uy, ux
-  local lane = 0
+  local shift = 0
   label = label or ""
-  for i = 1, #label do lane = lane + string.byte(label, i) end
-  lane = (lane % 5 - 2) * 90
-  local back = 200 + (index - 1) * 120
-  local spot = { x = from.x - ux * back + px * lane, y = from.y - uy * back + py * lane }
-  return factories.drySpot(spot, to, from)
+  for i = 1, #label do shift = shift + string.byte(label, i) end
+  local start = 180 + (shift % 5) * 40
+  local spots = {}
+  local function taken(p)
+    for _, s in ipairs(spots) do
+      if util.distance(p, s) < 100 then return true end
+    end
+    return false
+  end
+  local function wet(p)
+    return CTD.dcs.inWater and CTD.dcs.inWater(p)
+  end
+  local function accept(p)
+    if not p or taken(p) or wet(p) then return false end
+    spots[#spots + 1] = util.toVec2(p)
+    return true
+  end
+  local function consider(raw)
+    local road = CTD.dcs.roadPoint and CTD.dcs.roadPoint(raw)
+    if road and util.distance(road, raw) <= 500 and accept(road) then return true end
+    return accept(raw)
+  end
+  local headings = { { ux, uy }, { -ux, -uy }, { -uy, ux }, { uy, -ux } }
+  for _, h in ipairs(headings) do
+    if #spots >= n then break end
+    for step = 1, n * 3 do
+      if #spots >= n then break end
+      local dist = start + (step - 1) * 120
+      consider({ x = from.x + h[1] * dist, y = from.y + h[2] * dist })
+    end
+  end
+  local ring = 0
+  while #spots < n and ring < n * 8 do
+    ring = ring + 1
+    local ang = ring * 0.9
+    local p = { x = from.x + math.cos(ang) * (start + ring * 40), y = from.y + math.sin(ang) * (start + ring * 40) }
+    if not wet(p) then
+      accept(p)
+    elseif ring > n * 4 and not taken(p) then
+      spots[#spots + 1] = p
+    end
+  end
+  return spots
 end
 
--- A spot in the sea moves onto land. The zone center is the last resort, because that point was placed on land.
-function factories.drySpot(spot, toward, anchor)
-  local function dry(p)
-    return p and (not CTD.dcs.inWater or not CTD.dcs.inWater(p))
+-- A spot in the sea moves onto land. `used` keeps the next vehicle off that same point and off the building.
+function factories.drySpot(spot, toward, anchor, used)
+  used = used or {}
+  local function free(p, ignoreWater)
+    if not p then return false end
+    p = util.toVec2(p)
+    if not ignoreWater and CTD.dcs.inWater and CTD.dcs.inWater(p) then return false end
+    for _, u in ipairs(used) do
+      if util.distance(p, u) < 80 then return false end
+    end
+    return true
   end
-  if dry(spot) then return util.toVec2(spot) end
+  local function keep(p)
+    p = util.toVec2(p)
+    used[#used + 1] = p
+    return p
+  end
+  if free(spot) then return keep(spot) end
   local function walk(fromPoint, toPoint)
     if not fromPoint or not toPoint then return nil end
     local a, b = util.toVec2(fromPoint), util.toVec2(toPoint)
     local dx, dy = b.x - a.x, b.y - a.y
     local len = math.sqrt(dx * dx + dy * dy)
-    if len < 1 then return dry(b) and b or nil end
+    if len < 1 then return free(b) and b or nil end
     for step = 1, 40 do
       local p = { x = a.x + (dx / len) * step * 80, y = a.y + (dy / len) * step * 80 }
-      if dry(p) then return p end
+      if free(p) then return p end
     end
     return nil
   end
   local found = walk(spot, toward) or walk(spot, anchor)
-  if found then return found end
-  if dry(anchor) then return util.toVec2(anchor) end
-  if dry(toward) then return util.toVec2(toward) end
+  if found then return keep(found) end
   local origin = util.toVec2(anchor or toward or spot)
-  for ring = 1, 15 do
+  for ring = 1, 18 do
     for dir = 0, 15 do
       local ang = dir * (math.pi / 8)
       local p = { x = origin.x + math.cos(ang) * ring * 80, y = origin.y + math.sin(ang) * ring * 80 }
-      if dry(p) then return p end
+      if free(p) then return keep(p) end
     end
   end
-  return origin
+  for ring = 1, 18 do
+    for dir = 0, 15 do
+      local ang = dir * (math.pi / 8) + 0.2
+      local p = { x = origin.x + math.cos(ang) * ring * 90, y = origin.y + math.sin(ang) * ring * 90 }
+      if free(p, true) then return keep(p) end
+    end
+  end
+  return keep(origin)
 end
 
 function factories.grid(f)
@@ -474,10 +544,15 @@ function factories.seed()
         for _ = 1, tors do templates[#templates + 1] = cfg().seedTor or "CTD_TPL_RED_TOR" end
         local facing = facingDegrees(f.point)
         local spots = clusterPoints(f.point, math.min(reach, math.max(f.radius or reach, keepout + 40)), #templates, keepout)
+        local placed = { util.toVec2(f.point) }
         spawned = 0
         for i, template in ipairs(templates) do
           local spot = spots[i]
-          if CTD.dcs.inWater and CTD.dcs.inWater(spot) then spot = factories.drySpot(spot, f.point, f.point) end
+          if spot and CTD.dcs.inWater and CTD.dcs.inWater(spot) then
+            spot = factories.drySpot(spot, f.point, f.point, placed)
+          elseif spot then
+            placed[#placed + 1] = util.toVec2(spot)
+          end
           if spot then
             local name = CTD.dcs.spawnGroup(template, spot, string.format("Red factory %s #%d", f.label, i), facing)
             if name then spawned = spawned + 1 end

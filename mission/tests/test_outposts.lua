@@ -170,6 +170,24 @@ T.test("a second launch does not roll a new roadblock", function()
   T.eq(#plan.spawn, #first, "the hook puts the same vehicles back")
 end)
 
+T.test("a wet outpost zone does not stack its vehicles on the building", function()
+  local w = T.fresh()
+  w.zones = { { name = "CTD_OUTPOST_1", point = { x = 0, y = 0 }, radius = 3000 } }
+  CTD.dcs.inWater = function() return true end
+  CTD.outposts.start()
+  local pts = {}
+  for _, g in pairs(w.groups) do
+    if g.alias:find("Red outpost 1 #", 1, true) and g.alive > 0 then pts[#pts + 1] = g.pos end
+  end
+  T.eq(#pts, 8)
+  for i = 1, #pts do
+    T.ok(CTD.util.distance(pts[i], { x = 0, y = 0 }) >= 70, "off the building")
+    for j = i + 1, #pts do
+      T.ok(CTD.util.distance(pts[i], pts[j]) >= 70, "apart")
+    end
+  end
+end)
+
 T.test("a dead outpost vehicle with no position still sends the factory column", function()
   local w = T.fresh()
   w.zones = {

@@ -413,7 +413,22 @@ end
 -- Ground groups are placed here, not through SPAWN:SpawnFromVec2. MOOSE then randomizes the
 -- template route with math.random(radius, radius) when that radius is 0, and DCS rejects the
 -- empty interval. That error stops every zone after the one that threw.
-function dcs.spawnGroup(template, point, alias, headingDeg)
+function dcs.roadPoint(point)
+  if not land or not land.getClosestPointOnRoads or not point then return nil end
+  local p = util.toVec2(point)
+  local ok, x, y = pcall(land.getClosestPointOnRoads, "roads", p.x, p.y)
+  if ok and type(x) == "number" and type(y) == "number" then return { x = x, y = y } end
+  return nil
+end
+
+local function routeSpeed(speedKmh)
+  local kmh = speedKmh or 80
+  if kmh > 80 then kmh = 80 end
+  if kmh < 10 then kmh = 10 end
+  return kmh / 3.6
+end
+
+function dcs.spawnGroup(template, point, alias, headingDeg, routeTo, onRoad)
   local record = _DATABASE and _DATABASE.Templates and _DATABASE.Templates.Groups and _DATABASE.Templates.Groups[template]
   local tpl = record and record.Template
   local srcUnits = tpl and tpl.units
@@ -449,16 +464,27 @@ function dcs.spawnGroup(template, point, alias, headingDeg)
       AddPropVehicle = src.AddPropVehicle,
     }
   end
+  local action = onRoad and "On Road" or "Off Road"
+  local speed = onRoad and routeSpeed(80) or 0
+  local dest = routeTo and util.toVec2(routeTo) or nil
+  if dest and onRoad then
+    local road = dcs.roadPoint(dest)
+    if road and util.distance(road, dest) < 2000 then dest = road end
+  end
+  local points = { { x = vec.x, y = vec.y, type = action, action = action, speed = speed, speed_locked = false } }
+  if dest then
+    points[#points + 1] = { x = dest.x, y = dest.y, type = action, action = action, speed = onRoad and routeSpeed(80) or 8, speed_locked = false }
+  end
   local groupData = {
     visible = true,
     lateActivation = false,
     hidden = false,
-    task = tpl.task or "Ground Nothing",
+    task = (onRoad and "Ground Nothing") or tpl.task or "Ground Nothing",
     name = groupName,
     x = vec.x,
     y = vec.y,
     start_time = 0,
-    route = { points = { { x = vec.x, y = vec.y, type = "Off Road", action = "Off Road", speed = 0 } } },
+    route = { points = points },
     units = placed,
   }
   local countryId = record.CountryID or (country and country.id and country.id.RUSSIA)
@@ -481,11 +507,36 @@ local function airSpawn(template, alias, from, altitude)
 end
 
 function dcs.routeGroup(groupName, point, onRoad, speedKmh)
-  local g = GROUP:FindByName(groupName)
-  if not g or not g:IsAlive() then return end
-  local to = COORDINATE:NewFromVec2(util.toVec2(point))
-  local speed = speedKmh or (onRoad and 40 or 20)
-  if onRoad then g:RouteGroundOnRoad(to, speed, 0, "Off Road") else g:RouteGroundTo(to, speed, "Off Road", 0) end
+  local dest = util.toVec2(point)
+  if onRoad then
+    local road = dcs.roadPoint(dest)
+    if road and util.distance(road, dest) < 2000 then dest = road end
+  end
+  local action = onRoad and "On Road" or "Off Road"
+  local speed = routeSpeed(speedKmh or (onRoad and 80 or 20))
+  local from = dcs.groupPosition(groupName) or dest
+  local task = {
+    id = "Mission",
+    params = {
+      route = {
+        points = {
+          { x = from.x, y = from.y, type = action, action = action, speed = speed, speed_locked = false },
+          { x = dest.x, y = dest.y, type = action, action = action, speed = speed, speed_locked = false },
+        },
+      },
+    },
+  }
+  local g = Group and Group.getByName and Group.getByName(groupName)
+  if g and g.isExist and g:isExist() and g.getController then
+    local controller = g:getController()
+    if controller and controller.setTask and pcall(controller.setTask, controller, task) then return end
+  end
+  if not GROUP or not COORDINATE then return end
+  local moose = GROUP:FindByName(groupName)
+  if not moose or not moose:IsAlive() then return end
+  local to = COORDINATE:NewFromVec2(dest)
+  local kmh = math.floor(speed * 3.6)
+  if onRoad then moose:RouteGroundOnRoad(to, kmh, 0, "On Road") else moose:RouteGroundTo(to, kmh, "Off Road", 0) end
 end
 
 function dcs.holdGroup(groupName)

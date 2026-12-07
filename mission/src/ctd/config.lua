@@ -49,7 +49,10 @@ CTD.config = {
     reinforceInterval = 240,
     reinforceIntervalDamaged = 900,
     maxConvoysPerFactory = 2,
-    repairFlightInterval = 1200,
+    -- Mi-26 cruise in the landing route is 220 km/h. Ten minutes at that speed.
+    repairSpeedKmh = 220,
+    repairInboundSeconds = 600,
+    repairGroundSeconds = 300,
     repairLandingRadius = 400,
     captureRadius = 500,
     captureUnitsRequired = 4,
@@ -64,8 +67,8 @@ CTD.config = {
   outpost = {
     contestedRadius = 1.5 * 1852,
     evaluateInterval = 30,
-    holdTimeMin = 600,
-    holdTimeMax = 900,
+    -- The circle is up for this long after the outpost is destroyed. The color at the end decides it.
+    holdSeconds = 600,
     roadblockMin = 4,
     roadblockMax = 12,
     -- Armor, soft vehicles, and AAA guns. No Strela and no Tor on a roadblock.

@@ -10,6 +10,7 @@ CTD.outposts = outposts
 
 local COLORS = {
   yellow = { line = { 1, 0.85, 0, 1 }, fill = { 1, 0.85, 0, 0.15 } },
+  neutral = { line = { 0.85, 0.85, 0.85, 1 }, fill = { 0.85, 0.85, 0.85, 0.12 } },
   blue = { line = { 0, 0.4, 1, 1 }, fill = { 0, 0.4, 1, 0.15 } },
   red = { line = { 1, 0, 0, 1 }, fill = { 1, 0, 0, 0.15 } },
 }
@@ -86,13 +87,10 @@ end
 function outposts.setColor(o, color)
   if o.color == color then return end
   o.color = color
-  local c = COLORS[color]
-  CTD.dcs.drawCircle("outpost-" .. o.name, "all", o.point, cfg().contestedRadius, c.line, c.fill, "Contested outpost " .. o.label)
-  if color == "yellow" then
-    o.timerEndsAt = nil
-  else
-    o.timerEndsAt = CTD.dcs.now() + math.random(cfg().holdTimeMin, cfg().holdTimeMax)
-  end
+  local c = COLORS[color] or COLORS.neutral
+  local title = color == "blue" and "Blue" or (color == "red" and "Red" or "Neutral")
+  CTD.dcs.drawCircle("outpost-" .. o.name, "all", o.point, cfg().contestedRadius, c.line, c.fill,
+    title .. " outpost " .. o.label)
 end
 
 function outposts.markDestroyed(o)
@@ -100,9 +98,11 @@ function outposts.markDestroyed(o)
   if st.status ~= "intact" then return end
   st.status = "contested"
   o.color = nil
-  outposts.setColor(o, "yellow")
-  CTD.dcs.message("all", string.format("REDFOR outpost %s destroyed. Clear the zone and hold it with ground units to capture it.", o.label), 20)
+  o.timerEndsAt = CTD.dcs.now() + (cfg().holdSeconds or 600)
+  outposts.setColor(o, outposts.evaluateColor(o))
+  CTD.dcs.message("all", string.format("REDFOR outpost %s destroyed. The circle is up for 10 minutes.", o.label), 20)
   if CTD.redair then CTD.redair.respondToOutpostLoss(o.point) end
+  if CTD.factories and CTD.factories.reliefColumn then CTD.factories.reliefColumn(o) end
   CTD.dcs.notify("outpost_destroyed", { outpost = o.label })
 end
 
@@ -110,9 +110,19 @@ function outposts.evaluateColor(o)
   local radius = cfg().contestedRadius
   local red = #CTD.dcs.groundUnitsInRadius("red", o.point, radius)
   local blue = #CTD.dcs.groundUnitsInRadius("blue", o.point, radius)
-  if blue > 0 and red == 0 then return "blue" end
-  if red > 0 and blue == 0 then return "red" end
-  return "yellow"
+  if blue > red then return "blue" end
+  if red > blue then return "red" end
+  return "neutral"
+end
+
+function outposts.rebuild(o)
+  local st = outpostState(o.name)
+  st.status = "intact"
+  o.color = nil
+  o.timerEndsAt = nil
+  for _, s in ipairs(o.statics) do CTD.dcs.respawnStatic(s) end
+  CTD.dcs.removeDrawing("outpost-" .. o.name)
+  CTD.dcs.message("all", string.format("REDFOR has rebuilt outpost %s.", o.label), 15)
 end
 
 function outposts.resolve(o)
@@ -121,15 +131,10 @@ function outposts.resolve(o)
     st.status = "captured"
     o.timerEndsAt = nil
     outposts.drawCaptured(o)
-    CTD.dcs.message("all", string.format("Outpost %s captured! The REDFOR front has been pushed back.", o.label), 20)
+    CTD.dcs.message("all", string.format("Outpost %s captured. It stays destroyed.", o.label), 20)
     CTD.dcs.notify("outpost_captured", { outpost = o.label })
-  elseif o.color == "red" then
-    st.status = "intact"
-    o.color = nil
-    o.timerEndsAt = nil
-    for _, s in ipairs(o.statics) do CTD.dcs.respawnStatic(s) end
-    CTD.dcs.removeDrawing("outpost-" .. o.name)
-    CTD.dcs.message("all", string.format("REDFOR has repaired outpost %s.", o.label), 15)
+  else
+    outposts.rebuild(o)
   end
 end
 

@@ -17,7 +17,7 @@ local function destroyAll(w)
   end
 end
 
-T.test("destroying all containers opens a yellow contested zone and launches a Havoc", function()
+T.test("destroying all containers opens a neutral circle and launches a Havoc", function()
   local w = setup()
   local o = CTD.outposts.list[1]
   w.statics.container1.alive = false
@@ -25,7 +25,7 @@ T.test("destroying all containers opens a yellow contested zone and launches a H
   T.eq(CTD.outposts.status(o), "intact")
   destroyAll(w)
   T.eq(CTD.outposts.status(o), "contested")
-  T.eq(o.color, "yellow")
+  T.eq(o.color, "neutral")
   T.ok(w.drawings["outpost-CTD_OUTPOST_TAFTANAZ"] ~= nil)
   local havocs = 0
   for _, g in pairs(w.groups) do if g.kind == "havoc" then havocs = havocs + 1 end end
@@ -40,7 +40,7 @@ T.test("holding the zone with blue units captures the outpost after the hidden t
   local o = CTD.outposts.list[1]
   T.eq(o.color, "blue")
   T.eq(CTD.outposts.status(o), "contested")
-  w.advance(CTD.config.outpost.holdTimeMax + 60)
+  w.advance(CTD.config.outpost.holdSeconds + 60)
   T.eq(CTD.outposts.status(o), "captured")
   T.ok(CTD.outposts.areaCaptured(CTD.factories.areas[1] or { name = "CTD_AO_TAFTANAZ", point = { x = 3000, y = 0 } }))
   T.ok(w.anyMessage("captured"))
@@ -50,25 +50,25 @@ T.test("red presence in the zone repairs the outpost", function()
   local w = setup()
   destroyAll(w)
   w.addUnit("red", { x = 500, y = 0 })
-  w.advance(CTD.config.outpost.holdTimeMax + 120)
+  w.advance(CTD.config.outpost.holdSeconds + 60)
   local o = CTD.outposts.list[1]
   T.eq(CTD.outposts.status(o), "intact")
   T.ok(w.statics.container1.alive, "containers respawned")
   T.eq(w.drawings["outpost-CTD_OUTPOST_TAFTANAZ"], nil)
 end)
 
-T.test("mixed presence keeps the zone yellow and resets the timer", function()
+T.test("an even fight is neutral and red rebuilds the outpost when the clock ends", function()
   local w = setup()
   destroyAll(w)
   w.addUnit("blue", { x = 500, y = 0 })
-  local red = w.addUnit("red", { x = -500, y = 0 })
-  w.advance(CTD.config.outpost.holdTimeMax + 60)
-  local o = CTD.outposts.list[1]
-  T.eq(o.color, "yellow")
-  T.eq(CTD.outposts.status(o), "contested")
-  red.alive = false
+  w.addUnit("red", { x = -500, y = 0 })
   w.advance(60)
-  T.eq(o.color, "blue")
+  local o = CTD.outposts.list[1]
+  T.eq(o.color, "neutral")
+  T.eq(CTD.outposts.status(o), "contested")
+  w.advance(CTD.config.outpost.holdSeconds)
+  T.eq(CTD.outposts.status(o), "intact")
+  T.ok(w.statics.container1.alive)
 end)
 
 T.test("captured outposts stay captured after a restart", function()

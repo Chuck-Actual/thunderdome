@@ -28,20 +28,35 @@ local function destroyFactory(w)
   end
 end
 
-T.test("areas of operation start garrisoned", function()
+T.test("a factory does not garrison the big area circle", function()
   local w = setup()
-  T.eq(#groupsWithAlias(w, "Garrison"), 2 * CTD.config.area.garrisonGroups)
+  T.eq(#groupsWithAlias(w, "Garrison"), 0)
 end)
 
-T.test("killed garrison groups are replaced by convoys from the factory", function()
-  local w = setup()
-  for _, name in ipairs(groupsWithAlias(w, "Garrison CTD_AO_SARAQIB")) do w.groups[name].alive = 0 end
-  w.advance(CTD.config.factory.reinforceInterval + 60)
-  local convoys = groupsWithAlias(w, "Convoy")
-  T.ok(#convoys >= 1, "a convoy should spawn")
-  T.ok(#convoys <= CTD.config.factory.maxConvoysPerFactory)
-  local g = w.groups[convoys[1]]
-  T.ok(CTD.util.distance(g.routedTo, { x = 20000, y = 0 }) < 3000, "convoy routed to the depleted AO")
+T.test("factory 1 feeds outpost 1 and 1-2, and factory 2 feeds outpost 2", function()
+  local w = T.fresh()
+  w.zones = {
+    { name = "CTD_FACTORY_1", point = { x = 0, y = 0 }, radius = 300 },
+    { name = "CTD_FACTORY_2", point = { x = 50000, y = 0 }, radius = 300 },
+    { name = "CTD_FACTORY_10", point = { x = 90000, y = 0 }, radius = 300 },
+  }
+  CTD.factories.start()
+  T.eq(CTD.factories.forOutpost("CTD_OUTPOST_1").label, "1")
+  T.eq(CTD.factories.forOutpost("CTD_OUTPOST_1-2").label, "1")
+  T.eq(CTD.factories.forOutpost("CTD_OUTPOST_2").label, "2")
+  T.eq(CTD.factories.forOutpost("CTD_OUTPOST_2-3").label, "2")
+  T.eq(CTD.factories.forOutpost("CTD_OUTPOST_10").label, "10")
+  T.eq(CTD.factories.forOutpost("CTD_OUTPOST_10-1").label, "10")
+  local n = CTD.factories.reliefColumn({ name = "CTD_OUTPOST_1-2", label = "1-2", point = { x = 8000, y = 0 } })
+  T.ok(n >= 10 and n <= 20, "column size " .. n)
+  local sam = 0
+  for _, g in pairs(w.groups) do
+    if g.alias:sub(1, 7) == "Relief " then
+      T.ok(CTD.util.distance(g.routedTo, { x = 8000, y = 0 }) < 50)
+      if g.template == "CTD_TPL_RED_SAM" then sam = sam + 1 end
+    end
+  end
+  T.eq(sam, 1)
 end)
 
 T.test("destroying both buildings disables the factory and pops red smoke", function()
@@ -55,27 +70,38 @@ T.test("destroying both buildings disables the factory and pops red smoke", func
   T.eq(w.notifications[1].kind, "factory_destroyed")
 end)
 
-T.test("a Mi-26 that lands at the ruins repairs the factory", function()
+T.test("a Mi-26 ten minutes out rebuilds the factory after five minutes on the ground", function()
   local w = setup()
   destroyFactory(w)
-  w.advance(CTD.config.factory.repairFlightInterval + 60)
   local halos = groupsWithAlias(w, "Mi-26")
   T.eq(#halos, 1)
   local halo = w.groups[halos[1]]
+  local dist = CTD.util.distance(halo.pos, { x = 0, y = 0 })
+  T.ok(dist > 30000 and dist < 42000, "inbound distance " .. dist)
+  T.ok(CTD.util.distance(halo.routedTo, { x = 0, y = 0 }) < 1)
   halo.pos = { x = 100, y = 0 }
   halo.landed = true
   w.advance(31)
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "destroyed")
+  w.advance(CTD.config.factory.repairGroundSeconds + 40)
   T.eq(CTD.factories.status(CTD.factories.list[1]), "active")
   T.ok(w.statics.hall1.alive)
-  T.ok(#groupsWithAlias(w, "Factory troops") == 1)
+  T.ok(w.statics.hall2.alive)
 end)
 
-T.test("four blue units at the ruins capture the factory on the next restart", function()
+T.test("four blue units inside a cleared factory zone capture it", function()
   local w = setup()
   destroyFactory(w)
-  for i = 1, 4 do w.addUnit("blue", { x = 100 + i, y = 0 }) end
+  for i = 1, 3 do w.addUnit("blue", { x = 100 + i, y = 0 }) end
   w.advance(31)
-  T.ok(CTD.state.factories.CTD_FACTORY_IDLIB.captureHeld)
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "destroyed")
+  local red = w.addUnit("red", { x = 80, y = 0 })
+  w.addUnit("blue", { x = 120, y = 0 })
+  w.advance(31)
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "destroyed", "red still in the zone")
+  red.alive = false
+  w.advance(31)
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "captured")
   local saved = CTD.util.serialize(CTD.state)
 
   local w2 = T.fresh()
@@ -91,7 +117,7 @@ T.test("four blue units at the ruins capture the factory on the next restart", f
   T.eq(#groupsWithAlias(w2, "Garrison"), 0, "no supplier left, so no garrisons")
 end)
 
-T.test("an uncaptured destroyed factory is rebuilt on restart", function()
+T.test("a destroyed factory stays destroyed on restart and another Mi-26 launches", function()
   local w = setup()
   destroyFactory(w)
   local saved = CTD.util.serialize(CTD.state)
@@ -103,7 +129,9 @@ T.test("an uncaptured destroyed factory is rebuilt on restart", function()
   CTD.persistence.load()
   CTD.outposts.start()
   CTD.factories.start()
-  T.eq(CTD.factories.status(CTD.factories.list[1]), "active")
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "destroyed")
+  T.eq(w2.statics.hall1.alive, false)
+  T.eq(#groupsWithAlias(w2, "Mi-26"), 1)
 end)
 
 T.test("factories are revealed only when a blue unit is within 5 km", function()

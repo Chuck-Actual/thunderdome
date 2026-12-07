@@ -533,14 +533,45 @@ function dcs.spawnGroup(template, point, alias, headingDeg, routeTo, onRoad, tas
   return nil
 end
 
+-- land.getHeight uses x and z. A point written as {x, y = northing} is read as z = 0, which is the sea.
+function dcs.terrainHeight(point)
+  if not land or not land.getHeight then return 0 end
+  local v = util.toVec2(point)
+  local h = land.getHeight({ x = v.x, y = v.y, z = v.y })
+  if type(h) ~= "number" or h < 0 then return 0 end
+  return h
+end
+
+-- The Mi-26 template is TakeOffGround at altitude 0. Spawning that on a slope births the aircraft in the hill.
+function dcs.prepareAirTemplate(tpl, alt)
+  if type(tpl) ~= "table" then return tpl end
+  local point = tpl.route and tpl.route.points and tpl.route.points[1]
+  if type(point) == "table" then
+    if point.type == "TakeOffGround" or point.type == "TakeOffParking" or point.action == "From Ground Area" or point.action == "From Parking Area" then
+      point.type = "Turning Point"
+      point.action = "Turning Point"
+    end
+    point.alt_type = "BARO"
+    if (tonumber(point.speed) or 0) < 40 then point.speed = 60 end
+    if alt then point.alt = alt end
+  end
+  for _, u in pairs(tpl.units or {}) do
+    if type(u) == "table" then
+      u.alt_type = "BARO"
+      if (tonumber(u.speed) or 0) < 40 then u.speed = 60 end
+      if alt then u.alt = alt end
+    end
+  end
+  return tpl
+end
+
 local function airSpawn(template, alias, from, altitude)
   local sp = spawner(template, alias)
   if not sp then return nil end
-  -- A point over the sea reports a height below zero. Adding the cruise altitude to that
-  -- puts the aircraft under the water, and DCS then sits it on the surface.
-  local ground = land.getHeight(util.toVec2(from))
-  if type(ground) ~= "number" or ground < 0 then ground = 0 end
-  return sp:SpawnFromVec3(vec3(from, ground + altitude))
+  local ground = dcs.terrainHeight(from)
+  local msl = ground + altitude
+  if sp.SpawnTemplate then dcs.prepareAirTemplate(sp.SpawnTemplate, msl) end
+  return sp:SpawnFromVec3(vec3(from, msl))
 end
 
 function dcs.routeGroup(groupName, point, onRoad, speedKmh)
@@ -690,10 +721,7 @@ end
 function dcs.spawnHeloLanding(template, from, to, alias)
   local fromV, toV = util.toVec2(from), util.toVec2(to)
   local function heightAt(p)
-    if not land or not land.getHeight then return 0 end
-    local h = land.getHeight(util.toVec2(p))
-    if type(h) ~= "number" then return 0 end
-    return h
+    return dcs.terrainHeight(p)
   end
   local alt = 600
   if CTD.factories and CTD.factories.cruiseAltitude then
@@ -713,6 +741,7 @@ function dcs.spawnHeloLanding(template, from, to, alias)
     COORDINATE:NewFromVec2(toV):SetAltitude(alt):WaypointAirTurningPoint("BARO", kmh, {}, "Factory"),
   }
   g:Route(route, 1)
+  util.log("Mi-26 %s spawn x=%.0f z=%.0f ground=%.0f msl=%.0f", alias, fromV.x, fromV.y, heightAt(fromV), alt)
   return g:GetName()
 end
 
@@ -722,10 +751,7 @@ function dcs.orderLanding(groupName, point)
   if not g or not g:IsAlive() then return false end
   local dest = util.toVec2(point)
   local ground = 0
-  if land and land.getHeight then
-    local h = land.getHeight(dest)
-    if type(h) == "number" and h > ground then ground = h end
-  end
+  ground = dcs.terrainHeight(dest)
   local coord = COORDINATE:NewFromVec2(dest):SetAltitude(ground + 30)
   g:Route({ coord:WaypointAirTurningPoint("BARO", 100, { g:TaskLandAtVec2(dest, 400) }, "Land") }, 1)
   return true

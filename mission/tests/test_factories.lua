@@ -117,6 +117,29 @@ T.test("a Mi-26 six miles out rebuilds the factory after two minutes on the grou
   T.ok(w.statics.hall2.alive)
 end)
 
+T.test("a ground-start Mi-26 template is rewritten to an airborne waypoint", function()
+  T.fresh()
+  local saved = CTD.dcs
+  world = { event = setmetatable({}, { __index = function() return 0 end }) }
+  dofile("src/ctd/dcs.lua")
+  local prepare = CTD.dcs.prepareAirTemplate
+  CTD.dcs = saved
+  world = nil
+  local tpl = {
+    route = { points = { { type = "TakeOffGround", action = "From Ground Area", alt = 0, alt_type = "RADIO", speed = 0 } } },
+    units = { { alt = 0, alt_type = "RADIO", speed = 0 } },
+  }
+  prepare(tpl, 900)
+  T.eq(tpl.route.points[1].type, "Turning Point")
+  T.eq(tpl.route.points[1].action, "Turning Point")
+  T.eq(tpl.route.points[1].alt_type, "BARO")
+  T.eq(tpl.route.points[1].alt, 900)
+  T.eq(tpl.route.points[1].speed, 60)
+  T.eq(tpl.units[1].alt, 900)
+  T.eq(tpl.units[1].alt_type, "BARO")
+  T.eq(tpl.units[1].speed, 60)
+end)
+
 T.test("the cruise altitude clears the highest ground on the way in", function()
   T.fresh()
   local alt = CTD.factories.cruiseAltitude({ x = 0, y = 0 }, { x = 8000, y = 0 }, function(p)

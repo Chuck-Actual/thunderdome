@@ -65,8 +65,8 @@ CTD.config = {
     hallType = "Shelter",
     -- 10 rolls the garrisons again so the one-column flag starts clean. Columns stay in the save after that.
     layout = 10,
-    -- 12 puts the factory hall and its vehicles back once. Outposts stay on layout and keep their columns.
-    fill = 12,
+    -- 13 puts the factory hall and its vehicles back once. Outposts stay on layout and keep their columns.
+    fill = 13,
     seedTorMin = 2,
     seedTorMax = 4,
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.

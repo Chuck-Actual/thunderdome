@@ -387,11 +387,16 @@ local function collect(side, point, radius, groundOnly)
     end
     return out
   end
+  -- A sphere search returns the square around the circle. The corners sit outside the
+  -- circle drawn on the map, far enough that a unit still short of the line is counted.
   local volume = { id = world.VolumeType.SPHERE, params = { point = vec3(point), radius = radius } }
   world.searchObjects(Object.Category.UNIT, volume, function(u)
     if u:getCoalition() == sideId and u:getLife() > 0 then
       local cat = u:getDesc().category
-      if not groundOnly or cat == Unit.Category.GROUND_UNIT then table.insert(out, unitInfo(u)) end
+      if not groundOnly or cat == Unit.Category.GROUND_UNIT then
+        local info = unitInfo(u)
+        if util.distance(info.pos, point) <= radius then table.insert(out, info) end
+      end
     end
     return true
   end)

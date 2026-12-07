@@ -170,6 +170,20 @@ T.test("a second launch does not roll a new roadblock", function()
   T.eq(#plan.spawn, #first, "the hook puts the same vehicles back")
 end)
 
+T.test("a captured script outpost is rebuilt once when its layout is old", function()
+  local w = T.fresh()
+  w.zones = { { name = "CTD_OUTPOST_1", point = { x = 0, y = 0 }, radius = 3000 } }
+  CTD.state.outposts.CTD_OUTPOST_1 = { status = "captured", seeded = true }
+  CTD.outposts.start()
+  T.eq(CTD.outposts.status(CTD.outposts.list[1]), "intact")
+  T.ok(w.groups["Red outpost 1"] and w.groups["Red outpost 1"].alive > 0)
+  local n = 0
+  for _, g in pairs(w.groups) do
+    if g.alias:find("Red outpost 1 #", 1, true) and g.alive > 0 then n = n + 1 end
+  end
+  T.eq(n, 8)
+end)
+
 T.test("an empty outpost zone is filled once and a placed outpost is left alone", function()
   local placed = setup()
   local extra = 0

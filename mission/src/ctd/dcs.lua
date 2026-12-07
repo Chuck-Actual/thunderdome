@@ -271,19 +271,22 @@ function dcs.spawnStatic(name, typeName, point, headingDeg, shapeName)
     dead = false,
   }
   if shapeName then data.shape_name = shapeName end
-  local ok, err = pcall(coalition.addStaticObject, countryId, data)
+  local ok, result = pcall(coalition.addStaticObject, countryId, data)
   if not ok then
-    util.log("static %s failed: %s", name, tostring(err))
+    util.log("static %s failed: %s", name, tostring(result))
     return nil
+  end
+  local function appeared(obj)
+    return obj and obj.isExist and obj:isExist()
   end
   if StaticObject and StaticObject.getByName then
     local okS, obj = pcall(StaticObject.getByName, name)
-    if not okS or not obj or not obj.isExist or not obj:isExist() then
-      util.log("static %s did not appear", name)
-      return nil
-    end
+    if okS and appeared(obj) then return { name = name, country = countryId, data = data } end
   end
-  return { name = name, country = countryId, data = data }
+  if appeared(result) then return { name = name, country = countryId, data = data } end
+  if not StaticObject or not StaticObject.getByName then return { name = name, country = countryId, data = data } end
+  util.log("static %s did not appear", name)
+  return nil
 end
 
 -- A red or blue ground object, visible on the map. The road outpost is a unit of type "outpost".

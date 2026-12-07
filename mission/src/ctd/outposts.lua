@@ -422,33 +422,49 @@ function outposts.seed()
   local keepout = cfg().seedKeepout or 130
   for _, o in ipairs(outposts.list) do
     local st = outpostState(o.name)
-    if outposts.status(o) == "intact" and not outposts.noteBuilt(o) then
+    if outposts.status(o) == "intact" and (st.forceFill or not outposts.noteBuilt(o)) then
       local prefix = "Red outpost " .. o.label .. " #"
       local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(prefix) or {}
       local uname = "Red outpost " .. o.label
+      if st.forceFill and CTD.dcs.destroyGroup then
+        CTD.dcs.destroyGroup(uname)
+        for _, name in ipairs(existing) do CTD.dcs.destroyGroup(name) end
+        existing = {}
+      end
+      st.forceFill = nil
+      if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(uname) end
       local info = CTD.dcs.spawnGround and CTD.dcs.spawnGround(uname, cfg().structureType or "outpost", o.point, "red")
-      if not info then
-        util.log("outpost %s road outpost did not spawn", o.label)
-      else
-        o.statics = { { name = uname, kind = "unit", typeName = cfg().structureType or "outpost", point = o.point } }
-        outposts.staticOwner[uname] = o
-        st.built = true
-        st.seeded = true
-        st.layout = cfg().layout or CTD.config.factory.layout or 3
-        local spawned = #existing
-        if #existing == 0 then
-          local facing = approachDegrees(o.point)
-          local zoneReach = math.min(reach, math.max(o.radius or reach, keepout + 40))
-          local spots = clusterPoints(o.point, zoneReach, n, keepout)
-          spawned = 0
-          for i = 1, n do
-            local template = pool[((i - 1) % #pool) + 1]
-            local name = CTD.dcs.spawnGroup(template, spots[i], string.format("Red outpost %s #%d", o.label, i), facing)
+      if not info then util.log("outpost %s road outpost did not spawn", o.label) end
+      o.statics = info and { { name = uname, kind = "unit", typeName = cfg().structureType or "outpost", point = o.point } } or {}
+      if info then outposts.staticOwner[uname] = o end
+      st.built = info and true or nil
+      local alive = 0
+      for _, name in ipairs(existing) do
+        if not CTD.dcs.groupAliveCount or CTD.dcs.groupAliveCount(name) > 0 then alive = alive + 1 end
+      end
+      local spawned = alive
+      if alive < n then
+        local facing = approachDegrees(o.point)
+        local zoneReach = math.min(reach, math.max(o.radius or reach, keepout + 40))
+        local spots = clusterPoints(o.point, zoneReach, n, keepout)
+        spawned = 0
+        for i = 1, n do
+          local template = pool[((i - 1) % #pool) + 1]
+          local spot = spots[i]
+          if spot and CTD.dcs.inWater and CTD.dcs.inWater(spot) and CTD.factories and CTD.factories.drySpot then
+            spot = CTD.factories.drySpot(spot, o.point)
+          end
+          if spot then
+            local name = CTD.dcs.spawnGroup(template, spot, string.format("Red outpost %s #%d", o.label, i), facing)
             if name then spawned = spawned + 1 end
           end
         end
-        util.log("outpost %s seeded %d vehicles and the road outpost", o.label, spawned)
       end
+      if info or spawned > 0 then
+        st.seeded = true
+        st.layout = (CTD.config.factory and CTD.config.factory.layout) or 4
+      end
+      util.log("outpost %s seeded %d vehicles and the road outpost", o.label, spawned)
     end
   end
 end
@@ -461,20 +477,41 @@ local function outpostOwned(name, label)
   return false
 end
 
+function outposts.needsReroll(o)
+  local st = outpostState(o.name)
+  local layout = (CTD.config.factory and CTD.config.factory.layout) or 4
+  if st.layout == layout then return false end
+  if st.seeded then return true end
+  if not CTD.dcs.groupNamesWithPrefix then return false end
+  for _, name in ipairs(CTD.dcs.groupNamesWithPrefix("Red outpost " .. o.label)) do
+    if outpostOwned(name, o.label) then return true end
+  end
+  return false
+end
+
+-- One launch replaces an older script fill, including an outpost that was already captured.
 function outposts.reroll()
-  local layout = (CTD.config.factory and CTD.config.factory.layout) or 3
-  if not CTD.dcs.groupNamesWithPrefix or not CTD.dcs.destroyGroup then return end
+  if not CTD.dcs.destroyGroup then return end
   for _, o in ipairs(outposts.list) do
     local st = outpostState(o.name)
-    if st.status == "intact" and st.seeded and st.layout ~= layout then
-      for _, name in ipairs(CTD.dcs.groupNamesWithPrefix("Red outpost " .. o.label)) do
-        if outpostOwned(name, o.label) then CTD.dcs.destroyGroup(name) end
+    if outposts.needsReroll(o) then
+      if CTD.dcs.groupNamesWithPrefix then
+        for _, name in ipairs(CTD.dcs.groupNamesWithPrefix("Red outpost " .. o.label)) do
+          if outpostOwned(name, o.label) then CTD.dcs.destroyGroup(name) end
+        end
+      end
+      if CTD.dcs.removeDrawing then
+        CTD.dcs.removeDrawing("outpost-" .. o.name)
+        CTD.dcs.removeDrawing("outpost-lost-" .. o.name)
       end
       o.statics = {}
       st.seeded = nil
       st.built = nil
       st.columnSent = nil
+      st.forceFill = true
       st.status = "intact"
+      o.color = nil
+      o.timerEndsAt = nil
       util.log("outpost %s rerolled", o.label)
     end
   end
@@ -482,8 +519,8 @@ end
 
 function outposts.start()
   outposts.discover()
-  outposts.applySavedState()
   outposts.reroll()
+  outposts.applySavedState()
   outposts.seed()
   outposts.seedRoadblocks()
   CTD.events.on("dead", outposts.onDead)

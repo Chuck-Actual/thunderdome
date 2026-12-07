@@ -429,9 +429,14 @@ function factories.seed()
   local keepout = cfg().seedKeepout or 80
   for _, f in ipairs(factories.list) do
     local st = factoryState(f.name)
-    if factories.status(f) == "active" and not factories.noteHall(f) then
+    if factories.status(f) == "active" and (st.forceFill or not factories.noteHall(f)) then
       local prefix = "Red factory " .. f.label .. " #"
       local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(prefix) or {}
+      if st.forceFill and CTD.dcs.destroyGroup then
+        for _, name in ipairs(existing) do CTD.dcs.destroyGroup(name) end
+        existing = {}
+      end
+      st.forceFill = nil
       if #existing > 0 then
         st.seeded = true
       else
@@ -455,16 +460,16 @@ function factories.seed()
           end
         end
         local hallName = "Red factory " .. f.label .. " hall"
+        if CTD.dcs.destroyStatic then CTD.dcs.destroyStatic(hallName) end
         local hall = CTD.dcs.spawnStatic(hallName, cfg().hallType or "Shelter", f.point, 0)
         if not hall then
-          for _, name in ipairs(spawned) do CTD.dcs.destroyGroup(name) end
           util.log("factory %s hall did not spawn", f.label)
         else
           f.statics = { hall }
           factories.staticOwner[hall.name] = f
           st.seeded = true
           st.hallSeen = true
-          st.layout = cfg().layout or 3
+          st.layout = cfg().layout or 4
           util.log("factory %s seeded %d vehicles and the hall", f.label, #spawned)
         end
       end
@@ -480,22 +485,42 @@ local function factoryOwned(name, label)
   return false
 end
 
+function factories.needsReroll(f)
+  local st = factoryState(f.name)
+  local layout = cfg().layout or 4
+  if st.layout == layout then return false end
+  if st.seeded then return true end
+  local hall = "Red factory " .. f.label .. " hall"
+  if CTD.dcs.isStaticAlive and CTD.dcs.isStaticAlive(hall) then return true end
+  if not CTD.dcs.groupNamesWithPrefix then return false end
+  for _, name in ipairs(CTD.dcs.groupNamesWithPrefix("Red factory " .. f.label)) do
+    if factoryOwned(name, f.label) then return true end
+  end
+  return false
+end
+
+-- One launch replaces an older script fill, including a site that was captured or whose hall is already dead.
 function factories.reroll()
-  local layout = cfg().layout or 3
-  if not CTD.dcs.groupNamesWithPrefix or not CTD.dcs.destroyGroup then return end
+  if not CTD.dcs.destroyGroup then return end
   for _, f in ipairs(factories.list) do
     local st = factoryState(f.name)
-    if st.status == "active" and st.seeded and st.layout ~= layout then
-      for _, name in ipairs(CTD.dcs.groupNamesWithPrefix("Red factory " .. f.label)) do
-        if factoryOwned(name, f.label) then CTD.dcs.destroyGroup(name) end
+    if factories.needsReroll(f) then
+      if CTD.dcs.groupNamesWithPrefix then
+        for _, name in ipairs(CTD.dcs.groupNamesWithPrefix("Red factory " .. f.label)) do
+          if factoryOwned(name, f.label) then CTD.dcs.destroyGroup(name) end
+        end
       end
       local hall = "Red factory " .. f.label .. " hall"
       if CTD.dcs.destroyStatic then CTD.dcs.destroyStatic(hall) end
+      if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("factory-lost-" .. f.name) end
       f.statics = {}
       factories.staticOwner[hall] = nil
       st.seeded = nil
       st.hallSeen = nil
+      st.captureHeld = nil
+      st.forceFill = true
       st.status = "active"
+      f.groundSince = nil
       util.log("factory %s rerolled", f.label)
     end
   end
@@ -503,10 +528,10 @@ end
 
 function factories.start()
   factories.discover()
+  factories.reroll()
   factories.applySavedState()
   factories.recoverUnbuilt()
   factories.clearRelief()
-  factories.reroll()
   factories.seed()
   for _, f in ipairs(factories.list) do
     if factories.status(f) == "destroyed" then factories.launchRepair(f) end

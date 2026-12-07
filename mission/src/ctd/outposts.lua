@@ -241,6 +241,7 @@ function outposts.resolve(o)
 end
 
 function outposts.tick()
+  outposts.remember()
   local now = CTD.dcs.now()
   for _, o in ipairs(outposts.list) do
     local status = outposts.status(o)
@@ -328,6 +329,38 @@ local function factoryUnit(name)
   return type(name) == "string" and name:sub(1, 12) == "Red factory "
 end
 
+local function reliefUnit(name)
+  return type(name) == "string" and name:sub(1, 7) == "Relief "
+end
+
+-- Dead units in DCS usually cannot be asked where they were. Remember who was standing
+-- inside each outpost while they were still alive. A reroll also marks old groups as removed,
+-- then addGroup can hand those same groups back, so a later player kill must still count.
+function outposts.remember()
+  if not CTD.dcs.groundUnitsInRadius then return end
+  outposts.unitZone = outposts.unitZone or {}
+  for _, o in ipairs(outposts.list) do
+    local radius = o.radius or o.zoneRadius or 0
+    if radius > 0 then
+      for _, unit in ipairs(CTD.dcs.groundUnitsInRadius("red", o.point, radius) or {}) do
+        local name = unit.name
+        if type(name) == "string" and name ~= "" and not factoryUnit(name) and not reliefUnit(name) then
+          outposts.unitZone[name] = o.name
+        end
+      end
+    end
+  end
+end
+
+function outposts.remembered(name)
+  if type(name) ~= "string" or not outposts.unitZone then return nil end
+  local zone = outposts.unitZone[name]
+  if not zone then return nil end
+  for _, o in ipairs(outposts.list) do
+    if o.name == zone then return o end
+  end
+end
+
 function outposts.respondToLoss(event)
   if outposts.quiet then return end
   local name, side, category, pos, groupName
@@ -338,12 +371,13 @@ function outposts.respondToLoss(event)
   else
     return
   end
-  if outposts.suppressedLoss(name) or outposts.suppressedLoss(groupName) then return end
+  local remembered = outposts.remembered(name) or outposts.remembered(groupName)
+  if not remembered and (outposts.suppressedLoss(name) or outposts.suppressedLoss(groupName)) then return end
   if factoryUnit(name) or factoryUnit(groupName) then return end
   if side and side ~= "red" then return end
   if category and category ~= "ground" and category ~= "structure" and category ~= "static" then return end
   local named = outposts.namedOutpost(name) or outposts.namedOutpost(groupName)
-  local o = named or outposts.zoneAt(pos)
+  local o = remembered or named or outposts.zoneAt(pos)
   if not o and not side then return end
   outposts.requestColumn(o)
 end
@@ -654,6 +688,7 @@ function outposts.start()
   CTD.events.on("dead", outposts.respondToLoss)
   CTD.events.on("kill", outposts.respondToLoss)
   CTD.every(cfg().evaluateInterval, outposts.tick, 15)
+  CTD.every(5, outposts.remember, 5)
   CTD.every(1, outposts.countdown, 1)
   CTD.every(cfg().evaluateInterval, outposts.tickRoadblocks, 20)
   outposts.quiet = false

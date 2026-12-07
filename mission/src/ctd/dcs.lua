@@ -446,8 +446,19 @@ function dcs.spawnGroup(template, point, alias, headingDeg, routeTo, onRoad, tas
   if headingDeg then want = math.rad(math.floor(headingDeg) % 360) end
   local delta = want and (want - (origin.heading or 0)) or 0
   local c, s = math.cos(delta), math.sin(delta)
-  dcs.spawnSerial = (dcs.spawnSerial or 0) + 1
-  local groupName = string.format("%s#%03d", alias, dcs.spawnSerial)
+  -- A saved mission already holds Red outpost 1 #1#001. Reusing that name makes addGroup
+  -- hand back the old group, and the removal list then ignores every shot on it.
+  local groupName
+  for _ = 1, 40 do
+    dcs.spawnSerial = (dcs.spawnSerial or 0) + 1
+    groupName = string.format("%s#%03d", alias, dcs.spawnSerial)
+    local taken = false
+    if Group and Group.getByName then
+      local ok, existing = pcall(Group.getByName, groupName)
+      taken = ok and existing ~= nil
+    end
+    if not taken then break end
+  end
   local placed = {}
   for i, src in ipairs(srcUnits) do
     local dx, dy = (src.x or 0) - ox, (src.y or 0) - oy

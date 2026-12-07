@@ -302,6 +302,49 @@ T.test("each outpost gets one convoy for the unit that died, and a restart keeps
   T.eq(relief("1-2"), second, "a restart does not earn another convoy")
 end)
 
+T.test("a garrison unit the reroll tried to remove still sends the convoy", function()
+  local w = T.fresh()
+  w.zones = {
+    { name = "CTD_FACTORY_1", point = { x = 0, y = 0 }, radius = 500 },
+    { name = "CTD_OUTPOST_1", point = { x = 4000, y = 0 }, radius = 3000 },
+  }
+  CTD.factories.start()
+  CTD.outposts.start()
+  CTD.outposts.suppress("Red outpost 1 #9#099")
+  CTD.events.dispatch({
+    id = "dead",
+    initiatorName = "Red outpost 1 #9#099-01",
+    initiatorCoalition = "red",
+    initiatorCategory = "ground",
+  })
+  local function relief()
+    local n = 0
+    for _, g in pairs(w.groups) do
+      if g.alias:find("Relief 1 ", 1, true) and g.alive > 0 then n = n + 1 end
+    end
+    return n
+  end
+  T.eq(relief(), 0, "a removed group that is already gone does not call a convoy")
+  CTD.outposts.remember()
+  local victim, group
+  for name, zone in pairs(CTD.outposts.unitZone) do
+    if zone == "CTD_OUTPOST_1" and name:find("#", 1, true) then
+      victim = name
+      group = name:gsub("%-%d+$", "")
+      break
+    end
+  end
+  T.ok(victim, "the live garrison was recorded inside the zone")
+  CTD.outposts.suppress(group)
+  CTD.events.dispatch({
+    id = "dead",
+    initiatorName = victim,
+    initiatorCoalition = "red",
+    initiatorCategory = "ground",
+  })
+  T.ok(relief() >= 10, "the same name still in the zone calls the convoy")
+end)
+
 T.test("a dead outpost vehicle with no position still sends the factory column", function()
   local w = T.fresh()
   w.zones = {

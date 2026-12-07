@@ -94,14 +94,18 @@ T.test("destroying both buildings disables the factory and pops red smoke", func
   T.eq(w.notifications[1].kind, "factory_destroyed")
 end)
 
-T.test("a Mi-26 ten minutes out rebuilds the factory after five minutes on the ground", function()
+T.test("a Mi-26 six miles out rebuilds the factory after two minutes on the ground", function()
   local w = setup()
   destroyFactory(w)
+  local circle = w.drawings["factory-CTD_FACTORY_IDLIB"]
+  T.eq(circle.radius, 300)
+  T.eq(circle.side, "all")
+  T.ok(w.anyMessage("6 miles"))
   local halos = groupsWithAlias(w, "Mi-26")
   T.eq(#halos, 1)
   local halo = w.groups[halos[1]]
   local dist = CTD.util.distance(halo.pos, { x = 0, y = 0 })
-  T.ok(dist > 30000 and dist < 42000, "inbound distance " .. dist)
+  T.ok(dist > 9000 and dist < 11000, "inbound distance " .. dist)
   T.ok(CTD.util.distance(halo.routedTo, { x = 0, y = 0 }) < 1)
   halo.pos = { x = 100, y = 0 }
   halo.landed = true
@@ -111,6 +115,19 @@ T.test("a Mi-26 ten minutes out rebuilds the factory after five minutes on the g
   T.eq(CTD.factories.status(CTD.factories.list[1]), "active")
   T.ok(w.statics.hall1.alive)
   T.ok(w.statics.hall2.alive)
+end)
+
+T.test("the Mi-26 spawns toward the nearest FARP, and a dead Mi-26 gives the factory to blue", function()
+  local w = setup()
+  table.insert(w.zones, { name = "CTD_FARP_WEST", point = { x = -20000, y = 0 }, radius = 200 })
+  destroyFactory(w)
+  local halos = groupsWithAlias(w, "Mi-26")
+  T.ok(w.groups[halos[1]].pos.x < -8000, "toward the FARP")
+  w.groups[halos[1]].alive = 0
+  w.advance(2)
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "captured")
+  T.ok(w.lastMessage():find("Mi%-26 is down"))
+  T.eq(#groupsWithAlias(w, "Mi-26"), 0)
 end)
 
 T.test("four blue units inside a cleared factory zone capture it", function()

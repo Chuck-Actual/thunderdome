@@ -536,7 +536,11 @@ end
 local function airSpawn(template, alias, from, altitude)
   local sp = spawner(template, alias)
   if not sp then return nil end
-  return sp:SpawnFromVec3(vec3(from, land.getHeight(util.toVec2(from)) + altitude))
+  -- A point over the sea reports a height below zero. Adding the cruise altitude to that
+  -- puts the aircraft under the water, and DCS then sits it on the surface.
+  local ground = land.getHeight(util.toVec2(from))
+  if type(ground) ~= "number" or ground < 0 then ground = 0 end
+  return sp:SpawnFromVec3(vec3(from, ground + altitude))
 end
 
 function dcs.routeGroup(groupName, point, onRoad, speedKmh)
@@ -684,12 +688,14 @@ function dcs.destroyWeapon(weapon)
 end
 
 function dcs.spawnHeloLanding(template, from, to, alias)
-  local g = airSpawn(template, alias, from, 150)
+  local cruise = 300
+  local kmh = (CTD.config.factory and CTD.config.factory.repairSpeedKmh) or 220
+  local g = airSpawn(template, alias, from, cruise)
   if not g then return nil end
   local dest = COORDINATE:NewFromVec2(util.toVec2(to))
   local route = {
-    COORDINATE:NewFromVec2(util.toVec2(from)):SetAltitude(150):WaypointAirTurningPoint("RADIO", 220, {}, "Depart"),
-    dest:SetAltitude(150):WaypointAirTurningPoint("RADIO", 220, { g:TaskLandAtVec2(util.toVec2(to), 900) }, "Land"),
+    COORDINATE:NewFromVec2(util.toVec2(from)):SetAltitude(cruise):WaypointAirTurningPoint("RADIO", kmh, {}, "Depart"),
+    dest:SetAltitude(50):WaypointAirTurningPoint("RADIO", kmh, { g:TaskLandAtVec2(util.toVec2(to), 900) }, "Land"),
   }
   g:Route(route, 1)
   return g:GetName()

@@ -49,10 +49,10 @@ CTD.config = {
     reinforceInterval = 240,
     reinforceIntervalDamaged = 900,
     maxConvoysPerFactory = 2,
-    -- Mi-26 cruise in the landing route is 220 km/h. Ten minutes at that speed.
     repairSpeedKmh = 220,
-    repairInboundSeconds = 600,
-    repairGroundSeconds = 300,
+    -- Six statute miles toward the nearest FARP. Ten minutes past the factory was in the sea.
+    repairInboundMeters = 6 * 1609.344,
+    repairGroundSeconds = 120,
     repairLandingRadius = 400,
     captureRadius = 500,
     captureUnitsRequired = 4,

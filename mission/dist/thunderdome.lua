@@ -331,10 +331,10 @@ CTD.config = {
     reinforceInterval = 240,
     reinforceIntervalDamaged = 900,
     maxConvoysPerFactory = 2,
-    -- Mi-26 cruise in the landing route is 220 km/h. Ten minutes at that speed.
     repairSpeedKmh = 220,
-    repairInboundSeconds = 600,
-    repairGroundSeconds = 300,
+    -- Six statute miles toward the nearest FARP. Ten minutes past the factory was in the sea.
+    repairInboundMeters = 6 * 1609.344,
+    repairGroundSeconds = 120,
     repairLandingRadius = 400,
     captureRadius = 500,
     captureUnitsRequired = 4,
@@ -1315,7 +1315,11 @@ end
 local function airSpawn(template, alias, from, altitude)
   local sp = spawner(template, alias)
   if not sp then return nil end
-  return sp:SpawnFromVec3(vec3(from, land.getHeight(util.toVec2(from)) + altitude))
+  -- A point over the sea reports a height below zero. Adding the cruise altitude to that
+  -- puts the aircraft under the water, and DCS then sits it on the surface.
+  local ground = land.getHeight(util.toVec2(from))
+  if type(ground) ~= "number" or ground < 0 then ground = 0 end
+  return sp:SpawnFromVec3(vec3(from, ground + altitude))
 end
 
 function dcs.routeGroup(groupName, point, onRoad, speedKmh)
@@ -1463,12 +1467,14 @@ function dcs.destroyWeapon(weapon)
 end
 
 function dcs.spawnHeloLanding(template, from, to, alias)
-  local g = airSpawn(template, alias, from, 150)
+  local cruise = 300
+  local kmh = (CTD.config.factory and CTD.config.factory.repairSpeedKmh) or 220
+  local g = airSpawn(template, alias, from, cruise)
   if not g then return nil end
   local dest = COORDINATE:NewFromVec2(util.toVec2(to))
   local route = {
-    COORDINATE:NewFromVec2(util.toVec2(from)):SetAltitude(150):WaypointAirTurningPoint("RADIO", 220, {}, "Depart"),
-    dest:SetAltitude(150):WaypointAirTurningPoint("RADIO", 220, { g:TaskLandAtVec2(util.toVec2(to), 900) }, "Land"),
+    COORDINATE:NewFromVec2(util.toVec2(from)):SetAltitude(cruise):WaypointAirTurningPoint("RADIO", kmh, {}, "Depart"),
+    dest:SetAltitude(50):WaypointAirTurningPoint("RADIO", kmh, { g:TaskLandAtVec2(util.toVec2(to), 900) }, "Land"),
   }
   g:Route(route, 1)
   return g:GetName()
@@ -5742,13 +5748,49 @@ function factories.markLost(f)
   end
 end
 
+local COLORS = {
+  neutral = { line = { 0.85, 0.85, 0.85, 1 }, fill = { 0.85, 0.85, 0.85, 0.12 } },
+  blue = { line = { 0, 0.4, 1, 1 }, fill = { 0, 0.4, 1, 0.15 } },
+  red = { line = { 1, 0, 0, 1 }, fill = { 1, 0, 0, 0.15 } },
+}
+
+local COLOR_TEXT = {
+  neutral = "open",
+  blue = "blue in the circle",
+  red = "red holds",
+}
+
+function factories.evaluateColor(f)
+  local radius = factories.zoneRadius(f)
+  local red = #CTD.dcs.groundUnitsInRadius("red", f.point, radius)
+  local blue = #CTD.dcs.groundUnitsInRadius("blue", f.point, radius)
+  if blue > red then return "blue" end
+  if red > blue then return "red" end
+  return "neutral"
+end
+
+function factories.drawZone(f)
+  if not CTD.dcs.drawCircle then return end
+  local color = factories.evaluateColor(f)
+  if f.zoneShown and f.color == color then return end
+  f.color = color
+  f.zoneShown = true
+  local c = COLORS[color]
+  CTD.dcs.drawCircle("factory-" .. f.name, "all", f.point, factories.zoneRadius(f), c.line, c.fill,
+    string.format("Factory %s — %s", f.label, COLOR_TEXT[color]))
+end
+
 function factories.markDestroyed(f)
   local st = factoryState(f.name)
   if st.status ~= "active" then return end
   st.status = "destroyed"
   f.nextSmokeAt = 0
-  CTD.dcs.message("all", string.format("Factory %s destroyed. Four blue ground units inside the zone capture it. A Mi-26 is inbound to rebuild it.",
-    f.label), 20)
+  f.zoneShown = nil
+  f.color = nil
+  factories.drawZone(f)
+  CTD.dcs.message("all", string.format(
+    "Factory %s destroyed. REDFOR Mi-26 is airborne 6 miles out, landing at the factory. Two minutes on the ground rebuilds it. If the Mi-26 goes down, the factory is blue. Four blue ground units inside the circle capture it.",
+    factories.grid(f)), 20)
   CTD.dcs.notify("factory_destroyed", { factory = f.label })
   factories.launchRepair(f)
 end
@@ -5759,7 +5801,12 @@ function factories.repair(f)
   for _, s in ipairs(f.statics) do CTD.dcs.respawnStatic(s) end
   st.status = "active"
   st.captureHeld = nil
-  CTD.dcs.message("all", string.format("REDFOR Mi-26 rebuilt factory %s. The buildings are back.", f.label), 15)
+  f.zoneShown = nil
+  f.color = nil
+  f.groundSince = nil
+  f.flashMinute = nil
+  if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("factory-" .. f.name) end
+  CTD.dcs.message("all", string.format("REDFOR Mi-26 rebuilt factory %s. The buildings are back.", factories.grid(f)), 15)
 end
 
 function factories.zoneRadius(f)
@@ -5775,27 +5822,35 @@ function factories.canCapture(f)
   return #CTD.dcs.groundUnitsInRadius("blue", f.point, radius) >= cfg().captureUnitsRequired
 end
 
-function factories.markCaptured(f)
+function factories.markCaptured(f, reason)
   local st = factoryState(f.name)
   if st.status == "captured" then return end
   st.status = "captured"
   f.groundSince = nil
+  f.flashMinute = nil
   if f.repairFlight and CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(f.repairFlight) end
   f.repairFlight = nil
+  f.zoneShown = nil
+  f.color = nil
   factories.markLost(f)
-  CTD.dcs.message("all", string.format("Factory in %s was destroyed", factories.grid(f)), 20)
+  local grid = factories.grid(f)
+  local text = string.format("Factory in %s is blue. Four blue ground units hold the circle.", grid)
+  if reason == "down" then
+    text = string.format("REDFOR Mi-26 is down. Factory in %s is blue.", grid)
+  end
+  CTD.dcs.message("all", text, 20)
   CTD.dcs.notify("factory_captured", { factory = f.label })
 end
 
--- Ten minutes of flight at the route speed, on the side away from the nearest blue FARP.
+-- Six miles from the factory, back toward the nearest FARP, so the spawn stays over the island.
 function factories.inboundPoint(f)
-  local meters = (cfg().repairSpeedKmh / 3.6) * cfg().repairInboundSeconds
-  local bearing = 0
+  local meters = cfg().repairInboundMeters or (6 * 1609.344)
+  local bearing = math.pi / 2
   if CTD.dcs.nearestZone and CTD.config.prefixes.farp then
     local farp = CTD.dcs.nearestZone(CTD.config.prefixes.farp, f.point)
     if farp and farp.point then
-      local dx, dy = f.point.x - farp.point.x, f.point.y - farp.point.y
-      bearing = math.atan2(dy, dx)
+      local dx, dy = farp.point.x - f.point.x, farp.point.y - f.point.y
+      if dx ~= 0 or dy ~= 0 then bearing = math.atan2(dy, dx) end
     end
   end
   return util.offset(f.point, bearing, meters)
@@ -5806,8 +5861,54 @@ function factories.launchRepair(f)
   local from = factories.inboundPoint(f)
   f.repairFlight = CTD.dcs.spawnHeloLanding(CTD.config.templates.repairHelo, from, f.point, "Mi-26 " .. f.label)
   f.groundSince = nil
-  if f.repairFlight then
-    CTD.dcs.message("blue", string.format("Intel: REDFOR Mi-26 inbound to repair factory %s.", f.label), 15)
+  f.flashMinute = nil
+end
+
+function factories.watchFlight(f, now)
+  local g = f.repairFlight
+  if not g then return end
+  if not CTD.dcs.groupAliveCount or CTD.dcs.groupAliveCount(g) == 0 then
+    f.repairFlight = nil
+    f.groundSince = nil
+    factories.markCaptured(f, "down")
+    return
+  end
+  local pos = CTD.dcs.groupPosition(g)
+  local down = pos and util.distance(pos, f.point) <= cfg().repairLandingRadius and CTD.dcs.groupLanded(g)
+  if not down then
+    if f.groundSince then
+      CTD.dcs.message("all", string.format("REDFOR Mi-26 lifted off. Factory %s rebuild stopped.", factories.grid(f)), 15)
+    end
+    f.groundSince = nil
+    f.flashMinute = nil
+    return
+  end
+  if not f.groundSince then
+    f.groundSince = now
+    f.flashMinute = math.ceil(cfg().repairGroundSeconds / 60)
+    CTD.dcs.message("all", string.format("REDFOR Mi-26 landed at factory %s. Two minutes on the ground rebuilds it.", factories.grid(f)), 15)
+  end
+  local left = cfg().repairGroundSeconds - (now - f.groundSince)
+  if left <= 0 then
+    f.repairFlight = nil
+    f.groundSince = nil
+    f.flashMinute = nil
+    factories.repair(f)
+    if CTD.after then CTD.after(120, function() if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(g) end end) end
+    return
+  end
+  local mins = math.ceil(left / 60)
+  if mins >= 1 and f.flashMinute ~= mins then
+    f.flashMinute = mins
+    local word = mins == 1 and "minute" or "minutes"
+    CTD.dcs.message("all", string.format("Factory %s  Mi-26  %d %s", factories.grid(f), mins, word), 15)
+  end
+end
+
+function factories.watchFlights()
+  local now = CTD.dcs.now()
+  for _, f in ipairs(factories.list) do
+    if factories.status(f) == "destroyed" then factories.watchFlight(f, now) end
   end
 end
 
@@ -5816,39 +5917,16 @@ function factories.updateDestroyed(f, now)
     factories.markCaptured(f)
     return
   end
-
+  factories.drawZone(f)
   if now >= f.nextSmokeAt then
     CTD.dcs.smoke(f.point, CTD.config.markers.smokeColors.red)
     f.nextSmokeAt = now + cfg().smokeInterval
   end
-
-  if not f.repairFlight then
-    factories.launchRepair(f)
-    return
-  end
-  local g = f.repairFlight
-  if CTD.dcs.groupAliveCount(g) == 0 then
-    f.repairFlight = nil
-    f.groundSince = nil
-    return
-  end
-  local pos = CTD.dcs.groupPosition(g)
-  local down = pos and util.distance(pos, f.point) <= cfg().repairLandingRadius and CTD.dcs.groupLanded(g)
-  if not down then
-    f.groundSince = nil
-    return
-  end
-  f.groundSince = f.groundSince or now
-  if now - f.groundSince >= cfg().repairGroundSeconds then
-    f.repairFlight = nil
-    f.groundSince = nil
-    factories.repair(f)
-    CTD.after(120, function() CTD.dcs.destroyGroup(g) end)
-  end
+  if not f.repairFlight then factories.launchRepair(f) end
 end
 
 function factories.updateVisibility(f)
-  if f.revealed or factories.status(f) == "captured" then return end
+  if f.revealed or factories.status(f) == "captured" or factories.status(f) == "destroyed" then return end
   if #CTD.dcs.unitsInRadius("blue", f.point, cfg().visibilityRange) > 0 then
     f.revealed = true
     CTD.dcs.drawCircle("factory-" .. f.name, "blue", f.point, 600, { 1, 0, 0, 1 }, { 1, 0, 0, 0.15 }, "Factory " .. f.label)
@@ -6055,11 +6133,15 @@ function factories.start()
   factories.seed()
   if CTD.outposts then CTD.outposts.quiet = false end
   for _, f in ipairs(factories.list) do
-    if factories.status(f) == "destroyed" then factories.launchRepair(f) end
+    if factories.status(f) == "destroyed" then
+      factories.drawZone(f)
+      factories.launchRepair(f)
+    end
   end
   CTD.events.on("dead", factories.onDead)
   CTD.events.on("hit", factories.onHit)
   CTD.every(30, factories.tick, 10)
+  CTD.every(1, factories.watchFlights, 1)
 end
 
 return factories

@@ -840,6 +840,7 @@ end
 
 -- In a save copy every built FARP is already a pad in the file. One that is missing was deleted in the editor.
 -- A marked FARP with no pad still spawns, so a crash before the next export does not lose it.
+-- A logistics center has no pad. Its tent is the object in the file (LC Akrotiri Tent, 2026-12-07).
 function logistics.dropDeletedFarps()
   if not (CTD.world and CTD.world.hostingSaveCopy) or not CTD.dcs.objectExists then return {} end
   local removed = {}
@@ -849,9 +850,10 @@ function logistics.dropDeletedFarps()
   end
   for name, farp in pairs(CTD.state.farps) do
     if farp.built and not farp.pending and not farp.editor then
-      if not CTD.dcs.objectExists(name) then
+      local tent = farp.lc and logistics.lcTentName(farp) or nil
+      if not CTD.dcs.objectExists(name) and not (tent and CTD.dcs.objectExists(tent)) then
         removed[#removed + 1] = name
-      elseif where[name] and where[name].x and where[name].y then
+      elseif not farp.lc and where[name] and where[name].x and where[name].y then
         -- A pad moved in the editor takes its load zone and map label with it.
         farp.x, farp.y = where[name].x, where[name].y
       end
@@ -2022,8 +2024,9 @@ function logistics.start()
   if CTD.ctld and CTD.ctld.removeSavedWarehouseCargo then CTD.ctld.removeSavedWarehouseCargo() end
   logistics.dropFatCowSites()
   logistics.discoverPlaced()
-  logistics.ensureLcTents()
+  -- Before the tents are put back, so a tent deleted in the editor still retires its logistics center.
   logistics.dropDeletedFarps()
+  logistics.ensureLcTents()
   logistics.dropStackedFarps()
   logistics.dropRedFarps()
   logistics.discoverEditorPads()

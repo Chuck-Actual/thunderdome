@@ -1585,6 +1585,22 @@ T.test("a save copy retires a built FARP whose pad was deleted in the editor", f
   T.ok(CTD.state.farps["FARP Pinto"], "a marked FARP with no pad yet still spawns")
 end)
 
+T.test("a built logistics center survives every restart into a save copy and goes only when its tent is deleted", function()
+  local w = T.fresh()
+  CTD.world.hostingSaveCopy = true
+  CTD.state.farps["LC Akrotiri"] = { name = "LC Akrotiri", x = 0, y = 0, lc = true, built = true, pending = false, crates = -1, airbase = "Akrotiri" }
+  w.statics["LC Akrotiri Tent"] = { alive = true, typeName = "FARP Tent", side = "blue", point = { x = 0, y = 0 } }
+  w.dcs.objectExists = function(name) return w.statics[name] ~= nil and w.statics[name].alive end
+  w.dcs.destroyNamed = function() end
+  for _ = 1, 3 do
+    T.eq(#CTD.logistics.dropDeletedFarps(), 0, "a warehouse or slot change in the editor keeps the tent and the center")
+  end
+  T.ok(CTD.state.farps["LC Akrotiri"], "still a logistics center")
+  T.eq(CTD.state.farps["LC Akrotiri"].crates, -1)
+  w.statics["LC Akrotiri Tent"] = nil
+  T.eq(CTD.logistics.dropDeletedFarps()[1], "LC Akrotiri", "deleting the tent in the editor retires it")
+end)
+
 T.test("a removed FARP's tent that DCS still lists is not adopted as an editor FARP", function()
   local w = T.fresh()
   CTD.world.hostingSaveCopy = true

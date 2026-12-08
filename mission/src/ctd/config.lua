@@ -57,7 +57,12 @@ CTD.config = {
     repairSlowdownMeters = 2000,
     repairGroundSeconds = 120,
     repairLandingRadius = 400,
+    -- After a Mi-26 goes down, the next one lifts off this many seconds later unless blue has captured the factory.
+    repairRelaunchSeconds = 300,
+    -- Soldiers the Mi-26 unloads when it lands. Each counts as red in the capture circle.
+    repairTroops = 4,
     captureRadius = 500,
+    -- Blue captures a destroyed factory with at least this many ground units in the zone, more blue than red, and no Mi-26 alive.
     captureUnitsRequired = 4,
     smokeInterval = 290,
     -- An empty CTD_FACTORY_ zone gets one hall and this many vehicles, inside this radius of the center.
@@ -66,10 +71,10 @@ CTD.config = {
     seedKeepout = 80,
     -- Mission Editor: Structures, Shelter. The type id is Shelter. Do not pass a separate shape.
     hallType = "Shelter",
-    -- 11 rolls every outpost garrison again and clears its column, so each outpost can send one again.
-    layout = 11,
-    -- 16 puts every factory hall and a full garrison back once.
-    fill = 16,
+    -- 12 rolls every outpost garrison again and clears its column, so each outpost can send one again.
+    layout = 12,
+    -- 17 puts every factory hall and a full garrison back once.
+    fill = 17,
     seedTorMin = 2,
     seedTorMax = 4,
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.
@@ -96,7 +101,7 @@ CTD.config = {
     roadblockMin = 4,
     roadblockMax = 12,
     -- Raise this to roll every CTD_ROADBLOCK_ zone again on the next launch, including a cleared one.
-    roadblockRoll = 1,
+    roadblockRoll = 2,
     -- Armor, soft vehicles, and AAA guns. No Strela and no Tor on a roadblock.
     roadblockTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
     -- The relief column is vehicles only. Infantry stay with the garrison.

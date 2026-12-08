@@ -106,7 +106,8 @@ function fake.new()
       end
     end
     for name, g in pairs(w.groups) do
-      if g.side == side and g.alive > 0 and (not point or util.distance(g.pos, point) <= radius) then
+      if g.side == side and g.alive > 0 and (not groundOnly or g.kind == nil or g.kind == "ground")
+        and (not point or util.distance(g.pos, point) <= radius) then
         table.insert(out, { name = name .. "-1", typeName = g.template, pos = g.pos, isAA = false })
       end
     end

@@ -339,7 +339,12 @@ CTD.config = {
     repairSlowdownMeters = 2000,
     repairGroundSeconds = 120,
     repairLandingRadius = 400,
+    -- After a Mi-26 goes down, the next one lifts off this many seconds later unless blue has captured the factory.
+    repairRelaunchSeconds = 300,
+    -- Soldiers the Mi-26 unloads when it lands. Each counts as red in the capture circle.
+    repairTroops = 4,
     captureRadius = 500,
+    -- Blue captures a destroyed factory with at least this many ground units in the zone, more blue than red, and no Mi-26 alive.
     captureUnitsRequired = 4,
     smokeInterval = 290,
     -- An empty CTD_FACTORY_ zone gets one hall and this many vehicles, inside this radius of the center.
@@ -348,10 +353,10 @@ CTD.config = {
     seedKeepout = 80,
     -- Mission Editor: Structures, Shelter. The type id is Shelter. Do not pass a separate shape.
     hallType = "Shelter",
-    -- 11 rolls every outpost garrison again and clears its column, so each outpost can send one again.
-    layout = 11,
-    -- 16 puts every factory hall and a full garrison back once.
-    fill = 16,
+    -- 12 rolls every outpost garrison again and clears its column, so each outpost can send one again.
+    layout = 12,
+    -- 17 puts every factory hall and a full garrison back once.
+    fill = 17,
     seedTorMin = 2,
     seedTorMax = 4,
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.
@@ -378,7 +383,7 @@ CTD.config = {
     roadblockMin = 4,
     roadblockMax = 12,
     -- Raise this to roll every CTD_ROADBLOCK_ zone again on the next launch, including a cleared one.
-    roadblockRoll = 1,
+    roadblockRoll = 2,
     -- Armor, soft vehicles, and AAA guns. No Strela and no Tor on a roadblock.
     roadblockTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
     -- The relief column is vehicles only. Infantry stay with the garrison.
@@ -6096,7 +6101,8 @@ CTD = CTD or {}
 local util = CTD.util
 
 -- An empty CTD_FACTORY_ zone is filled once: one hall at the center, and vehicles around it.
--- Destroying the hall starts the Mi-26 repair. Four blue ground units inside a cleared zone capture it.
+-- Destroying the hall starts the Mi-26 repair. Blue captures it only with the Mi-26 dead and at least
+-- four blue ground units in the zone, outnumbering red.
 local factories = { list = {}, byName = {}, areas = {}, staticOwner = {} }
 CTD.factories = factories
 
@@ -6504,12 +6510,14 @@ function factories.markDestroyed(f)
   if st.status ~= "active" then return end
   st.status = "destroyed"
   f.nextSmokeAt = 0
+  f.nextRepairFlightAt = 0
+  f.repairRetries = nil
   f.zoneShown = nil
   f.color = nil
   factories.drawZone(f)
   CTD.dcs.message("all", string.format(
-    "Factory %s destroyed. REDFOR Mi-26 is starting up at the nearest red FARP or red airfield and taking off for the factory. Two minutes on the ground rebuilds it. If the Mi-26 goes down, the factory is blue. Four blue ground units inside the circle capture it.",
-    factories.grid(f)), 20)
+    "Factory %s destroyed. A REDFOR Mi-26 is lifting off with troops. If it lands and stays alive for two minutes, the factory is rebuilt for red. To capture it, kill the Mi-26 and hold the circle with at least %d blue ground units and more blue than red.",
+    factories.grid(f), cfg().captureUnitsRequired), 20)
   CTD.dcs.notify("factory_destroyed", { factory = f.label })
   factories.launchRepair(f)
 end
@@ -6535,31 +6543,33 @@ function factories.zoneRadius(f)
   return cfg().captureRadius
 end
 
--- The buildings are dead, every red ground unit in the zone is dead, and four blue are inside it.
-function factories.canCapture(f)
-  if not factories.allStaticsDead(f) then return false end
+function factories.headcount(f)
   local radius = factories.zoneRadius(f)
-  if #CTD.dcs.groundUnitsInRadius("red", f.point, radius) > 0 then return false end
-  return #CTD.dcs.groundUnitsInRadius("blue", f.point, radius) >= cfg().captureUnitsRequired
+  return #CTD.dcs.groundUnitsInRadius("blue", f.point, radius), #CTD.dcs.groundUnitsInRadius("red", f.point, radius)
 end
 
-function factories.markCaptured(f, reason)
+-- All three at once: the hall is down, no Mi-26 is alive for it, and the zone holds at least
+-- four blue ground units with more blue than red.
+function factories.canCapture(f)
+  if not factories.allStaticsDead(f) then return false end
+  if f.repairFlight then return false end
+  local blue, red = factories.headcount(f)
+  return blue >= cfg().captureUnitsRequired and blue > red
+end
+
+function factories.markCaptured(f)
   local st = factoryState(f.name)
   if st.status == "captured" then return end
+  local blue, red = factories.headcount(f)
   st.status = "captured"
   f.groundSince = nil
   f.flashMinute = nil
-  if f.repairFlight and CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(f.repairFlight) end
   f.repairFlight = nil
   f.zoneShown = nil
   f.color = nil
   factories.markLost(f)
-  local grid = factories.grid(f)
-  local text = string.format("Factory in %s is blue. Four blue ground units hold the circle.", grid)
-  if reason == "down" then
-    text = string.format("REDFOR Mi-26 is down. Factory in %s is blue.", grid)
-  end
-  CTD.dcs.message("all", text, 20)
+  CTD.dcs.message("all", string.format(
+    "Factory in %s is blue. The Mi-26 is dead and blue holds the circle, %d blue to %d red.", factories.grid(f), blue, red), 20)
   CTD.dcs.notify("factory_captured", { factory = f.label })
 end
 
@@ -6601,6 +6611,7 @@ end
 
 function factories.launchRepair(f)
   if f.repairFlight or factories.status(f) ~= "destroyed" then return end
+  if CTD.dcs.now() < (f.nextRepairFlightAt or 0) then return end
   local base = factories.repairBase(f)
   if not base then
     if not f.noFarpWarned then
@@ -6619,6 +6630,31 @@ function factories.launchRepair(f)
   f.groundSince = nil
   f.flashMinute = nil
   f.landing = nil
+  f.troopsFrom = nil
+end
+
+-- One squad per Mi-26, off the rotor disc. CTD_TPL_RED_INF is one soldier, so each is its own group.
+-- Named as factory garrison so a reroll clears them.
+function factories.deployTroops(f, pos)
+  local template = CTD.config.templates.factoryTroops
+  if not template or not CTD.dcs.spawnGroup or f.troopsFrom == f.repairFlight then return 0 end
+  f.troopsFrom = f.repairFlight
+  local st = factoryState(f.name)
+  st.troopDrops = (st.troopDrops or 0) + 1
+  local n = cfg().repairTroops or 4
+  local base = math.random() * 2 * math.pi
+  local hold = math.min(150, factories.zoneRadius(f) * 0.5)
+  local out = 0
+  for i = 1, n do
+    local spot = util.offset(pos or f.point, base + i * 2 * math.pi / n, 45)
+    local name = CTD.dcs.spawnGroup(template, spot, string.format("Red factory %s #T%d-%d", f.label, st.troopDrops, i), math.random(0, 359))
+    if name then
+      out = out + 1
+      if CTD.dcs.routeGroup then CTD.dcs.routeGroup(name, util.randomPointInCircle(f.point, hold), false) end
+    end
+  end
+  util.log("factory %s Mi-26 unloaded %d troops", f.label, out)
+  return out
 end
 
 function factories.watchFlight(f, now)
@@ -6635,7 +6671,15 @@ function factories.watchFlight(f, now)
       factories.launchRepair(f)
       return
     end
-    factories.markCaptured(f, "down")
+    f.nextRepairFlightAt = now + cfg().repairRelaunchSeconds
+    if factories.canCapture(f) then
+      factories.markCaptured(f)
+      return
+    end
+    local blue, red = factories.headcount(f)
+    CTD.dcs.message("all", string.format(
+      "REDFOR Mi-26 is down. Factory %s is still red: blue has %d ground units in the circle to red's %d and needs at least %d and more than red. Another Mi-26 lifts off in %d minutes.",
+      factories.grid(f), blue, red, cfg().captureUnitsRequired, math.ceil(cfg().repairRelaunchSeconds / 60)), 20)
     return
   end
   local pos = CTD.dcs.groupPosition(g)
@@ -6656,7 +6700,8 @@ function factories.watchFlight(f, now)
   if not f.groundSince then
     f.groundSince = now
     f.flashMinute = math.ceil(cfg().repairGroundSeconds / 60)
-    CTD.dcs.message("all", string.format("REDFOR Mi-26 landed at factory %s. Two minutes on the ground rebuilds it.", factories.grid(f)), 15)
+    factories.deployTroops(f, pos)
+    CTD.dcs.message("all", string.format("REDFOR Mi-26 landed at factory %s and is unloading troops. Two minutes on the ground rebuilds it for red.", factories.grid(f)), 15)
   end
   local left = cfg().repairGroundSeconds - (now - f.groundSince)
   if left <= 0 then

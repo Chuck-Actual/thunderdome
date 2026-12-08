@@ -101,7 +101,7 @@ T.test("a Mi-26 six miles out rebuilds the factory after two minutes on the grou
   local circle = w.drawings["factory-CTD_FACTORY_IDLIB"]
   T.eq(circle.radius, 300)
   T.eq(circle.side, "all")
-  T.ok(w.anyMessage("red FARP"))
+  T.ok(w.anyMessage("lifting off from Red FARP ABU"))
   local halos = groupsWithAlias(w, "Mi-26")
   T.eq(#halos, 1)
   local halo = w.groups[halos[1]]
@@ -395,7 +395,7 @@ T.test("no Mi-26 is on a red FARP until a factory is destroyed", function()
   T.ok(w.statics["Red FARP ABU"] ~= nil)
 end)
 
-T.test("a Mi-26 that dies in the first seconds is replaced, and a later death gives the factory to blue", function()
+T.test("a Mi-26 that dies in the first seconds is replaced, and a later death sends another after the wait", function()
   local w = setup()
   destroyFactory(w)
   local halos = groupsWithAlias(w, "Mi-26")
@@ -408,10 +408,16 @@ T.test("a Mi-26 that dies in the first seconds is replaced, and a later death gi
   CTD.factories.list[1].repairLaunchedAt = -100
   w.groups[again[1]].alive = 0
   w.advance(2)
-  T.eq(CTD.factories.status(CTD.factories.list[1]), "captured")
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "destroyed", "a dead Mi-26 alone does not give blue the factory")
+  T.eq(#groupsWithAlias(w, "Mi-26"), 0)
+  T.ok(w.lastMessage():find("Another Mi%-26 lifts off in 5 minutes"))
+  w.advance(CTD.config.factory.repairRelaunchSeconds - 40)
+  T.eq(#groupsWithAlias(w, "Mi-26"), 0)
+  w.advance(70)
+  T.eq(#groupsWithAlias(w, "Mi-26"), 1, "the next Mi-26 is up")
 end)
 
-T.test("the Mi-26 spawns on the nearest red FARP, and a dead Mi-26 gives the factory to blue", function()
+T.test("the Mi-26 spawns on the nearest red FARP, and a dead Mi-26 with no blue in the circle leaves the factory red", function()
   local w = setup()
   table.insert(w.zones, { name = "CTD_FARP_WEST", point = { x = -20000, y = 0 }, radius = 200 })
   destroyFactory(w)
@@ -420,22 +426,68 @@ T.test("the Mi-26 spawns on the nearest red FARP, and a dead Mi-26 gives the fac
   CTD.factories.list[1].repairLaunchedAt = -100
   w.groups[halos[1]].alive = 0
   w.advance(2)
-  T.eq(CTD.factories.status(CTD.factories.list[1]), "captured")
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "destroyed")
   T.ok(w.lastMessage():find("Mi%-26 is down"))
-  T.eq(#groupsWithAlias(w, "Mi-26"), 0)
 end)
 
-T.test("four blue units inside a cleared factory zone capture it", function()
+T.test("four blue holding the circle do not capture while the Mi-26 is alive", function()
   local w = setup()
   destroyFactory(w)
-  for i = 1, 3 do w.addUnit("blue", { x = 100 + i, y = 0 }) end
-  w.advance(31)
+  for i = 1, 4 do w.addUnit("blue", { x = 100 + i, y = 0 }) end
+  w.advance(61)
   T.eq(CTD.factories.status(CTD.factories.list[1]), "destroyed")
-  local red = w.addUnit("red", { x = 80, y = 0 })
-  w.addUnit("blue", { x = 120, y = 0 })
+  CTD.factories.list[1].repairLaunchedAt = -100
+  w.groups[groupsWithAlias(w, "Mi-26")[1]].alive = 0
+  w.advance(2)
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "captured", "the Mi-26 died with blue already holding")
+  T.ok(w.anyMessage("Mi%-26 is dead and blue holds the circle, 4 blue to 0 red"))
+end)
+
+T.test("blue winning the circle still loses the factory when the Mi-26 stays down for two minutes", function()
+  local w = setup()
+  destroyFactory(w)
+  for i = 1, 6 do w.addUnit("blue", { x = 100 + i, y = 0 }) end
+  local halo = w.groups[groupsWithAlias(w, "Mi-26")[1]]
+  halo.pos = { x = 100, y = 0 }
+  halo.landed = true
+  w.advance(5)
+  local troops = groupsWithAlias(w, "Red factory IDLIB #T")
+  T.eq(#troops, CTD.config.factory.repairTroops, "the Mi-26 unloads one squad")
+  for _, name in ipairs(troops) do
+    T.eq(w.groups[name].template, CTD.config.templates.factoryTroops)
+    T.ok(CTD.util.distance(w.groups[name].pos, { x = 0, y = 0 }) <= 300)
+  end
+  T.ok(w.anyMessage("unloading troops"))
+  w.advance(CTD.config.factory.repairGroundSeconds + 40)
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "active")
+  T.eq(#groupsWithAlias(w, "Red factory IDLIB #T"), CTD.config.factory.repairTroops, "one squad per landing")
+end)
+
+T.test("a dead Mi-26 does not hand over a circle where blue does not outnumber red", function()
+  local w = setup()
+  destroyFactory(w)
+  for i = 1, 4 do w.addUnit("blue", { x = 100 + i, y = 0 }) end
+  local reds = {}
+  for i = 1, 4 do reds[i] = w.addUnit("red", { x = 80, y = i }) end
+  CTD.factories.list[1].repairLaunchedAt = -100
+  w.groups[groupsWithAlias(w, "Mi-26")[1]].alive = 0
   w.advance(31)
-  T.eq(CTD.factories.status(CTD.factories.list[1]), "destroyed", "red still in the zone")
-  red.alive = false
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "destroyed", "four against four is a tie")
+  T.ok(w.anyMessage("4 ground units in the circle to red's 4"))
+  reds[1].alive = false
+  w.advance(31)
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "captured", "four blue now outnumber three red")
+end)
+
+T.test("three blue are not enough even with no red and no Mi-26", function()
+  local w = setup()
+  destroyFactory(w)
+  CTD.factories.list[1].repairLaunchedAt = -100
+  w.groups[groupsWithAlias(w, "Mi-26")[1]].alive = 0
+  for i = 1, 3 do w.addUnit("blue", { x = 100 + i, y = 0 }) end
+  w.advance(61)
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "destroyed")
+  w.addUnit("blue", { x = 120, y = 0 })
   w.advance(31)
   T.eq(CTD.factories.status(CTD.factories.list[1]), "captured")
   local saved = CTD.util.serialize(CTD.state)

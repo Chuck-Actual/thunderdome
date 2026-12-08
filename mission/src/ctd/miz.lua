@@ -1293,17 +1293,12 @@ function miz.patchWarehouses(warehouses, result, world)
       })
     end
   end
-  -- A captured airfield changes owner in the next file. Blue gets dynamic slots and hot starts, which
-  -- DCS cannot switch on in a running mission. The file's owner is also where DCS returns an empty field.
+  -- A captured airfield changes owner in the next file. Dynamic spawn and hot start stay as the mission
+  -- editor set them. The starting field keeps its slots. A captured field does not gain any.
   for _, field in ipairs(world and world.airfields or {}) do
     local entry = type(field.id) == "number" and warehouses.airports[field.id] or nil
     local side = field.side == "blue" and "BLUE" or (field.side == "red" and "RED" or nil)
-    if type(entry) == "table" and side and entry.coalition ~= side then
-      entry.coalition = side
-      entry.dynamicSpawn = side == "BLUE"
-      entry.allowHotStart = side == "BLUE"
-    end
-    if type(entry) == "table" and side == "BLUE" then entry.dynamicSpawn = true end
+    if type(entry) == "table" and side and entry.coalition ~= side then entry.coalition = side end
   end
   for id, fuelKg in pairs(result.padFuel or {}) do
     local entry = list[id]

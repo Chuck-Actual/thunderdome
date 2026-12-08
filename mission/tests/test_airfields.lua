@@ -179,7 +179,7 @@ T.test("a captured airfield is saved blue and a contested one keeps its last own
   end
 end)
 
-T.test("the next campaign file makes a captured airfield blue with dynamic slots and hot starts", function()
+T.test("the next campaign file makes a captured airfield blue and leaves its editor slots alone", function()
   T.fresh()
   CTD_INFLATE = dofile("src/ctd/inflate.lua")
   local miz = dofile("src/ctd/miz.lua")
@@ -198,11 +198,12 @@ T.test("the next campaign file makes a captured airfield blue with dynamic slots
   } }
   local out = miz.patchWarehouses(wh, { newPads = {}, padIds = {} }, world)
   T.eq(out.airports[48].coalition, "BLUE")
-  T.eq(out.airports[48].dynamicSpawn, true)
-  T.eq(out.airports[48].allowHotStart, true)
+  T.eq(out.airports[48].dynamicSpawn, false, "a captured field keeps the editor's dynamic spawn")
+  T.eq(out.airports[48].allowHotStart, false, "a captured field keeps the editor's hot start")
   T.eq(out.airports[48].size, 100, "the rest of the entry stays")
   T.eq(out.airports[51].coalition, "RED")
   T.eq(out.airports[51].dynamicSpawn, false)
-  T.eq(out.airports[46].allowHotStart, false, "an airfield that did not change owner keeps its hot start setting")
-  T.eq(out.airports[44].dynamicSpawn, true, "a blue airfield the file already lists blue still gets dynamic slots")
+  T.eq(out.airports[46].dynamicSpawn, true, "the starting field keeps the dynamic spawn set in the editor")
+  T.eq(out.airports[46].allowHotStart, false)
+  T.eq(out.airports[44].dynamicSpawn, false, "a field already blue in the file keeps its editor slots")
 end)

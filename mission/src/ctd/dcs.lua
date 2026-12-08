@@ -1197,6 +1197,93 @@ function dcs.airbases()
   return out
 end
 
+-- DCS reports runways, taxiways, aprons, and ramps all as the RUNWAY surface.
+function dcs.isPaved(point)
+  if not land or not land.getSurfaceType or not land.SurfaceType or not point then return false end
+  local p = util.toVec2(point)
+  local ok, kind = pcall(land.getSurfaceType, { x = p.x, y = p.y })
+  return ok and kind == land.SurfaceType.RUNWAY
+end
+
+-- getRunways gives a course whose sign differs between maps. The direction that lies on paved
+-- surface is the runway axis.
+local function runwayAxis(cx, cy, course, length)
+  local best, bestHits
+  for _, h in ipairs({ -course, course }) do
+    local ux, uy = math.cos(h), math.sin(h)
+    local hits = 0
+    for _, f in ipairs({ -0.4, -0.25, 0.25, 0.4 }) do
+      if dcs.isPaved({ x = cx + ux * length * f, y = cy + uy * length * f }) then hits = hits + 1 end
+    end
+    if not bestHits or hits > bestHits then best, bestHits = { ux, uy }, hits end
+  end
+  return best
+end
+
+-- Every airdrome within reach of a point: its center, coalition, runways as rectangles, and parking spots.
+function dcs.airfieldLayout(point, reach)
+  local out = { bases = {}, runways = {}, parking = {} }
+  if not world or not world.getAirbases or not point then return out end
+  local origin = util.toVec2(point)
+  local okList, list = pcall(world.getAirbases)
+  if not okList or type(list) ~= "table" then return out end
+  for _, ab in ipairs(list) do
+    pcall(function()
+      local desc = ab:getDesc()
+      if type(desc) ~= "table" or desc.category ~= 0 then return end
+      local p = ab:getPoint()
+      local center = { x = p.x, y = p.z }
+      if util.distance(center, origin) > reach then return end
+      out.bases[#out.bases + 1] = { name = ab:getName(), point = center, side = SIDES[ab:getCoalition()] or "neutral" }
+      local okR, runways = pcall(function() return ab:getRunways() end)
+      for _, rw in ipairs(okR and type(runways) == "table" and runways or {}) do
+        local pos = rw.position or {}
+        local length = rw.length or rw.Length or 0
+        if type(pos.x) == "number" and type(pos.z) == "number" and type(rw.course) == "number" and length > 0 then
+          local axis = runwayAxis(pos.x, pos.z, rw.course, length)
+          out.runways[#out.runways + 1] = {
+            x = pos.x, y = pos.z, ux = axis[1], uy = axis[2],
+            length = length, width = rw.width or rw.Width or 60, base = ab:getName(),
+          }
+        end
+      end
+      local okP, spots = pcall(function() return ab:getParking() end)
+      for _, spot in ipairs(okP and type(spots) == "table" and spots or {}) do
+        local v = spot.vTerminalPos
+        if v and type(v.x) == "number" and type(v.z) == "number" then out.parking[#out.parking + 1] = { x = v.x, y = v.z } end
+      end
+    end)
+  end
+  return out
+end
+
+-- True when a building, static, or unit is within radius of the point.
+function dcs.objectNear(point, radius)
+  if not world or not world.searchObjects or not Object or not Object.Category then return false end
+  local found = false
+  local volume = { id = world.VolumeType.SPHERE, params = { point = vec3(point), radius = radius } }
+  local cats = { Object.Category.SCENERY, Object.Category.STATIC, Object.Category.UNIT }
+  pcall(world.searchObjects, cats, volume, function()
+    found = true
+    return false
+  end)
+  return found
+end
+
+-- Highest height difference between the point and four spots around it, in meters.
+function dcs.groundRise(point, step)
+  if not land or not land.getHeight or not point then return 0 end
+  local p = util.toVec2(point)
+  local ok, h0 = pcall(land.getHeight, { x = p.x, y = p.y })
+  if not ok then return 0 end
+  local rise = 0
+  for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+    local okH, h = pcall(land.getHeight, { x = p.x + d[1] * step, y = p.y + d[2] * step })
+    if okH and math.abs(h - h0) > rise then rise = math.abs(h - h0) end
+  end
+  return rise
+end
+
 -- FARP pads. DCS returns a pad from world.getAirbases with the helipad category; the static
 -- object list may not include it.
 function dcs.helipads()

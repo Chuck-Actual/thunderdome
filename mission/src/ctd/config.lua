@@ -21,6 +21,8 @@ CTD.config = {
     area = "CTD_AO_",
     -- CTD_REDFARP-1 and CTD_REDFARP_1 both match. The hyphen is the name to draw.
     redFarp = "CTD_REDFARP",
+    -- CTD_REDAIRFIELD, CTD_REDAIRFIELD-1, CTD_REDAIRFIELD_2. Not the CTD_REDAIR_ fighter zones.
+    redAirfield = "CTD_REDAIRFIELD",
     redHeliBase = "CTD_REDHELI_",
     redAirBase = "CTD_REDAIR_",
     blueZone = "CTD_BLUEZONE_",
@@ -73,10 +75,10 @@ CTD.config = {
     seedKeepout = 80,
     -- Mission Editor: Structures, Shelter. The type id is Shelter. Do not pass a separate shape.
     hallType = "Shelter",
-    -- 12 rolls every outpost garrison again and clears its column, so each outpost can send one again.
-    layout = 12,
-    -- 17 puts every factory hall and a full garrison back once.
-    fill = 17,
+    -- 13 rolls every outpost garrison again and clears its column, so each outpost can send one again.
+    layout = 13,
+    -- 18 puts every factory hall and a full garrison back once.
+    fill = 18,
     seedTorMin = 2,
     seedTorMax = 4,
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.
@@ -103,7 +105,7 @@ CTD.config = {
     roadblockMin = 4,
     roadblockMax = 12,
     -- Raise this to roll every CTD_ROADBLOCK_ zone again on the next launch, including a cleared one.
-    roadblockRoll = 2,
+    roadblockRoll = 3,
     -- Armor, soft vehicles, and AAA guns. No Strela and no Tor on a roadblock.
     roadblockTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
     -- The relief column is vehicles only. Infantry stay with the garrison.
@@ -190,6 +192,39 @@ CTD.config = {
     gunTemplate = "CTD_TPL_RED_AAA",
     garrisonTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
     utility = "UAZ-469",
+    -- Raise this to roll every red FARP garrison again on the next launch.
+    roll = 1,
+  },
+
+  -- A CTD_REDAIRFIELD zone. Spread over the whole zone, off every paved surface.
+  redAirfield = {
+    -- Raise this to roll every red airfield garrison again on the next launch.
+    roll = 1,
+    min = 6,
+    max = 12,
+    required = {
+      { template = "CTD_TPL_RED_TOR", count = 2 },
+      { template = "CTD_TPL_RED_ARMOR", count = 2 },
+      { template = "CTD_TPL_RED_IFV", count = 2 },
+    },
+    pool = {
+      "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY",
+      "CTD_TPL_RED_SAM", "CTD_TPL_RED_SA8", "CTD_TPL_RED_MANPADS", "CTD_TPL_RED_INF",
+    },
+    -- Meters. Runways, taxiways, and aprons are one surface type in DCS, checked in two rings around the spot.
+    pavedBuffer = 60,
+    -- Past each side and each end of a runway from getRunways.
+    runwayBuffer = 150,
+    parkingBuffer = 80,
+    padKeepout = 120,
+    spacing = 200,
+    objectBuffer = 30,
+    maxRise = 4,
+    edgeFraction = 0.97,
+    attempts = 80,
+    candidates = 10,
+    -- DCS's own capture circle around the airbase center. Only logged.
+    captureRadius = 2000,
   },
 
   csar = {

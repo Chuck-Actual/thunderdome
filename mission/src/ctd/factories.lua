@@ -945,6 +945,39 @@ local function ringPoint(center, inner, outer)
   return util.offset(center, math.random() * 2 * math.pi, inner + 15)
 end
 
+-- Garrison groups are Red FARP 1 1#004 and so on. Red FARP 1 Truck is the service vehicle, not a guard.
+function factories.redFarpGuards(padName)
+  local out = {}
+  local prefix = padName .. " "
+  for _, name in ipairs(CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(prefix) or {}) do
+    if name:sub(#prefix + 1):match("^%d") then out[#out + 1] = name end
+  end
+  return out
+end
+
+-- Pieces left by a CTD_REDFARP zone that was deleted in the editor: its guards, truck, and depots.
+function factories.dropOrphanRedFarps(labels)
+  if not CTD.dcs.groupNamesWithPrefix then return end
+  local orphans = {}
+  for _, name in ipairs(CTD.dcs.groupNamesWithPrefix("Red FARP ")) do
+    local label = name:sub(#"Red FARP " + 1):match("^(%S+)")
+    if label and not labels[label] then orphans[label] = true end
+  end
+  for label in pairs(orphans) do
+    local padName = "Red FARP " .. label
+    for _, name in ipairs(CTD.dcs.groupNamesWithPrefix(padName .. " ")) do
+      if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(name) end
+    end
+    if CTD.dcs.destroyStatic then
+      CTD.dcs.destroyStatic(padName)
+      for _, piece in ipairs((CTD.config.farp and CTD.config.farp.services) or {}) do
+        if piece.kind ~= "vehicle" then CTD.dcs.destroyStatic(padName .. " " .. piece.label) end
+      end
+    end
+    util.log("red FARP %s has no zone any more, removed", label)
+  end
+end
+
 -- The pad, tent, and depots go down with the zone. The Mi-26 is not among them.
 function factories.seedRedFarps()
   local prefix = CTD.config.prefixes and CTD.config.prefixes.redFarp
@@ -954,6 +987,9 @@ function factories.seedRedFarps()
   local pool = spec.garrisonTemplates or {}
   local gun = spec.gunTemplate or "CTD_TPL_RED_AAA"
   local n = 0
+  local labels = {}
+  for _, zone in ipairs(CTD.dcs.zonesWithPrefix(prefix)) do labels[factories.redFarpLabel(zone.name)] = true end
+  factories.dropOrphanRedFarps(labels)
   for _, zone in ipairs(CTD.dcs.zonesWithPrefix(prefix)) do
     n = n + 1
     local label = factories.redFarpLabel(zone.name)
@@ -961,9 +997,16 @@ function factories.seedRedFarps()
     CTD.state.redFarps[zone.name] = st
     local padName = "Red FARP " .. label
     if CTD.dcs.spawnRedFarp then CTD.dcs.spawnRedFarp({ name = padName, point = zone.point, label = label }) end
-    local groupPrefix = padName .. " "
-    local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(groupPrefix) or {}
-    if not st.seeded and #existing == 0 and CTD.dcs.spawnOne and #pool > 0 then
+    local existing = factories.redFarpGuards(padName)
+    if st.roll ~= (spec.roll or 0) then
+      for _, name in ipairs(existing) do
+        if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(name) end
+      end
+      existing = {}
+      st.seeded = nil
+      st.roll = spec.roll or 0
+    end
+    if not st.seeded and #existing == 0 and CTD.dcs.spawnGroup and #pool > 0 then
       local guns = math.random(spec.gunsMin or 1, spec.gunsMax or 2)
       local total = math.random(spec.garrisonMin or 4, spec.garrisonMax or 8)
       if total < guns then total = guns end
@@ -972,11 +1015,13 @@ function factories.seedRedFarps()
       for _ = 1, total - guns do templates[#templates + 1] = pool[math.random(#pool)] end
       local inner = spec.padKeepout or 70
       local outer = (zone.radius and zone.radius > inner + 30) and (zone.radius * 0.9) or (inner + 90)
+      local spawned = 0
       for i, template in ipairs(templates) do
         local spot = ringPoint(zone.point, inner, outer)
         local heading = math.random(0, 359)
-        CTD.dcs.spawnOne(template, spot, string.format("%s %d", padName, i), heading)
+        if CTD.dcs.spawnGroup(template, spot, string.format("%s %d", padName, i), heading) then spawned = spawned + 1 end
       end
+      util.log("red FARP %s: %d guards", label, spawned)
       st.seeded = true
     elseif #existing > 0 then
       st.seeded = true

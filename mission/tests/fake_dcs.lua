@@ -208,6 +208,29 @@ function fake.new()
     for _, f in pairs(CTD.state.farps) do if util.distance(f, pos) <= radius then return true end end
     return false
   end
+  -- Paved ground is a list of rectangles { x1, y1, x2, y2 }. A field is { bases, runways, parking }.
+  w.paved = {}
+  w.field = { bases = {}, runways = {}, parking = {} }
+  w.objects = {}
+  function dcs.isPaved(point)
+    local p = util.toVec2(point)
+    for _, r in ipairs(w.paved) do
+      if p.x >= r[1] and p.x <= r[3] and p.y >= r[2] and p.y <= r[4] then return true end
+    end
+    return false
+  end
+  function dcs.airfieldLayout(point, reach)
+    local out = { bases = {}, runways = w.field.runways, parking = w.field.parking }
+    for _, b in ipairs(w.field.bases) do
+      if util.distance(b.point, point) <= reach then out.bases[#out.bases + 1] = b end
+    end
+    return out
+  end
+  function dcs.objectNear(point, radius)
+    for _, o in ipairs(w.objects) do if util.distance(o, point) <= radius then return true end end
+    return false
+  end
+  function dcs.groundRise() return 0 end
   function dcs.lineOfSight() return true end
   function dcs.toLatLon(p) return 35 + p.x / 111000, 36 + p.y / 91000 end
   function dcs.marks() return {} end

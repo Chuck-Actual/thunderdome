@@ -243,6 +243,13 @@ function fake.new()
   function dcs.message(side, text) table.insert(w.messages, { side = side, text = text }) end
   function dcs.messageToUnit(unit, text) table.insert(w.unitMessages, { unit = unit, text = text }) end
   function dcs.spawnFarp(farp) table.insert(w.farpsSpawned, farp.name) end
+  function dcs.spawnFarpTent(name, point)
+    local vec = util.toVec2(point)
+    w.statics[name] = { alive = true, typeName = "FARP Tent", point = vec, side = "blue", x = vec.x, y = vec.y }
+    w.tentsSpawned = w.tentsSpawned or {}
+    table.insert(w.tentsSpawned, name)
+    return true
+  end
   function dcs.spawnMash(name) table.insert(w.mashesSpawned, name) end
   function dcs.spawnOutpost(name, point)
     table.insert(w.outpostsSpawned, name)

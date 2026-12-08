@@ -1168,7 +1168,10 @@ end
 
 function dcs.airbases()
   local out = {}
-  for _, ab in ipairs(world.getAirbases()) do
+  if not world or not world.getAirbases then return out end
+  local okList, list = pcall(world.getAirbases)
+  if not okList or type(list) ~= "table" then return out end
+  for _, ab in ipairs(list) do
     -- A decommissioned FARP pad stays in the airbase list after its static is destroyed, with no desc.
     local ok, row = pcall(function()
       local desc = ab:getDesc()
@@ -1383,10 +1386,13 @@ function dcs.inWater(point)
   return kind == land.SurfaceType.WATER or kind == land.SurfaceType.SHALLOW_WATER
 end
 
-function dcs.messageToUnit(unitName, text, duration)
+function dcs.messageToUnit(unitName, text, duration, clearView)
   local u = Unit.getByName(unitName)
   if u and u:isExist() then
-    trigger.action.outTextForUnit(u:getID(), text, duration or 10)
+    -- clearView replaces the previous line. The Fat Cow countdown uses that so the minutes do not stack.
+    -- outTextForUnit draws in the top-right message area.
+    -- https://wiki.hoggitworld.com/view/DCS_func_outTextForUnit
+    trigger.action.outTextForUnit(u:getID(), text, duration or 10, clearView == true)
   end
 end
 
@@ -1613,7 +1619,143 @@ function dcs.spawnVehicle(name, typeName, point, headingDeg)
   return coalition.addGroup(country.id.USA, Group.Category.GROUND, groupData)
 end
 
+-- The logistics tent sits on the zone center. A FARP tent sits 70 m off its pad, so this is separate.
+function dcs.spawnFarpTent(name, point)
+  if type(name) ~= "string" or name == "" or dcs.objectExists(name) then return false end
+  local spot = COORDINATE:NewFromVec2(util.toVec2(point))
+  local obj = SPAWNSTATIC:NewFromType("FARP Tent", "Fortifications", country.id.USA)
+  obj:InitShape("PalatkaB")
+  obj:SpawnFromCoordinate(spot, 90, name)
+  return true
+end
+
+-- `point` is the building aircraft. The tent, fuel, ammo, and windsock are placed from that point.
+-- The invisible pad is 10 m to the right so its F10 icon is not under the player. Rearm reaches about 100 m.
+-- Type and shape: ENUMS.FARPObjectTypeNamesAndShape[INVISIBLE] is "Invisible FARP" / "invisiblefarp".
+-- InitFARP registers the ATC frequency the rearm radio calls. Dynamic spawn stays off.
+-- A script-spawned FARP warehouse starts empty. This pad is not given the normal FARP shelf.
+function dcs.spawnFatcow(name, point, headingDeg, freq)
+  if type(name) ~= "string" or name == "" or not SPAWNSTATIC or not COORDINATE then return nil end
+  local vec = util.toVec2(point)
+  local heading = headingDeg or 0
+  local ahead = (CTD.config.kits and CTD.config.kits.uhRepair and CTD.config.kits.uhRepair.ahead) or 25
+  local padSide = (CTD.config.kits and CTD.config.kits.uhRepair and CTD.config.kits.uhRepair.padSide) or 10
+  local padVec = util.offset(vec, math.rad(heading + 90), padSide)
+  local pad = COORDINATE:NewFromVec2(padVec)
+  local helipad = SPAWNSTATIC:NewFromType("Invisible FARP", "Heliports", country.id.USA)
+  helipad:InitShape("invisiblefarp")
+  if CALLSIGN and CALLSIGN.FARP and radio and radio.modulation then
+    helipad:InitFARP(CALLSIGN.FARP.Berlin, freq or 132.5, radio.modulation.AM, false, false)
+  end
+  -- MOOSE registers the new pad by walking every airbase. A leftover FARP makes getID() throw
+  -- "Airbase doesn't exist" from inside this spawn. The pad is already in the world by then.
+  -- Catch that and still place the tent, fuel, ammo, and windsock.
+  local okPad, errPad = pcall(function() helipad:SpawnFromCoordinate(pad, heading, name) end)
+  if not okPad then util.log("Fat Cow pad %s spawn reported: %s", name, tostring(errPad)) end
+  local pieces = { name }
+  local services = {
+    { label = "Tent", typeName = "FARP Tent", shape = "PalatkaB", category = "Fortifications", dist = ahead + 5, bearing = 0, face = 90 },
+    { label = "Fuel", typeName = "FARP Fuel Depot", shape = "GSM Rus", category = "Fortifications", dist = ahead + 11, bearing = 35, face = 180 },
+    { label = "Ammo", typeName = "FARP Ammo Dump Coating", shape = "SetkaKP", category = "Fortifications", dist = ahead + 11, bearing = -35, face = 180 },
+    { label = "Windsock", typeName = "Windsock", shape = "H-Windsock_RW", category = "Fortifications", dist = 40, bearing = 180, face = 0 },
+  }
+  for _, piece in ipairs(services) do
+    local spot = util.offset(vec, math.rad(heading + piece.bearing), piece.dist)
+    local objectName = name .. " " .. piece.label
+    pieces[#pieces + 1] = objectName
+    if not dcs.objectExists(objectName) then
+      dcs.spawnFatcowPiece(objectName, piece, spot, heading)
+    end
+  end
+  local function clear()
+    if dcs.emptyFatcow then dcs.emptyFatcow(name) end
+  end
+  clear()
+  -- The airbase sometimes appears a moment after the pad is created.
+  if CTD.after then CTD.after(2, clear) end
+  return pieces
+end
+
+-- SPAWNSTATIC registers the piece with MOOSE. coalition.addStaticObject is the fallback when that
+-- spawn does not leave an object, which is what happened on a later Fat Cow in flight.
+function dcs.spawnFatcowPiece(objectName, piece, spot, headingDeg)
+  local face = (headingDeg or 0) + (piece.face or 0)
+  if SPAWNSTATIC and COORDINATE and country and country.id then
+    local ok, err = pcall(function()
+      local obj = SPAWNSTATIC:NewFromType(piece.typeName, piece.category, country.id.USA)
+      if piece.shape then obj:InitShape(piece.shape) end
+      obj:SpawnFromCoordinate(COORDINATE:NewFromVec2(spot), face, objectName)
+    end)
+    if ok and dcs.objectExists(objectName) then return true end
+    if not ok then util.log("Fat Cow piece %s failed: %s", objectName, tostring(err)) end
+  end
+  if not (coalition and coalition.addStaticObject and country and country.id) then return false end
+  local data = {
+    name = objectName,
+    type = piece.typeName,
+    category = piece.category or "Fortifications",
+    shape_name = piece.shape,
+    x = spot.x,
+    y = spot.y,
+    heading = math.rad(face),
+    dead = false,
+  }
+  local ok, result = pcall(coalition.addStaticObject, country.id.USA, data)
+  if ok and (result or dcs.objectExists(objectName)) then return true end
+  util.log("Fat Cow piece %s was not created: %s", objectName, tostring(result))
+  return false
+end
+
+-- Jet fuel, gasoline, MW50, and diesel, plus any weapons already delivered.
+function dcs.emptyFatcow(name)
+  local wh = dcs.farpWarehouse(name)
+  if not wh then return false end
+  if wh.setLiquidAmount then
+    for liquid = 0, 3 do
+      pcall(function() wh:setLiquidAmount(liquid, 0) end)
+    end
+  end
+  if wh.getInventory and wh.setItem then
+    local ok, inv = pcall(function() return wh:getInventory() end)
+    if ok and type(inv) == "table" then
+      local function zero(item)
+        if type(item) == "string" then pcall(function() wh:setItem(item, 0) end) end
+      end
+      for item, amount in pairs(inv.weapon or inv.weapons or {}) do
+        zero(item)
+        if type(amount) == "table" then
+          for nested in pairs(amount) do zero(nested) end
+        end
+      end
+    end
+  end
+  return true
+end
+
+-- DCS does not remove a FARP from the F10 map. StaticObject:destroy() leaves the icon, then
+-- getDesc() is nil and getID() throws "Airbase doesn't exist".
+-- https://forum.dcs.world/topic/376502-farps-cannot-be-destroyed-by-any-means-neither-explosionany-bombs-nor-scriptsobjectdestroy/
+-- Do not set the coalition to neutral. That is what turned the leftover icon white on the last flight.
+-- Empty the warehouse so the leftover icon cannot rearm, then try the destroy calls anyway.
+function dcs.destroyFatcowPad(name)
+  dcs.emptyFatcow(name)
+  if Airbase and Airbase.getByName then
+    local ok, ab = pcall(Airbase.getByName, name)
+    if ok and ab and ab.destroy then pcall(function() ab:destroy() end) end
+  end
+  if Object and Object.destroy then
+    local okS, static = pcall(StaticObject.getByName, name)
+    if okS and static then pcall(Object.destroy, static) end
+  end
+  dcs.destroyNamed(name)
+  dcs.destroyStatic(name)
+  local still = dcs.objectExists(name)
+  if still then util.log("Fat Cow pad %s is still on the map. DCS did not remove the FARP. Its warehouse is empty.", name) end
+  return not still
+end
+
 function dcs.spawnFarp(farp)
+  if farp.lc then return end
   local pad = COORDINATE:NewFromVec2(util.toVec2(farp))
   -- A pad restored from the editor copy is already there. Fill its warehouse instead of building a second one.
   if not dcs.objectExists(farp.name) then

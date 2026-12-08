@@ -344,7 +344,14 @@ CTD.config = {
     mash = { name = "MASH Crate", template = "CTD_TPL_BLUE_MASH_KIT" },
     -- Testing build: one crate spawns and one crate builds the outpost. The real kit is 4.
     outpost = { name = "OUTPOST", template = "CTD_TPL_BLUE_OUTPOST_KIT", crates = 1, mass = 800 },
-    uhRepair = { name = "UH Repair kit", template = "CTD_TPL_BLUE_UHREPAIR_KIT", crates = 1, mass = 300, lifetime = 1800 },
+    -- One crate builds one Fat Cow. Get Crates loads that one crate into the CTLD hold, not the Chinook cargo bay.
+    -- A utility helicopter can repeat that until `aboard` crates are loaded, even when its normal crate limit is 1.
+    -- The build waits 20 seconds. The tent is `ahead` meters in front of the aircraft.
+    -- The invisible pad is only `padSide` meters to the right, so the F10 icon is not under the player.
+    uhRepair = {
+      name = "Fatcow Crate", template = "CTD_TPL_BLUE_UHREPAIR_KIT", crates = 1, mass = 300,
+      aboard = 3, lifetime = 1800, buildSeconds = 20, ahead = 25, padSide = 10,
+    },
     -- One physical general-supply crate. Returned at a FARP tent it adds `worth` to that FARP's count.
     -- The logistics menu offers batches of 1, 5, and 10 of these crates. Logistics Centers only.
     -- This template must stay different from the FARP kit. CTLD tells crates apart by template, and Build
@@ -355,6 +362,7 @@ CTD.config = {
   -- Troops weigh 100 kg each (wiki). Internal crate counts are the wiki "Carry Capacity" table.
   -- Only small crates load internally. A Humvee is 4 crates, so a Chinook (6) can haul one in a single trip.
   -- Huey and Black Hawk hold 1, the Hip holds 2, the Hind holds 1. Sling load is a separate single crate.
+  -- Fatcow crates are the exception. Any of these helicopters can hold 3, loaded one at a time.
   troopWeight = 100,
   airframes = {
     ["Mi-8MTV2"] = { crates = true, troops = true, cratelimit = 2, trooplimit = 12, length = 15, maxweight = 4000, csar = 12 },

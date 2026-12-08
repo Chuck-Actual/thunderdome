@@ -1091,6 +1091,23 @@ function miz.patch(mission, world)
   -- decides whether that pad is written, so a reused name is not dropped as a dead object.
   -- Editor records are named after their tent, which can die, so they are not exempt.
   local drop = {}
+  -- A Fat Cow is a temporary repair point. It is not written back as a FARP or a logistics tent.
+  walkCountries(mission, function(_, country)
+    for _, bucket in ipairs({ "vehicle", "ship", "static" }) do
+      for _, group in pairs(country[bucket] and type(country[bucket].group) == "table" and country[bucket].group or {}) do
+        local label = groupLabel(group)
+        local fat = type(label) == "string" and string.find(string.lower(label), "fat cow", 1, true)
+        if not fat and type(group) == "table" and type(group.units) == "table" then
+          for _, unit in pairs(group.units) do
+            if type(unit) == "table" and type(unit.name) == "string" and string.find(string.lower(unit.name), "fat cow", 1, true) then
+              fat = true
+            end
+          end
+        end
+        if fat and type(label) == "string" then drop[label] = true end
+      end
+    end
+  end)
   for name in pairs(world.baseline or {}) do
     if not alive[name] and not playerPad[name] then drop[name] = true end
   end
@@ -1187,8 +1204,18 @@ function miz.patch(mission, world)
   end
 
   -- A FARP marked this session has no pad yet. Writing it here makes it a pad DCS loads with the mission.
+  -- A logistics center is not a pad. Its tent is written on the zone center.
   for _, rec in ipairs(world.farps or {}) do
-    if type(rec.name) == "string" and not drop[rec.name] and not rec.editor and rec.x and rec.y and not findGroup(mission, rec.name) then
+    if type(rec.name) == "string" and not drop[rec.name] and not rec.editor and rec.x and rec.y and rec.lc then
+      local tentName = rec.name .. " Tent"
+      if not findGroup(mission, tentName) then
+        local heading = math.rad(90)
+        addGroup(mission, {
+          name = tentName, kind = "static", coalition = "blue", country = rec.country or 2, type = "FARP Tent",
+          shape = "PalatkaB", category = "Fortifications", x = rec.x, y = rec.y, heading = heading,
+        }, ids)
+      end
+    elseif type(rec.name) == "string" and not drop[rec.name] and not rec.editor and rec.x and rec.y and not findGroup(mission, rec.name) then
       local pad = {
         name = rec.name, kind = "static", type = "FARP", category = "Heliports", shape = "FARPS", farp = true,
         freq = rec.freq, x = rec.x, y = rec.y, heading = 0, coalition = "blue", country = rec.country or 2,

@@ -767,3 +767,49 @@ T.test("a column route already in the file gets a locked speed on its last waypo
   T.eq(old.route.points[2].speed_locked, true)
   T.eq(old.probability, 1)
 end)
+
+T.test("a logistics center is written as a tent on the zone center, not as a pad", function()
+  local miz = loadMiz()
+  local mission = sampleMission()
+  miz.patch(mission, {
+    baseline = {}, seen = {}, objects = {}, farpServices = {
+      { kind = "static", label = "Tent", typeName = "FARP Tent", dist = 70, bearing = 270 },
+    },
+    farps = {
+      { name = "CTD_FARP_Paphos", x = -18484, y = -313543, lc = true },
+      { name = "FARP COPPERHEAD", x = 40000, y = 0, pending = true },
+    },
+  })
+  local found = staticsNamed(mission)
+  T.eq(found["CTD_FARP_Paphos"], nil)
+  local tent = found["CTD_FARP_Paphos Tent#group"]
+  T.ok(tent)
+  T.eq(tent.x, -18484)
+  T.eq(tent.y, -313543)
+  T.eq(tent.units[1].type, "FARP Tent")
+  T.eq(found["FARP COPPERHEAD"], 1)
+  T.eq(found["FARP COPPERHEAD Tent"], 1)
+end)
+
+T.test("a Fat Cow left in the file is not written into the next campaign slot", function()
+  local miz = loadMiz()
+  local mission = sampleMission()
+  mission.coalition.blue.country[1].static = { group = {
+    { name = "TENT - Fat Cow 2259", x = 1, y = 1, units = { { name = "TENT - Fat Cow 2259", type = "FARP Tent", category = "Fortifications", unitId = 90, x = 1, y = 1 } } },
+    { name = "Fat Cow 2259", x = 1, y = 1, units = { { name = "Fat Cow 2259", type = "Invisible FARP", category = "Heliports", unitId = 91, x = 1, y = 1 } } },
+    { name = "CTD_FARP_Paphos Tent", x = 5, y = 5, units = { { name = "CTD_FARP_Paphos Tent", type = "FARP Tent", category = "Fortifications", unitId = 92, x = 5, y = 5 } } },
+  } }
+  mission.coalition.blue.country[1].vehicle = { group = {
+    { name = "Service", x = 2, y = 2, units = { { name = "TENT - Fat Cow 2259 Humvee", type = "Hummer", unitId = 93, x = 2, y = 2 } } },
+    { name = "FARP COPPERHEAD Humvee", x = 8, y = 8, units = { { name = "FARP COPPERHEAD Humvee", type = "Hummer", unitId = 94, x = 8, y = 8 } } },
+  } }
+  miz.patch(mission, { baseline = {}, seen = {}, objects = {}, farps = {} })
+  local found = staticsNamed(mission)
+  T.eq(found["TENT - Fat Cow 2259"], nil)
+  T.eq(found["Fat Cow 2259"], nil)
+  T.eq(found["CTD_FARP_Paphos Tent"], 1)
+  local vehicles = {}
+  for _, group in pairs(mission.coalition.blue.country[1].vehicle.group) do vehicles[group.name] = group end
+  T.eq(vehicles["Service"], nil)
+  T.eq(vehicles["FARP COPPERHEAD Humvee"].units[1].type, "Hummer")
+end)

@@ -35,6 +35,9 @@ function world.excluded(name)
   end
   -- The repair-kit tent is a static, so its unit name ends in -1 and used to be saved as a FARP.
   if CTD.logistics and CTD.logistics.isRepairKit and CTD.logistics.isRepairKit(name) then return true end
+  if CTD.logistics and CTD.logistics.isFatCow and CTD.logistics.isFatCow(name) then return true end
+  -- Chinook and C-130 warehouse packs are named callsign|time|PKGn. A delivered one is an empty shell.
+  if string.match(name, "|PKG%d+$") then return true end
   -- The hospital tent is spawned from CTD.state.mashes. Saving it here put a second tent on the airfield.
   if CTD.logistics and CTD.logistics.isMashTent and CTD.logistics.isMashTent({ name = name }) then return true end
   -- Player outposts are spawned from CTD.state.blueOutposts. The MASH tent is handled above.
@@ -356,9 +359,15 @@ function world.capture()
   end
   local objects = {}
   for _, obj in ipairs(roster) do
+    local fatUnit = false
+    if CTD.logistics and CTD.logistics.isFatCow then
+      for _, unit in ipairs(obj.units or {}) do
+        if CTD.logistics.isFatCow(unit.name) then fatUnit = true end
+      end
+    end
     -- A decommissioned pad stays in the live mission. Leaving it out of the save is what
     -- makes the next campaign file drop it.
-    if not world.excluded(obj.name) and not retired[obj.name] then
+    if not world.excluded(obj.name) and not retired[obj.name] and not fatUnit then
       if world.farpOwned(obj.name) then obj.origin = "farp"
       elseif state.baseline[obj.name] then obj.origin = "baseline"
       else obj.origin = "runtime" end

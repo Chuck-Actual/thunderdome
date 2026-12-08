@@ -435,6 +435,8 @@ CTD.config = {
     -- A tent already placed on the airfield is the Logistics Center even if the zone sits off the beacon.
     placedLcRadius = 5 * 1852,
     startingCrates = 0,
+    -- Testing: a FARP tent hands out FARP crates from its own stock. Set this false to put them back on logistics centers and ships only.
+    farpCratesFromTents = true,
     -- One launch adds this. The id is saved on the FARP, so the same id never adds again.
     credits = {
       ["FARP WARHORSE"] = { id = 1, fuelKg = 1000, crates = 10 },
@@ -9094,8 +9096,13 @@ function ctld.installHooks(inst)
       if tent then farp = CTD.logistics.farpAt(tent, 1000) end
     end
     if not farp then return true end
-    if (kit == "farp" or CTD.logistics.isGeneralSupply(cargoName)) and not CTD.logistics.hasUnlimitedCrates(farp) then
-      ctld.reply(Group, "General supply and FARP crates are only available at Logistics Centers and ships.")
+    -- Testing: a FARP tent hands out FARP crates from its own stock. General supply stays at a logistics center or a ship.
+    if CTD.logistics.isGeneralSupply(cargoName) and not CTD.logistics.hasUnlimitedCrates(farp) then
+      ctld.reply(Group, "General supply crates are only available at Logistics Centers and ships.")
+      return false
+    end
+    if kit == "farp" and not CTD.logistics.hasUnlimitedCrates(farp) and not (CTD.config.farp and CTD.config.farp.farpCratesFromTents) then
+      ctld.reply(Group, "FARP crates are only available at Logistics Centers and ships.")
       return false
     end
     local count = tonumber(number) or Cargo:GetCratesNeeded() or 1

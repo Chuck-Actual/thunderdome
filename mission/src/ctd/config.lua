@@ -153,6 +153,8 @@ CTD.config = {
     -- A tent already placed on the airfield is the Logistics Center even if the zone sits off the beacon.
     placedLcRadius = 5 * 1852,
     startingCrates = 0,
+    -- Testing: a FARP tent hands out FARP crates from its own stock. Set this false to put them back on logistics centers and ships only.
+    farpCratesFromTents = true,
     -- One launch adds this. The id is saved on the FARP, so the same id never adds again.
     credits = {
       ["FARP WARHORSE"] = { id = 1, fuelKg = 1000, crates = 10 },

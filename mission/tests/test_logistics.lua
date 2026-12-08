@@ -1703,3 +1703,21 @@ T.test("FARP WARHORSE is credited one ton of fuel and 10 crates once", function(
   T.eq(CTD.state.farps["FARP WARHORSE"].crates, 4, "a later launch does not add the crates again")
   T.eq(CTD.state.padStock["FARP WARHORSE"].fuelKg, 200, "a later launch does not add the fuel again")
 end)
+
+T.test("a FARP tent hands out FARP crates from its stock and still refuses general supply", function()
+  T.fresh()
+  dofile("src/ctd/ctld.lua")
+  CTD.state.farps["FARP WARHORSE"] = { name = "FARP WARHORSE", x = 0, y = 0, built = true, crates = 10 }
+  local replies = {}
+  local inst = { _SendMessage = function(_, text) replies[#replies + 1] = text end }
+  CTD.ctld.instance = inst
+  CTD.ctld.installHooks(inst)
+  local unit = { GetVec2 = function() return { x = 10, y = 10 } end }
+  local farpCrate = { GetName = function() return "FARP Crate" end, GetCratesNeeded = function() return 1 end }
+  local supply = { GetName = function() return "General supply" end, GetCratesNeeded = function() return 1 end }
+  T.eq(inst:CanGetCrates({}, unit, farpCrate, 1), true)
+  T.eq(CTD.state.farps["FARP WARHORSE"].crates, 9)
+  T.eq(inst:CanGetCrates({}, unit, supply, 1), false)
+  T.eq(CTD.state.farps["FARP WARHORSE"].crates, 9, "general supply does not draw the stock")
+  T.ok(replies[#replies]:find("General supply"))
+end)

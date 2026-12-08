@@ -49,7 +49,6 @@ CTD.config = {
     reinforceInterval = 240,
     reinforceIntervalDamaged = 900,
     maxConvoysPerFactory = 2,
-    repairSpeedKmh = 220,
     -- Six statute miles toward the nearest FARP. Ten minutes past the factory was in the sea.
     repairInboundMeters = 6 * 1609.344,
     repairGroundSeconds = 120,
@@ -65,8 +64,8 @@ CTD.config = {
     hallType = "Shelter",
     -- 10 rolls the garrisons again so the one-column flag starts clean. Columns stay in the save after that.
     layout = 10,
-    -- 13 puts the factory hall and its vehicles back once. Outposts stay on layout and keep their columns.
-    fill = 13,
+    -- 14 puts the factory hall and its vehicles back once. Outposts stay on layout and keep their columns.
+    fill = 14,
     seedTorMin = 2,
     seedTorMax = 4,
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.

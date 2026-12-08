@@ -468,19 +468,6 @@ function factories.markCaptured(f, reason)
   CTD.dcs.notify("factory_captured", { factory = f.label })
 end
 
--- Level cruise is 400 m above the highest ground on the path. A descent from the spawn hits the hills.
-function factories.cruiseAltitude(from, to, heightAt)
-  local highest = 0
-  local a, b = util.toVec2(from), util.toVec2(to)
-  for i = 0, 8 do
-    local t = i / 8
-    local h = heightAt and heightAt({ x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t }) or 0
-    if type(h) ~= "number" or h < 0 then h = 0 end
-    if h > highest then highest = h end
-  end
-  return highest + 400
-end
-
 -- Six miles from the factory, back toward the nearest FARP, so the spawn stays over the island.
 function factories.inboundPoint(f)
   local meters = cfg().repairInboundMeters or (6 * 1609.344)

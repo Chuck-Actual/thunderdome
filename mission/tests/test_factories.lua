@@ -140,13 +140,131 @@ T.test("a ground-start Mi-26 template is rewritten to an airborne waypoint", fun
   T.eq(tpl.units[1].speed, 60)
 end)
 
-T.test("the cruise altitude clears the highest ground on the way in", function()
+T.test("the Mi-26 is created airborne with coalition.addGroup, not from the ground template", function()
   T.fresh()
-  local alt = CTD.factories.cruiseAltitude({ x = 0, y = 0 }, { x = 8000, y = 0 }, function(p)
-    if p.x > 3000 and p.x < 5000 then return 900 end
-    return 20
-  end)
-  T.eq(alt, 1300)
+  local saved = CTD.dcs
+  world = { event = setmetatable({}, { __index = function() return 0 end }) }
+  local captured = {}
+  Group = {
+    Category = { HELICOPTER = 1 },
+    getByName = function() return nil end,
+  }
+  country = { id = { RUSSIA = 0, USA = 2 } }
+  land = {
+    getHeight = function(p)
+      captured.samples = (captured.samples or 0) + 1
+      local n = p.z or p.y or 0
+      if n < -1000 then return 250 end
+      return 40
+    end,
+  }
+  coalition = {
+    addGroup = function(countryId, category, data)
+      captured.countryId = countryId
+      captured.category = category
+      captured.data = data
+      return { getName = function() return data.name end, getController = function() return nil end }
+    end,
+  }
+  dofile("src/ctd/dcs.lua")
+  local name = CTD.dcs.spawnHeloLanding("CTD_TPL_RED_MI26", { x = 1000, y = -5000 }, { x = 10000, y = -5000 }, "Mi-26 1")
+  local data = captured.data
+  T.eq(name, data.name)
+  T.ok(name:find("^Mi%-26 1#", 1) ~= nil)
+  T.eq(captured.category, 1)
+  T.eq(captured.countryId, 0)
+  T.eq(data.lateActivation, false)
+  T.eq(data.units[1].type, "Mi-26")
+  T.eq(data.units[1].x, 1000)
+  T.eq(data.units[1].y, -5000)
+  T.eq(data.units[1].alt_type, "RADIO")
+  T.eq(data.units[1].speed, 60)
+  T.eq(data.units[1].alt, 304.8)
+  T.ok(captured.samples > 0)
+  local checked = CTD.dcs.altitudeAboveGround({ x = 1000, y = -5000 }, 304.8)
+  T.eq(checked.alt_type, "RADIO")
+  T.eq(checked.agl, 304.8)
+  T.eq(checked.ground, 250)
+  T.eq(data.units[1].payload.fuel, 9600)
+  T.eq(data.route.points[1].type, "Turning Point")
+  T.eq(data.route.points[1].action, "Turning Point")
+  T.eq(data.route.points[1].alt_type, "RADIO")
+  T.eq(data.route.points[1].alt, 304.8)
+  T.eq(data.route.points[1].speed, 60)
+  local last = data.route.points[#data.route.points]
+  T.eq(last.x, 10000)
+  T.eq(last.y, -5000)
+  T.eq(last.alt_type, "RADIO")
+  T.eq(last.alt, 304.8)
+  T.eq(last.speed, 25)
+  for _, point in ipairs(data.route.points) do
+    T.eq(point.alt_type, "RADIO")
+    T.eq(point.alt, 304.8)
+    T.ok(point.type ~= "Land" and point.type ~= "TakeOffGround")
+    T.ok(point.action ~= "Landing" and point.action ~= "From Ground Area")
+  end
+  local tasked
+  Group.getByName = function()
+    return {
+      isExist = function() return true end,
+      getController = function(self)
+        return { setTask = function(_, task) tasked = task end }
+      end,
+    }
+  end
+  T.eq(CTD.dcs.orderLanding(name, { x = 10, y = 20 }), true)
+  T.eq(tasked.id, "Land")
+  T.eq(tasked.params.point.x, 10)
+  T.eq(tasked.params.point.y, 20)
+  T.eq(tasked.params.durationFlag, true)
+  T.eq(tasked.params.duration, 3600)
+  CTD.dcs = saved
+  world, Group, country, land, coalition = nil, nil, nil, nil, nil
+end)
+
+T.test("a Mi-26 that appears below the measured ground is placed 1000 ft above that ground", function()
+  T.fresh()
+  local saved = CTD.dcs
+  world = { event = setmetatable({}, { __index = function() return 0 end }) }
+  local calls = {}
+  Group = { Category = { HELICOPTER = 1 }, getByName = function() return nil end }
+  country = { id = { RUSSIA = 0 } }
+  land = { getHeight = function() return 250 end }
+  coalition = {
+    addGroup = function(_, _, data)
+      local last = data.route.points[#data.route.points]
+      calls[#calls + 1] = {
+        name = data.name,
+        alt = data.units[1].alt,
+        alt_type = data.units[1].alt_type,
+        first_type = data.route.points[1].alt_type,
+        last_type = last.alt_type,
+        last_alt = last.alt,
+      }
+      if #calls == 1 then
+        return {
+          destroy = function() end,
+          getUnit = function()
+            return { getPoint = function() return { x = 1000, y = 100, z = -5000 } end }
+          end,
+        }
+      end
+      return { getName = function() return data.name end }
+    end,
+  }
+  dofile("src/ctd/dcs.lua")
+  local name = CTD.dcs.spawnHeloLanding("CTD_TPL_RED_MI26", { x = 1000, y = -5000 }, { x = 10000, y = -5000 }, "Mi-26 1")
+  T.eq(#calls, 2)
+  T.eq(calls[1].alt_type, "RADIO")
+  T.eq(calls[1].alt, 304.8)
+  T.eq(calls[2].alt_type, "BARO")
+  T.ok(math.abs(calls[2].alt - (250 + 304.8)) < 0.01)
+  T.eq(calls[2].first_type, "BARO")
+  T.eq(calls[2].last_type, "RADIO")
+  T.eq(calls[2].last_alt, 304.8)
+  T.eq(name, calls[2].name)
+  CTD.dcs = saved
+  world, Group, country, land, coalition = nil, nil, nil, nil, nil
 end)
 
 T.test("a Mi-26 that dies in the first seconds is replaced, and a later death gives the factory to blue", function()

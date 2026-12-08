@@ -331,7 +331,6 @@ CTD.config = {
     reinforceInterval = 240,
     reinforceIntervalDamaged = 900,
     maxConvoysPerFactory = 2,
-    repairSpeedKmh = 220,
     -- Six statute miles toward the nearest FARP. Ten minutes past the factory was in the sea.
     repairInboundMeters = 6 * 1609.344,
     repairGroundSeconds = 120,
@@ -347,8 +346,8 @@ CTD.config = {
     hallType = "Shelter",
     -- 10 rolls the garrisons again so the one-column flag starts clean. Columns stay in the save after that.
     layout = 10,
-    -- 13 puts the factory hall and its vehicles back once. Outposts stay on layout and keep their columns.
-    fill = 13,
+    -- 14 puts the factory hall and its vehicles back once. Outposts stay on layout and keep their columns.
+    fill = 14,
     seedTorMin = 2,
     seedTorMax = 4,
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.
@@ -1314,7 +1313,7 @@ function dcs.spawnGroup(template, point, alias, headingDeg, routeTo, onRoad, tas
   return nil
 end
 
--- land.getHeight uses x and z. A point written as {x, y = northing} is read as z = 0, which is the sea.
+-- land.getHeight reads x and the map's other horizontal. That horizontal is y on a Vec2 and z on a Vec3.
 function dcs.terrainHeight(point)
   if not land or not land.getHeight then return 0 end
   local v = util.toVec2(point)
@@ -1499,43 +1498,224 @@ function dcs.destroyWeapon(weapon)
   if weapon and weapon.isExist and weapon:isExist() then weapon:destroy() end
 end
 
-function dcs.spawnHeloLanding(template, from, to, alias)
-  local fromV, toV = util.toVec2(from), util.toVec2(to)
-  local function heightAt(p)
-    return dcs.terrainHeight(p)
+local HELO_AGL = 304.8 -- 1000 ft above the ground, not above the sea
+local HELO_CRUISE = 60
+local HELO_FINAL = 25
+
+-- The highest ground within radius. A single sample in a valley is how an aircraft ends up in the next hill.
+local function highGround(center, radius)
+  local c = util.toVec2(center)
+  local top = dcs.terrainHeight(c)
+  for i = 0, 7 do
+    local a = i * math.pi / 4
+    local h = dcs.terrainHeight({ x = c.x + math.cos(a) * radius, y = c.y + math.sin(a) * radius })
+    if h > top then top = h end
   end
-  local alt = 600
-  if CTD.factories and CTD.factories.cruiseAltitude then
-    alt = CTD.factories.cruiseAltitude(fromV, toV, heightAt)
-  end
-  local ground = heightAt(fromV)
-  if ground < 0 then ground = 0 end
-  local agl = alt - ground
-  if agl < 300 then agl = 300 end
-  local kmh = (CTD.config.factory and CTD.config.factory.repairSpeedKmh) or 220
-  local g = airSpawn(template, alias, fromV, agl)
-  if not g then return nil end
-  -- Level at the cruise altitude. A landing task on this route makes the Mi-26 descend
-  -- immediately, and the hills between the spawn and the factory stop that descent.
-  local route = {
-    COORDINATE:NewFromVec2(fromV):SetAltitude(alt):WaypointAirTurningPoint("BARO", kmh, {}, "Depart"),
-    COORDINATE:NewFromVec2(toV):SetAltitude(alt):WaypointAirTurningPoint("BARO", kmh, {}, "Factory"),
-  }
-  g:Route(route, 1)
-  util.log("Mi-26 %s spawn x=%.0f z=%.0f ground=%.0f msl=%.0f", alias, fromV.x, fromV.y, heightAt(fromV), alt)
-  return g:GetName()
+  return top
 end
 
+-- Radio altitude is height above the ground. A barometric 1000 ft is 1000 ft above the sea, which is inside these hills.
+function dcs.altitudeAboveGround(point, meters)
+  local agl = tonumber(meters) or HELO_AGL
+  if agl < 50 then agl = 50 end
+  return { agl = agl, alt_type = "RADIO", ground = highGround(point, 300) }
+end
+
+local function freshGroupName(alias)
+  local name
+  for _ = 1, 99 do
+    dcs.spawnSerial = (dcs.spawnSerial or 0) + 1
+    name = string.format("%s#%03d", alias, dcs.spawnSerial)
+    if not Group or not Group.getByName then return name end
+    local ok, existing = pcall(Group.getByName, name)
+    if not (ok and existing) then return name end
+  end
+  return name
+end
+
+local function heloTemplate(template)
+  local info = {
+    type = "Mi-26",
+    skill = "High",
+    country = country and country.id and country.id.RUSSIA or 0,
+    payload = { pylons = {}, fuel = 9600, flare = 192, chaff = 192, gun = 100 },
+    livery = "Russia",
+    onboard = "020",
+    callsign = 101,
+  }
+  local record = _DATABASE and _DATABASE.Templates and _DATABASE.Templates.Groups and _DATABASE.Templates.Groups[template]
+  local src = record and record.Template and record.Template.units and record.Template.units[1]
+  if type(src) == "table" then
+    if type(src.type) == "string" and src.type ~= "" then info.type = src.type end
+    if type(src.skill) == "string" then info.skill = src.skill end
+    if src.livery_id then info.livery = src.livery_id end
+    if src.onboard_num then info.onboard = src.onboard_num end
+    if src.callsign then info.callsign = src.callsign end
+    if type(src.payload) == "table" then info.payload = src.payload end
+  end
+  if record and type(record.CountryID) == "number" then info.country = record.CountryID end
+  if Group and Group.getByName then
+    local okG, g = pcall(Group.getByName, template)
+    if okG and g and g.getUnit then
+      local okU, u = pcall(g.getUnit, g, 1)
+      if okU and u then
+        local okT, t = pcall(u.getTypeName, u)
+        if okT and type(t) == "string" and t ~= "" then info.type = t end
+        local okC, c = pcall(u.getCountry, u)
+        if okC and type(c) == "number" then info.country = c end
+      end
+    end
+  end
+  return info
+end
+
+local function airPoint(p, alt, altType, speed)
+  return {
+    type = "Turning Point",
+    action = "Turning Point",
+    x = p.x,
+    y = p.y,
+    alt = alt,
+    alt_type = altType,
+    speed = speed,
+    speed_locked = true,
+    ETA = 0,
+    ETA_locked = false,
+    formation_template = "",
+    task = { id = "ComboTask", params = { tasks = {} } },
+  }
+end
+
+-- The Mi-26 template is TakeOffGround. MOOSE copies that template again on every spawn and DCS
+-- starts it on the surface, so the altitude never matters. This writes an airborne group directly.
+function dcs.spawnHeloLanding(template, from, to, alias)
+  if not coalition or not coalition.addGroup or not Group or not Group.Category then return nil end
+  local fromV, toV = util.toVec2(from), util.toVec2(to)
+  local info = heloTemplate(template)
+  local spawnAlt = dcs.altitudeAboveGround(fromV, HELO_AGL)
+  local dx, dy = toV.x - fromV.x, toV.y - fromV.y
+  local dist = math.sqrt(dx * dx + dy * dy)
+  local heading = math.atan2(dx, dy)
+  if heading < 0 then heading = heading + 2 * math.pi end
+  local function leg(p, speed)
+    local alt = dcs.altitudeAboveGround(p, HELO_AGL)
+    return airPoint(p, alt.agl, alt.alt_type, speed), alt
+  end
+  local first, _ = leg(fromV, HELO_CRUISE)
+  first.ETA_locked = true
+  local points = { first }
+  if dist > 3000 then
+    local t = (dist - 2000) / dist
+    local mid = leg({ x = fromV.x + dx * t, y = fromV.y + dy * t }, HELO_CRUISE)
+    points[#points + 1] = mid
+  end
+  local last = leg(toV, HELO_FINAL)
+  points[#points + 1] = last
+  local name = freshGroupName(alias)
+  local groupData = {
+    name = name,
+    task = "Transport",
+    tasks = {},
+    uncontrolled = false,
+    lateActivation = false,
+    visible = false,
+    hidden = false,
+    communication = true,
+    start_time = 0,
+    modulation = 0,
+    frequency = 251,
+    x = fromV.x,
+    y = fromV.y,
+    route = { points = points },
+    units = {
+      {
+        name = name .. "-01",
+        type = info.type,
+        skill = info.skill,
+        x = fromV.x,
+        y = fromV.y,
+        alt = spawnAlt.agl,
+        alt_type = spawnAlt.alt_type,
+        speed = HELO_CRUISE,
+        heading = heading,
+        psi = -heading,
+        livery_id = info.livery,
+        onboard_num = info.onboard,
+        callsign = info.callsign,
+        payload = info.payload,
+      },
+    },
+  }
+  local function add(data)
+    local okAdd, spawned = pcall(coalition.addGroup, info.country, Group.Category.HELICOPTER, data)
+    if not okAdd then
+      util.log("%s spawn failed: %s", data.name, tostring(spawned))
+      return nil
+    end
+    if not spawned and Group.getByName then
+      local okG, found = pcall(Group.getByName, data.name)
+      spawned = okG and found or nil
+    end
+    return spawned
+  end
+  local g = add(groupData)
+  if g and g.getUnit then
+    local okU, u = pcall(g.getUnit, g, 1)
+    local okP, p
+    if okU and u and u.getPoint then okP, p = pcall(u.getPoint, u) end
+    if okP and type(p) == "table" and type(p.y) == "number" then
+      local ground = dcs.terrainHeight(p)
+      local aglNow = p.y - ground
+      -- Radio was ignored and the aircraft is at a sea-level height, inside the hill. Place it again
+      -- at the ground we just measured plus 1000 ft.
+      if aglNow < spawnAlt.agl - 30 then
+        if g.destroy then pcall(g.destroy, g) end
+        local raised = ground + spawnAlt.agl
+        name = freshGroupName(alias)
+        groupData.name = name
+        groupData.units[1].name = name .. "-01"
+        groupData.units[1].alt = raised
+        groupData.units[1].alt_type = "BARO"
+        groupData.route.points[1].alt = raised
+        groupData.route.points[1].alt_type = "BARO"
+        util.log("%s was %.0f m above ground %.0f, raising to %.0f", groupData.units[1].type, aglNow, ground, raised)
+        g = add(groupData)
+      end
+    end
+  end
+  if g and g.getController and AI and AI.Option and AI.Option.Air and AI.Option.Air.id then
+    local okC, controller = pcall(g.getController, g)
+    if okC and controller and controller.setOption and AI.Option.Air.val and AI.Option.Air.val.REACTION_ON_THREAT then
+      pcall(controller.setOption, controller, AI.Option.Air.id.REACTION_ON_THREAT, AI.Option.Air.val.REACTION_ON_THREAT.NO_REACTION)
+    end
+  end
+  if not g then
+    util.log("%s did not appear", name)
+    return nil
+  end
+  util.log("%s spawn x=%.0f z=%.0f ground=%.0f agl=%.0f type=%s alt_type=%s", name, fromV.x, fromV.y, spawnAlt.ground, groupData.units[1].alt, info.type, groupData.units[1].alt_type)
+  return name
+end
+
+-- A Land waypoint is for an airfield or a pad. The field landing is the Land task, sent only overhead.
 function dcs.orderLanding(groupName, point)
-  if not GROUP or not COORDINATE then return false end
-  local g = GROUP:FindByName(groupName)
-  if not g or not g:IsAlive() then return false end
+  if not Group or not Group.getByName then return false end
+  local ok, g = pcall(Group.getByName, groupName)
+  if not ok or not g or not g.isExist or not g:isExist() then return false end
+  local controller = g:getController()
+  if not controller or not controller.setTask then return false end
   local dest = util.toVec2(point)
-  local ground = 0
-  ground = dcs.terrainHeight(dest)
-  local coord = COORDINATE:NewFromVec2(dest):SetAltitude(ground + 30)
-  g:Route({ coord:WaypointAirTurningPoint("BARO", 100, { g:TaskLandAtVec2(dest, 400) }, "Land") }, 1)
-  return true
+  local landTask = {
+    id = "Land",
+    params = {
+      point = { x = dest.x, y = dest.y },
+      durationFlag = true,
+      duration = 3600,
+    },
+  }
+  local okSet, err = pcall(controller.setTask, controller, landTask)
+  if not okSet then util.log("%s land order failed: %s", groupName, tostring(err)) end
+  return okSet
 end
 
 function dcs.spawnAttackHelo(template, from, target, alias)
@@ -5898,19 +6078,6 @@ function factories.markCaptured(f, reason)
   end
   CTD.dcs.message("all", text, 20)
   CTD.dcs.notify("factory_captured", { factory = f.label })
-end
-
--- Level cruise is 400 m above the highest ground on the path. A descent from the spawn hits the hills.
-function factories.cruiseAltitude(from, to, heightAt)
-  local highest = 0
-  local a, b = util.toVec2(from), util.toVec2(to)
-  for i = 0, 8 do
-    local t = i / 8
-    local h = heightAt and heightAt({ x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t }) or 0
-    if type(h) ~= "number" or h < 0 then h = 0 end
-    if h > highest then highest = h end
-  end
-  return highest + 400
 end
 
 -- Six miles from the factory, back toward the nearest FARP, so the spawn stays over the island.

@@ -64,6 +64,8 @@ CTD.config = {
     captureRadius = 500,
     -- Blue captures a destroyed factory with at least this many ground units in the zone, more blue than red, and no Mi-26 alive.
     captureUnitsRequired = 4,
+    -- If the factory is still destroyed when this runs out, it is rebuilt for red. Mission time, kept across a restart.
+    captureTimeoutSeconds = 1800,
     smokeInterval = 290,
     -- An empty CTD_FACTORY_ zone gets one hall and this many vehicles, inside this radius of the center.
     seedVehicles = 16,

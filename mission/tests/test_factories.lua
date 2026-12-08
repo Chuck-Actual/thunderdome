@@ -702,3 +702,112 @@ T.test("a column does not line up into the water or stack on one point", functio
     seen[key] = true
   end
 end)
+
+T.test("a factory nobody takes in 30 minutes is rebuilt for red", function()
+  local w = setup()
+  destroyFactory(w)
+  local f = CTD.factories.list[1]
+  local limit = CTD.config.factory.captureTimeoutSeconds
+  CTD.state.factories[f.name].destroyedFor = limit - 20
+  w.advance(10)
+  T.eq(CTD.factories.status(f), "destroyed", "still inside the 30 minutes")
+  f.repairLaunchedAt = -100
+  w.groups[groupsWithAlias(w, "Mi-26")[1]].alive = 0
+  w.advance(15)
+  T.eq(CTD.factories.status(f), "active")
+  T.ok(w.statics.hall1.alive)
+  T.ok(w.anyMessage("not taken in 30 minutes"))
+  T.eq(#groupsWithAlias(w, "Mi-26"), 0, "the inbound Mi-26 is gone and no replacement lifts")
+end)
+
+T.test("blue in the circle still loses the factory when the Mi-26 is alive at 30 minutes", function()
+  local w = setup()
+  destroyFactory(w)
+  local f = CTD.factories.list[1]
+  for i = 1, 6 do w.addUnit("blue", { x = 40 + i, y = 0 }) end
+  CTD.state.factories[f.name].destroyedFor = CTD.config.factory.captureTimeoutSeconds - 5
+  w.advance(10)
+  T.eq(CTD.factories.status(f), "active")
+  T.ok(w.statics.hall1.alive)
+  T.ok(w.anyMessage("not taken in 30 minutes"))
+end)
+
+T.test("five minutes from the cap, the factory warns and stays destroyed", function()
+  local w = setup()
+  destroyFactory(w)
+  local f = CTD.factories.list[1]
+  CTD.state.factories[f.name].destroyedFor = CTD.config.factory.captureTimeoutSeconds - 310
+  w.advance(20)
+  T.eq(CTD.factories.status(f), "destroyed")
+  T.ok(w.anyMessage("has 5 minutes left"))
+end)
+
+T.test("a restart keeps the time already spent on a destroyed factory", function()
+  local w = setup()
+  destroyFactory(w)
+  local name = CTD.factories.list[1].name
+  CTD.state.factories[name].destroyedFor = CTD.config.factory.captureTimeoutSeconds - 40
+  local saved = CTD.util.serialize(CTD.state)
+  local w2 = T.fresh()
+  w2.zones = w.zones
+  w2.statics.hall1 = { side = "red", point = { x = 50, y = 0 }, alive = true }
+  w2.statics.hall2 = { side = "red", point = { x = -50, y = 0 }, alive = true }
+  w2.files["save/campaign.lua"] = saved
+  CTD.persistence.load()
+  CTD.outposts.start()
+  CTD.factories.start()
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "destroyed")
+  w2.advance(20)
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "destroyed")
+  w2.advance(25)
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "active")
+  T.ok(w2.anyMessage("not taken in 30 minutes"))
+  T.ok(w2.statics.hall1.alive)
+end)
+
+T.test("a factory already past 30 minutes is rebuilt on the next launch", function()
+  local w = setup()
+  destroyFactory(w)
+  CTD.state.factories[CTD.factories.list[1].name].destroyedFor = CTD.config.factory.captureTimeoutSeconds + 5
+  local saved = CTD.util.serialize(CTD.state)
+  local w2 = T.fresh()
+  w2.zones = w.zones
+  w2.statics.hall1 = { side = "red", point = { x = 50, y = 0 }, alive = true }
+  w2.statics.hall2 = { side = "red", point = { x = -50, y = 0 }, alive = true }
+  w2.files["save/campaign.lua"] = saved
+  CTD.persistence.load()
+  CTD.outposts.start()
+  CTD.factories.start()
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "active")
+  T.eq(#groupsWithAlias(w2, "Mi-26"), 0)
+  T.ok(w2.statics.hall1.alive)
+end)
+
+T.test("the factory circle stays gray until four blue outnumber red", function()
+  local w = setup()
+  destroyFactory(w)
+  local f = CTD.factories.list[1]
+  local key = "factory-" .. f.name
+  local function shown()
+    CTD.factories.drawZone(f)
+    return w.drawings[key].text
+  end
+  T.eq(CTD.factories.evaluateColor(f), "neutral")
+  T.eq(shown(), "Factory IDLIB — open")
+  local blues = {}
+  for i = 1, 3 do blues[i] = w.addUnit("blue", { x = 20 + i, y = 0 }) end
+  T.eq(CTD.factories.evaluateColor(f), "neutral", "three blue in an empty circle")
+  T.eq(shown(), "Factory IDLIB — open")
+  blues[4] = w.addUnit("blue", { x = 30, y = 0 })
+  T.eq(CTD.factories.evaluateColor(f), "blue")
+  T.eq(shown(), "Factory IDLIB — blue in the circle")
+  local reds = {}
+  for i = 1, 4 do reds[i] = w.addUnit("red", { x = 10, y = i }) end
+  T.eq(CTD.factories.evaluateColor(f), "neutral", "four against four")
+  reds[5] = w.addUnit("red", { x = 10, y = 5 })
+  T.eq(CTD.factories.evaluateColor(f), "red")
+  T.eq(shown(), "Factory IDLIB — red holds")
+  reds[4].alive = false
+  reds[5].alive = false
+  T.eq(CTD.factories.evaluateColor(f), "blue", "four blue to three red")
+end)

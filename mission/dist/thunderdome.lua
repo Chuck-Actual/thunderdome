@@ -346,6 +346,8 @@ CTD.config = {
     captureRadius = 500,
     -- Blue captures a destroyed factory with at least this many ground units in the zone, more blue than red, and no Mi-26 alive.
     captureUnitsRequired = 4,
+    -- If the factory is still destroyed when this runs out, it is rebuilt for red. Mission time, kept across a restart.
+    captureTimeoutSeconds = 1800,
     smokeInterval = 290,
     -- An empty CTD_FACTORY_ zone gets one hall and this many vehicles, inside this radius of the center.
     seedVehicles = 16,
@@ -6485,11 +6487,11 @@ local COLOR_TEXT = {
   red = "red holds",
 }
 
+-- Blue on the map is the same ground count as a capture: at least four, and more than red.
+-- Three blue in an empty circle stays gray. The Mi-26 does not change the color.
 function factories.evaluateColor(f)
-  local radius = factories.zoneRadius(f)
-  local red = #CTD.dcs.groundUnitsInRadius("red", f.point, radius)
-  local blue = #CTD.dcs.groundUnitsInRadius("blue", f.point, radius)
-  if blue > red then return "blue" end
+  local blue, red = factories.headcount(f)
+  if blue >= cfg().captureUnitsRequired and blue > red then return "blue" end
   if red > blue then return "red" end
   return "neutral"
 end
@@ -6509,6 +6511,9 @@ function factories.markDestroyed(f)
   local st = factoryState(f.name)
   if st.status ~= "active" then return end
   st.status = "destroyed"
+  st.destroyedFor = 0
+  st.capWarned = nil
+  f.captureSeenAt = CTD.dcs.now()
   f.nextSmokeAt = 0
   f.nextRepairFlightAt = 0
   f.repairRetries = nil
@@ -6516,25 +6521,34 @@ function factories.markDestroyed(f)
   f.color = nil
   factories.drawZone(f)
   CTD.dcs.message("all", string.format(
-    "Factory %s destroyed. A REDFOR Mi-26 is lifting off with troops. If it lands and stays alive for two minutes, the factory is rebuilt for red. To capture it, kill the Mi-26 and hold the circle with at least %d blue ground units and more blue than red.",
+    "Factory %s destroyed. A REDFOR Mi-26 is lifting off with troops. If it lands and stays alive for two minutes, the factory is rebuilt for red. To capture it, kill the Mi-26 and hold the circle with at least %d blue ground units and more blue than red. If neither side takes it in 30 minutes, it goes back to red.",
     factories.grid(f), cfg().captureUnitsRequired), 20)
   CTD.dcs.notify("factory_destroyed", { factory = f.label })
   factories.launchRepair(f)
 end
 
-function factories.repair(f)
+function factories.repair(f, reason)
   local st = factoryState(f.name)
   if st.status ~= "destroyed" then return end
   for _, s in ipairs(f.statics) do CTD.dcs.respawnStatic(s) end
   st.status = "active"
   st.captureHeld = nil
+  st.destroyedFor = nil
+  st.capWarned = nil
+  f.captureSeenAt = nil
   f.zoneShown = nil
   f.color = nil
   f.groundSince = nil
   f.flashMinute = nil
   if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("factory-" .. f.name) end
   local added = factories.topUp and factories.topUp(f) or 0
-  CTD.dcs.message("all", string.format("REDFOR Mi-26 rebuilt factory %s. The buildings are back with %d fresh defenders.", factories.grid(f), added), 15)
+  if reason == "timeout" then
+    CTD.dcs.message("all", string.format(
+      "Factory %s was not taken in 30 minutes. It is rebuilt for red with %d fresh defenders. Blue has to destroy it again.",
+      factories.grid(f), added), 20)
+  else
+    CTD.dcs.message("all", string.format("REDFOR Mi-26 rebuilt factory %s. The buildings are back with %d fresh defenders.", factories.grid(f), added), 15)
+  end
 end
 
 -- The circle is whatever radius the editor zone was drawn. A smaller zone is a smaller capture circle.
@@ -6562,6 +6576,9 @@ function factories.markCaptured(f)
   if st.status == "captured" then return end
   local blue, red = factories.headcount(f)
   st.status = "captured"
+  st.destroyedFor = nil
+  st.capWarned = nil
+  f.captureSeenAt = nil
   f.groundSince = nil
   f.flashMinute = nil
   f.repairFlight = nil
@@ -6720,10 +6737,57 @@ function factories.watchFlight(f, now)
   end
 end
 
+-- Mission seconds the factory has been destroyed. Saved on the factory, so a restart keeps the remainder.
+-- The first look after a launch only marks the time; it does not add the gap since the last session.
+function factories.captureClock(f, now)
+  local st = factoryState(f.name)
+  now = now or CTD.dcs.now()
+  if f.captureSeenAt then
+    local dt = now - f.captureSeenAt
+    if dt > 0 then st.destroyedFor = (st.destroyedFor or 0) + dt end
+  end
+  f.captureSeenAt = now
+  return st.destroyedFor or 0
+end
+
+function factories.captureExpired(f, now)
+  return factories.captureClock(f, now) >= (cfg().captureTimeoutSeconds or 1800)
+end
+
+function factories.warnCap(f)
+  local st = factoryState(f.name)
+  local left = (cfg().captureTimeoutSeconds or 1800) - (st.destroyedFor or 0)
+  if left <= 0 or left > 300 or st.capWarned then return end
+  st.capWarned = true
+  local mins = math.max(1, math.ceil(left / 60))
+  local word = mins == 1 and "minute" or "minutes"
+  CTD.dcs.message("all", string.format(
+    "Factory %s has %d %s left. If it is not taken, it is rebuilt for red.", factories.grid(f), mins, word), 15)
+end
+
+-- Neither side finished it. The hall comes back for red and any Mi-26 still coming is removed.
+function factories.rebuildOnTimeout(f)
+  if factories.status(f) ~= "destroyed" then return end
+  local g = f.repairFlight
+  f.repairFlight = nil
+  f.groundSince = nil
+  f.landing = nil
+  f.flashMinute = nil
+  if g and CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(g) end
+  factories.repair(f, "timeout")
+end
+
 function factories.watchFlights()
   local now = CTD.dcs.now()
   for _, f in ipairs(factories.list) do
-    if factories.status(f) == "destroyed" then factories.watchFlight(f, now) end
+    if factories.status(f) == "destroyed" then
+      factories.watchFlight(f, now)
+      if factories.status(f) == "destroyed" and factories.captureExpired(f, now) and not factories.canCapture(f) then
+        factories.rebuildOnTimeout(f)
+      elseif factories.status(f) == "destroyed" then
+        factories.warnCap(f)
+      end
+    end
   end
 end
 
@@ -6732,6 +6796,11 @@ function factories.updateDestroyed(f, now)
     factories.markCaptured(f)
     return
   end
+  if factories.captureExpired(f, now) then
+    factories.rebuildOnTimeout(f)
+    return
+  end
+  factories.warnCap(f)
   factories.drawZone(f)
   if now >= f.nextSmokeAt then
     CTD.dcs.smoke(f.point, CTD.config.markers.smokeColors.red)
@@ -6958,7 +7027,10 @@ function factories.reroll()
       st.captureHeld = nil
       st.forceFill = true
       st.status = "active"
+      st.destroyedFor = nil
+      st.capWarned = nil
       f.groundSince = nil
+      f.captureSeenAt = nil
       util.log("factory %s rerolled", f.label)
     end
   end
@@ -7029,8 +7101,12 @@ function factories.start()
   if CTD.outposts then CTD.outposts.quiet = false end
   for _, f in ipairs(factories.list) do
     if factories.status(f) == "destroyed" then
-      factories.drawZone(f)
-      factories.launchRepair(f)
+      if factories.captureExpired(f) then
+        factories.rebuildOnTimeout(f)
+      else
+        factories.drawZone(f)
+        factories.launchRepair(f)
+      end
     end
   end
   CTD.events.on("dead", factories.onDead)

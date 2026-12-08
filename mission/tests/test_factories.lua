@@ -470,13 +470,22 @@ T.test("a destroyed factory stays destroyed on restart and another Mi-26 launche
   T.eq(#groupsWithAlias(w2, "Mi-26"), 1)
 end)
 
-T.test("factories are revealed only when a blue unit is within 5 km", function()
-  local w = setup()
-  w.advance(31)
-  T.eq(w.drawings["factory-CTD_FACTORY_IDLIB"], nil)
-  w.addUnit("blue", { x = 4000, y = 0 }, { ground = false })
-  w.advance(31)
-  T.ok(w.drawings["factory-CTD_FACTORY_IDLIB"] ~= nil)
+T.test("every factory zone is on the map at its own radius before anyone is near it", function()
+  local w = T.fresh()
+  w.zones = {
+    { name = "CTD_FACTORY_1", point = { x = 0, y = 0 }, radius = 400 },
+    { name = "CTD_FACTORY_2", point = { x = 80000, y = 0 }, radius = 900 },
+  }
+  CTD.factories.start()
+  local first = w.drawings["factory-CTD_FACTORY_1"]
+  local second = w.drawings["factory-CTD_FACTORY_2"]
+  T.ok(first ~= nil)
+  T.ok(second ~= nil)
+  T.eq(first.radius, 400)
+  T.eq(second.radius, 900)
+  T.eq(first.side, "all")
+  T.eq(second.side, "all")
+  T.eq(second.text, "Factory 2")
 end)
 
 T.test("an empty factory zone is filled once with a hall, a Tor, and two Strelas", function()

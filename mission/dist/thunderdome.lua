@@ -6489,14 +6489,19 @@ function factories.evaluateColor(f)
 end
 
 function factories.drawZone(f)
-  if not CTD.dcs.drawCircle then return end
+  if not CTD.dcs.drawCircle or factories.status(f) == "captured" then return end
   local color = factories.evaluateColor(f)
-  if f.zoneShown and f.color == color then return end
+  local text = string.format("Factory %s — %s", f.label, COLOR_TEXT[color])
+  if factories.status(f) ~= "destroyed" then
+    color = "red"
+    text = "Factory " .. f.label
+  end
+  if f.zoneShown and f.color == color and f.markText == text then return end
   f.color = color
+  f.markText = text
   f.zoneShown = true
   local c = COLORS[color]
-  CTD.dcs.drawCircle("factory-" .. f.name, "all", f.point, factories.zoneRadius(f), c.line, c.fill,
-    string.format("Factory %s — %s", f.label, COLOR_TEXT[color]))
+  CTD.dcs.drawCircle("factory-" .. f.name, "all", f.point, factories.zoneRadius(f), c.line, c.fill, text)
 end
 
 function factories.markDestroyed(f)
@@ -6525,6 +6530,7 @@ function factories.repair(f)
   f.groundSince = nil
   f.flashMinute = nil
   if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("factory-" .. f.name) end
+  factories.drawZone(f)
   local added = factories.topUp and factories.topUp(f) or 0
   CTD.dcs.message("all", string.format("REDFOR Mi-26 rebuilt factory %s. The buildings are back with %d fresh defenders.", factories.grid(f), added), 15)
 end
@@ -6695,23 +6701,14 @@ function factories.updateDestroyed(f, now)
   if not f.repairFlight then factories.launchRepair(f) end
 end
 
-function factories.updateVisibility(f)
-  if f.revealed or factories.status(f) == "captured" or factories.status(f) == "destroyed" then return end
-  if #CTD.dcs.unitsInRadius("blue", f.point, cfg().visibilityRange) > 0 then
-    f.revealed = true
-    CTD.dcs.drawCircle("factory-" .. f.name, "blue", f.point, 600, { 1, 0, 0, 1 }, { 1, 0, 0, 0.15 }, "Factory " .. f.label)
-    CTD.dcs.message("blue", string.format("Factory %s spotted.", f.label), 10)
-  end
-end
-
 function factories.tick()
   local now = CTD.dcs.now()
   for _, f in ipairs(factories.list) do
     local status = factories.status(f)
     if status ~= "captured" then
       if status == "active" and factories.allStaticsDead(f) then factories.markDestroyed(f) end
+      if factories.status(f) == "active" then factories.drawZone(f) end
       if factories.status(f) == "destroyed" then factories.updateDestroyed(f, now) end
-      factories.updateVisibility(f)
     end
   end
 end
@@ -6996,6 +6993,8 @@ function factories.start()
     if factories.status(f) == "destroyed" then
       factories.drawZone(f)
       factories.launchRepair(f)
+    elseif factories.status(f) == "active" then
+      factories.drawZone(f)
     end
   end
   CTD.events.on("dead", factories.onDead)

@@ -432,6 +432,24 @@ function CTDHook.onSimulationFrame()
   end
 end
 
+-- Reslot and disconnect must not cost a life or leave a CSAR. onPlayerTryChangeSlot runs
+-- before the unit is released (DCS server log: "passed onPlayerTryChangeSlot", then PLAYER_LEAVE_UNIT).
+local function excusePlayer(playerID, reason)
+  local name = net.get_player_info(playerID, "name")
+  if type(name) ~= "string" or name == "" then return end
+  pcall(toMission, string.format("if CTD and CTD.lives and CTD.lives.excuse then CTD.lives.excuse(%q, %q) end", name, reason))
+end
+
+function CTDHook.onPlayerTryChangeSlot(playerID)
+  local slot = net.get_player_info(playerID, "slot")
+  if slot and tostring(slot) ~= "" then excusePlayer(playerID, "reslot") end
+  -- Return nothing. A true or false here stops the other slot hooks, including the multicrew prompt.
+end
+
+function CTDHook.onPlayerDisconnect(playerID)
+  excusePlayer(playerID, "disconnect")
+end
+
 function CTDHook.onPlayerTrySendChat(playerID, msg, all)
   if type(msg) ~= "string" then return msg end
   local cmd = msg:gsub("^%s+", ""):gsub("%s+$", ""):lower()
@@ -466,7 +484,7 @@ function CTDHook.writeStatus(line)
   pcall(writeText, path, text .. "\r\n")
 end
 
-CTDHook.version = "2026-11-18d"
+CTDHook.version = "2026-12-08"
 CTDHook.loadedAt = os.date("%Y-%m-%d %H:%M:%S")
 DCS.setUserCallbacks(CTDHook)
 CTDHook.writeStatus()

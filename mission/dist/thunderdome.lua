@@ -4421,9 +4421,13 @@ local util = CTD.util
 
 -- Pilot lives. Utility helicopters are unlimited, everything else gets three.
 -- A life is lost when the pilot dies, ejects, crashes, or leaves the aircraft anywhere other than a base.
+-- Reslot, disconnect, and a landing in the water do not cost a life and do not leave a CSAR.
 -- Lives come back after 24 hours or when the pilot's CSAR is delivered to a MASH / base.
-local lives = { sorties = {}, weaponsLocked = {} }
+local lives = { sorties = {}, weaponsLocked = {}, excused = {} }
 CTD.lives = lives
+
+-- Crash and disconnect events can arrive in either order. Hold the life for this long.
+local SLOT_GRACE = 2
 
 local function cfg() return CTD.config.lives end
 
@@ -4514,16 +4518,78 @@ function lives.onBirth(e)
   end
 end
 
+-- The hook calls this when the player reslots or disconnects. A life already taken in the last half minute is put back.
+function lives.excuse(player, reason)
+  if type(player) ~= "string" or player == "" then return end
+  lives.excused[player] = { untilTime = CTD.dcs.now() + SLOT_GRACE + 15, reason = reason or "reslot" }
+  lives.refundRecent(player, 30)
+  if CTD.csar and CTD.csar.dropRecent then CTD.csar.dropRecent(player) end
+end
+
+function lives.excusedNow(player)
+  local mark = player and lives.excused[player]
+  if not mark then return false end
+  if CTD.dcs.now() > mark.untilTime then
+    lives.excused[player] = nil
+    return false
+  end
+  return true
+end
+
+function lives.refundRecent(player, seconds)
+  if type(player) ~= "string" then return 0 end
+  local rec = CTD.state.lives and CTD.state.lives[player]
+  if not rec or not rec.lost then return 0 end
+  local now = CTD.dcs.wallclock()
+  seconds = seconds or 30
+  local idx
+  for i, t in ipairs(rec.lost) do
+    if now - t <= seconds and (not idx or t > rec.lost[idx]) then idx = i end
+  end
+  if not idx then return 0 end
+  table.remove(rec.lost, idx)
+  return 1
+end
+
+local function inWater(pos)
+  return pos and CTD.csar and CTD.csar.onWater and CTD.csar.onWater(pos) or false
+end
+
+local function voidSortie(unitName, player)
+  local s = unitName and lives.sorties[unitName]
+  if s then s.ended = true end
+  if player and CTD.csar and CTD.csar.dropRecent then CTD.csar.dropRecent(player) end
+end
+
 function lives.onLost(e)
   if not e.initiatorName then return end
+  local s = lives.sorties[e.initiatorName]
+  local player = (s and s.player) or e.playerName
+  if lives.excusedNow(player) or inWater(e.pos) then
+    voidSortie(e.initiatorName, player)
+    return
+  end
   local reason = e.id == "ejection" and "ejected" or (e.id == "crash" and "crashed" or "killed")
-  lives.endSortie(e.initiatorName, reason)
+  local unitName = e.initiatorName
+  local pos = e.pos
+  CTD.after(SLOT_GRACE, function()
+    if lives.excusedNow(player) or inWater(pos) then
+      voidSortie(unitName, player)
+      return
+    end
+    lives.endSortie(unitName, reason)
+  end)
 end
 
 -- Leaving the aircraft away from a FARP, airfield or ship strands the crew: a life is lost and a CSAR is created.
+-- Reslot and disconnect are marked by the hook and do not strand anyone.
 function lives.onPlayerLeave(e)
   local s = lives.sorties[e.initiatorName]
   if not s or s.ended then return end
+  if lives.excusedNow(s.player) or inWater(e.pos) then
+    s.ended = true
+    return
+  end
   local atBase = e.pos and e.onGround and CTD.dcs.nearBase(e.pos, cfg().baseRadius)
   if atBase then
     s.ended = true
@@ -4572,7 +4638,6 @@ function lives.start()
 end
 
 return lives
-
 end)
 if not __ok then
   env.error("[CTD] failed while loading lives.lua: " .. tostring(__err))
@@ -6412,14 +6477,19 @@ function csar.installHooks(inst)
   -- records so the last few deaths all stay on the map.
   local stockHandler = inst._EventHandler
   function inst:_EventHandler(event)
+    if csar.isEnterEvent(event) and event.IniGroup then csar.resetMenu(self, event.IniGroup) end
     local player = event and event.IniPlayerName
     local point = csar.eventPoint(event)
     local where = point and csar.blocked(point)
-    if csar.isSpawnEvent(event) and csar.eventIsAircraft(event) and where then
-      local who = player or "A pilot"
-      local place = where == "airfield" and "an airfield" or "a FARP"
-      CTD.dcs.message("blue", string.format("No CSAR. %s went down at %s.", who, place), 12)
-      csar.clearBlocked()
+    local water = point and csar.onWater(point)
+    local excused = player and CTD.lives and CTD.lives.excusedNow and CTD.lives.excusedNow(player)
+    if csar.isSpawnEvent(event) and csar.eventIsAircraft(event) and (where or water or excused) then
+      if where then
+        local who = player or "A pilot"
+        local place = where == "airfield" and "an airfield" or "a FARP"
+        CTD.dcs.message("blue", string.format("No CSAR. %s went down at %s.", who, place), 12)
+        csar.clearBlocked()
+      end
       return
     end
     local crash = event and EVENTS and (event.id == EVENTS.PilotDead or event.id == EVENTS.Ejection)
@@ -6444,10 +6514,20 @@ function csar.installHooks(inst)
   -- Crash, ejection, zone spawn, and disembark all come through here.
   if inst._AddCsar then
     local stockAdd = inst._AddCsar
-    function inst:_AddCsar(coalitionSide, country, point, ...)
+    function inst:_AddCsar(coalitionSide, country, point, typeName, unitName, playerName, ...)
       local pos = csar.coordPoint(point)
-      if pos and csar.blocked(pos) then return end
-      return stockAdd(self, coalitionSide, country, point, ...)
+      if pos and (csar.blocked(pos) or csar.onWater(pos)) then return end
+      if playerName and CTD.lives and CTD.lives.excusedNow and CTD.lives.excusedNow(playerName) then return end
+      local before = {}
+      for _, pilot in pairs(self.downedPilots or {}) do
+        if pilot.name then before[pilot.name] = true end
+      end
+      local result = stockAdd(self, coalitionSide, country, point, typeName, unitName, playerName, ...)
+      local now = CTD.dcs.now()
+      for _, pilot in pairs(self.downedPilots or {}) do
+        if pilot.name and not before[pilot.name] then pilot.rhSpawned = now end
+      end
+      return result
     end
   end
   if inst.SpawnCSARAtZone then
@@ -6488,8 +6568,9 @@ function csar.installHooks(inst)
           local unitName = unit:GetName()
           self.csarUnits = self.csarUnits or {}
           self.csarUnits[unitName] = unitName
-          if self.addedTo[group:GetName()] == nil then
-            self.addedTo[group:GetName()] = true
+          local name = group:GetName()
+          if self.addedTo[name] == nil then
+            self.addedTo[name] = true
             csar.buildMenu(self, group, unitName)
           end
         end
@@ -6521,8 +6602,12 @@ function csar.installHooks(inst)
   inst:ScheduleOnce(2, csar.watch, inst)
   local function sweepPads()
     local n = csar.clearBlocked()
+    local wet = csar.clearWater()
     if n > 0 then
       CTD.dcs.message("blue", string.format("Removed %d downed pilot%s from FARP pads and airfields.", n, n == 1 and "" or "s"), 15)
+    end
+    if wet > 0 then
+      CTD.dcs.message("blue", string.format("Removed %d downed pilot%s from the water.", wet, wet == 1 and "" or "s"), 15)
     end
     CTD.after(30, sweepPads)
   end
@@ -6670,8 +6755,71 @@ function csar.clearBlocked()
   return removed
 end
 
+-- Shallow water and open water. land.SurfaceType is 2 and 3 in the Hoggit getSurfaceType page.
+function csar.onWater(point)
+  if type(point) ~= "table" or not land or not land.getSurfaceType then return false end
+  local ok, pos = pcall(util.toVec2, point)
+  if not ok or type(pos) ~= "table" or pos.x == nil then return false end
+  local got, kind = pcall(land.getSurfaceType, { x = pos.x, y = pos.y })
+  if not got or kind == nil then return false end
+  local water = land.SurfaceType and land.SurfaceType.WATER or 3
+  local shallow = land.SurfaceType and land.SurfaceType.SHALLOW_WATER or 2
+  return kind == water or kind == shallow
+end
+
+function csar.dropRecent(player, seconds)
+  local inst = csar.instance
+  if not inst or type(player) ~= "string" then return 0 end
+  seconds = seconds or 30
+  local now = CTD.dcs.now()
+  local removed = 0
+  for _, pilot in pairs(inst.downedPilots or {}) do
+    if pilot.alive ~= false and pilot.rhSpawned and now - pilot.rhSpawned <= seconds and (pilot.player == player or pilot.desc == player) then
+      csar.removeDowned(inst, pilot)
+      removed = removed + 1
+    end
+  end
+  return removed
+end
+
+-- A pilot already in the water is removed, and one recent life for that player is returned.
+function csar.clearWater()
+  local inst = csar.instance
+  local removed = 0
+  local players = {}
+  local seen = {}
+  if inst then
+    for _, pilot in pairs(inst.downedPilots or {}) do
+      if pilot.alive ~= false then
+        local pos = csar.positionOf(pilot)
+        if pos and csar.onWater(pos) then
+          local who = pilot.player
+          if pilot.name then seen[pilot.name] = true end
+          csar.removeDowned(inst, pilot)
+          removed = removed + 1
+          if who then players[who] = true end
+        end
+      end
+    end
+  end
+  if CTD.dcs.groundRoster then
+    for _, obj in ipairs(CTD.dcs.groundRoster()) do
+      if obj.name and not seen[obj.name] and csar.isPilotGroupName(obj.name) and csar.onWater(obj) then
+        seen[obj.name] = true
+        CTD.dcs.destroyGroup(obj.name)
+        removed = removed + 1
+      end
+    end
+  end
+  if CTD.lives and CTD.lives.refundRecent then
+    for who in pairs(players) do CTD.lives.refundRecent(who, 24 * 3600) end
+  end
+  return removed
+end
+
 function csar.spawnStranded(pos, player, typeName)
-  if not csar.instance or csar.blocked(pos) then return end
+  if not csar.instance or csar.blocked(pos) or csar.onWater(pos) then return end
+  if player and CTD.lives and CTD.lives.excusedNow and CTD.lives.excusedNow(player) then return end
   local zone = ZONE_RADIUS:New("CTD_STRANDED_" .. math.random(1, 1e6), util.toVec2(pos), 30, true)
   csar.instance:SpawnCSARAtZone(zone, coalition.side.BLUE, player, false, false, player, typeName, true)
 end
@@ -6712,11 +6860,13 @@ function csar.playerHelicopters()
   if not SET_GROUP then return list end
   local set = SET_GROUP:New():FilterCoalitions("blue"):FilterCategories("helicopter"):FilterOnce()
   for _, group in pairs(set:GetSet() or {}) do
-    local unit = group.GetFirstUnitAlive and group:GetFirstUnitAlive()
-    if unit and unit:IsAlive() and unit.IsPlayer and unit:IsPlayer() then
-      local player = unit.GetPlayerName and unit:GetPlayerName()
-      table.insert(list, { unit = unit, name = unit:GetName(), onDuty = player ~= nil and csar.duty[player] == true })
-    end
+    pcall(function()
+      local unit = group.GetFirstUnitAlive and group:GetFirstUnitAlive()
+      if unit and unit:IsAlive() and unit.IsPlayer and unit:IsPlayer() then
+        local player = unit.GetPlayerName and unit:GetPlayerName()
+        table.insert(list, { unit = unit, name = unit:GetName(), onDuty = player ~= nil and csar.duty[player] == true })
+      end
+    end)
   end
   return list
 end
@@ -6902,6 +7052,27 @@ function csar.trimPlayerPilots(player)
     old.alive = false
     inst:_RemoveNameFromDownedPilots(old.name, true)
   end
+end
+
+-- A player entering a helicopter gets the CSAR menu built again. The old one is cleared in DCS
+-- and in the MOOSE index, which can otherwise keep the item while DCS no longer shows it.
+function csar.resetMenu(inst, group)
+  if not group or not group.GetName then return end
+  local groupName = group:GetName()
+  if CTD.dcs.resetGroupMenu then CTD.dcs.resetGroupMenu(group, "CSAR") end
+  if inst.addedTo then inst.addedTo[groupName] = nil end
+  local kept = {}
+  for _, slot in ipairs(csar.signalMenus or {}) do
+    local name = slot.group and slot.group.GetName and slot.group:GetName()
+    if name ~= groupName then kept[#kept + 1] = slot end
+  end
+  csar.signalMenus = kept
+end
+
+function csar.isEnterEvent(event)
+  if not event or not EVENTS then return false end
+  return (EVENTS.PlayerEnterAircraft ~= nil and event.id == EVENTS.PlayerEnterAircraft)
+    or (EVENTS.PlayerEnterUnit ~= nil and event.id == EVENTS.PlayerEnterUnit)
 end
 
 function csar.buildMenu(inst, group, unitName)
@@ -7132,7 +7303,6 @@ function csar.start()
 end
 
 return csar
-
 end)
 if not __ok then
   env.error("[CTD] failed while loading csar.lua: " .. tostring(__err))

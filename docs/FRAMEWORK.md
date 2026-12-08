@@ -139,6 +139,8 @@ A new aircraft after a crash keeps the group name. MOOSE caches each group menu 
 
 A crash, ejection, stranded crew, or disembark inside the block does not leave a downed pilot. The block is 400 m around every FARP pad and load point (`config.csar.blockFarp`), 400 m around a friendly ship or small pad, and 2500 m around a friendly airfield beacon (`config.csar.blockAirfield`). The pilot hears "No CSAR" and the life rules are unchanged. Pilots already standing in that block, including ones reloaded from the CSAR save, are deleted on launch and about every 30 seconds. `world` does not write `CTD Pilot` or `Downed Pilot` groups into the next mission file.
 
+Reslot and disconnect do not cost a life and do not leave a pilot. The server hook marks the player in `onPlayerTryChangeSlot` when they already hold a slot, and in `onPlayerDisconnect`. A crash or leave in the next few seconds ends the sortie with the life still there, and a pilot spawned in that moment is removed. A crash, ejection, or stranded crew over shallow water or open water (`land.getSurfaceType` 2 or 3) is the same: no CSAR and no life. A pilot already in the water is removed on the same pass as the pad cleanup, and one life lost in the last day for that player is returned.
+
 ### Player blue outposts
 
 Player outposts are `CTD.state.blueOutposts`, built by `logistics.buildBlueOutpost` when CTLD builds the `OUTPOST` kit (`config.kits.outpost`, template `CTD_TPL_BLUE_OUTPOST_KIT`). Testing uses 1 crate: Get crates spawns one box, and Build accepts that one box. The real kit is 4. Set `kits.outpost.crates` back to 4 when testing is done. Red outposts stay in `outposts.lua` and are still the editor zones named `CTD_OUTPOST_`. This line does not use them.

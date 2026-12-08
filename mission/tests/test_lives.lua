@@ -4,16 +4,19 @@ local function birth(name, typeName, unit)
 end
 
 T.test("attack helicopters lose lives, utility helicopters do not", function()
-  T.fresh()
+  local w = T.fresh()
   CTD.lives.start()
   birth("Viper", "AH-64D_BLK_II")
   CTD.events.dispatch({ id = "crash", initiatorName = "Viper-unit" })
+  w.advance(2)
   T.eq(CTD.lives.remaining("Viper"), 2)
   CTD.events.dispatch({ id = "pilotDead", initiatorName = "Viper-unit" })
+  w.advance(2)
   T.eq(CTD.lives.remaining("Viper"), 2, "one sortie costs at most one life")
 
   birth("Viper", "UH-1H", "Huey-1")
   CTD.events.dispatch({ id = "crash", initiatorName = "Huey-1" })
+  w.advance(2)
   T.eq(CTD.lives.remaining("Viper"), 2)
 end)
 
@@ -58,6 +61,35 @@ T.test("leaving the aircraft away from a base costs a life and creates a CSAR", 
   CTD.events.dispatch({ id = "playerLeave", initiatorName = "Viper-unit", pos = { x = 50000, y = 0, z = 0 }, onGround = false })
   T.eq(CTD.lives.remaining("Viper"), 2)
   T.eq(stranded[1], "Viper")
+end)
+
+T.test("reslot and disconnect do not cost a life or leave a CSAR", function()
+  local w = T.fresh()
+  CTD.lives.start()
+  local stranded = {}
+  CTD.csar = { spawnStranded = function(pos, player) table.insert(stranded, player) end, dropRecent = function() return 0 end }
+
+  birth("Viper", "AH-64D_BLK_II")
+  CTD.lives.excuse("Viper", "reslot")
+  CTD.events.dispatch({ id = "playerLeave", initiatorName = "Viper-unit", pos = { x = 50000, y = 0, z = 0 }, onGround = false })
+  T.eq(CTD.lives.remaining("Viper"), 3, "reslot")
+  T.eq(#stranded, 0, "reslot leaves no pilot")
+
+  birth("Viper", "AH-64D_BLK_II", "Viper-2")
+  CTD.events.dispatch({ id = "crash", initiatorName = "Viper-2" })
+  CTD.lives.excuse("Viper", "disconnect")
+  w.advance(2)
+  T.eq(CTD.lives.remaining("Viper"), 3, "disconnect after the crash event")
+end)
+
+T.test("a crash in the water does not cost a life", function()
+  local w = T.fresh()
+  CTD.lives.start()
+  CTD.csar = { onWater = function() return true end, dropRecent = function() return 0 end }
+  birth("Viper", "AH-64D_BLK_II")
+  CTD.events.dispatch({ id = "crash", initiatorName = "Viper-unit", pos = { x = 1, y = 0, z = 1 } })
+  w.advance(2)
+  T.eq(CTD.lives.remaining("Viper"), 3)
 end)
 
 T.test("friendly fire costs a life and fails weapons until landing at a FARP", function()

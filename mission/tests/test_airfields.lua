@@ -160,3 +160,49 @@ T.test("pieces of a red FARP whose zone was deleted are removed", function()
   T.eq(w.statics["Red FARP 2 Windsock"].alive, false)
   T.ok(w.statics["Red FARP 1"] ~= nil, "the live red FARP stays")
 end)
+
+T.test("a captured airfield is saved blue and a contested one keeps its last owner", function()
+  local w = T.fresh()
+  w.airbases = {
+    { name = "Larnaca", id = 48, kind = "airdrome", coalition = "blue", point = { x = 0, y = 0 } },
+    { name = "Nicosia", id = 51, kind = "airdrome", coalition = "red", point = { x = 9000, y = 0 } },
+  }
+  local state = {}
+  CTD.world.describeAirfields(state)
+  T.eq(#state.airfields, 2)
+  w.airbases[2].coalition = nil
+  local again = {}
+  CTD.world.describeAirfields(again)
+  for _, f in ipairs(again.airfields) do
+    if f.name == "Nicosia" then T.eq(f.side, "red", "contested keeps red") end
+    if f.name == "Larnaca" then T.eq(f.side, "blue") end
+  end
+end)
+
+T.test("the next campaign file makes a captured airfield blue with dynamic slots and hot starts", function()
+  T.fresh()
+  CTD_INFLATE = dofile("src/ctd/inflate.lua")
+  local miz = dofile("src/ctd/miz.lua")
+  local wh = {
+    warehouses = {},
+    airports = {
+      [48] = { coalition = "RED", dynamicSpawn = false, allowHotStart = false, size = 100 },
+      [51] = { coalition = "RED", dynamicSpawn = false, allowHotStart = false },
+      [46] = { coalition = "BLUE", dynamicSpawn = true, allowHotStart = false },
+      [44] = { coalition = "BLUE", dynamicSpawn = false, allowHotStart = false },
+    },
+  }
+  local world = { airfields = {
+    { name = "Larnaca", id = 48, side = "blue" }, { name = "Nicosia", id = 51, side = "red" },
+    { name = "Paphos", id = 46, side = "blue" }, { name = "Akrotiri", id = 44, side = "blue" },
+  } }
+  local out = miz.patchWarehouses(wh, { newPads = {}, padIds = {} }, world)
+  T.eq(out.airports[48].coalition, "BLUE")
+  T.eq(out.airports[48].dynamicSpawn, true)
+  T.eq(out.airports[48].allowHotStart, true)
+  T.eq(out.airports[48].size, 100, "the rest of the entry stays")
+  T.eq(out.airports[51].coalition, "RED")
+  T.eq(out.airports[51].dynamicSpawn, false)
+  T.eq(out.airports[46].allowHotStart, false, "an airfield that did not change owner keeps its hot start setting")
+  T.eq(out.airports[44].dynamicSpawn, true, "a blue airfield the file already lists blue still gets dynamic slots")
+end)

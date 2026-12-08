@@ -1184,8 +1184,10 @@ function dcs.airbases()
       local runway = longestRunway(ab)
       if runway > 0 and runway < 1000 then logistics = false end
       if string.match(name, "^HS%d") then logistics = false end
+      local okId, id = pcall(function() return ab:getID() end)
       return {
         name = name,
+        id = okId and tonumber(id) or nil,
         point = { x = p.x, y = p.z },
         kind = kind,
         coalition = SIDES[ab:getCoalition()],

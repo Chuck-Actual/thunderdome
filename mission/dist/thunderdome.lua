@@ -2032,8 +2032,10 @@ function dcs.airbases()
       local runway = longestRunway(ab)
       if runway > 0 and runway < 1000 then logistics = false end
       if string.match(name, "^HS%d") then logistics = false end
+      local okId, id = pcall(function() return ab:getID() end)
       return {
         name = name,
+        id = okId and tonumber(id) or nil,
         point = { x = p.x, y = p.z },
         kind = kind,
         coalition = SIDES[ab:getCoalition()],
@@ -3140,6 +3142,24 @@ function world.planNasamsSites(groups)
   return { destroyUnits = destroyUnits, destroyGroups = destroyGroups, spawn = spawn }
 end
 
+-- Who holds each airdrome, for the airport entries of the next campaign file. A contested field
+-- (getCoalition 3) keeps the owner it had at the last save.
+function world.describeAirfields(state)
+  CTD.state.airfieldOwners = CTD.state.airfieldOwners or {}
+  local owners = CTD.state.airfieldOwners
+  for _, ab in ipairs(CTD.dcs.airbases and CTD.dcs.airbases() or {}) do
+    if ab.kind == "airdrome" and type(ab.id) == "number" and (ab.coalition == "red" or ab.coalition == "blue") then
+      owners[ab.name] = { id = ab.id, side = ab.coalition }
+    end
+  end
+  local list = {}
+  for _, name in ipairs(util.keys(owners)) do
+    local o = owners[name]
+    list[#list + 1] = { name = name, id = o.id, side = o.side }
+  end
+  state.airfields = list
+end
+
 -- What the hook needs to write every FARP into the mission file as a real pad with its own warehouse.
 function world.describeFarps(state)
   local farps = {}
@@ -3291,6 +3311,7 @@ function world.capture()
   table.sort(retiredNames)
   state.retired = retiredNames
   world.describeFarps(state)
+  world.describeAirfields(state)
   state.savedAt = CTD.dcs.wallclock()
   CTD.state.world = state
   local path = CTD.dcs.savePath and CTD.dcs.savePath("world.lua")

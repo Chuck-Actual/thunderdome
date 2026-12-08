@@ -153,6 +153,10 @@ CTD.config = {
     -- A tent already placed on the airfield is the Logistics Center even if the zone sits off the beacon.
     placedLcRadius = 5 * 1852,
     startingCrates = 0,
+    -- One launch adds this. The id is saved on the FARP, so the same id never adds again.
+    credits = {
+      ["FARP WARHORSE"] = { id = 1, fuelKg = 1000, crates = 10 },
+    },
     maxCrates = 80,
     zoneRadius = 250,
     -- Crates and troops load within this distance of a FARP tent.

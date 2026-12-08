@@ -1689,3 +1689,17 @@ T.test("crates and vehicles sitting on FARP landing spots are cleared so dynamic
   T.eq(#w.destroyedUnits, 1)
   T.eq(#CTD.logistics.clearPads(), 0, "a second pass finds nothing")
 end)
+
+T.test("FARP WARHORSE is credited one ton of fuel and 10 crates once", function()
+  T.fresh()
+  CTD.state.farps["FARP WARHORSE"] = { name = "FARP WARHORSE", x = 0, y = 0, built = true, crates = 0 }
+  CTD.state.padStock = { ["FARP WARHORSE"] = { fuelKg = 0, missiles = {}, granted = true } }
+  CTD.logistics.applyCredits()
+  T.eq(CTD.state.farps["FARP WARHORSE"].crates, 10)
+  T.eq(CTD.state.padStock["FARP WARHORSE"].fuelKg, 1000)
+  CTD.state.farps["FARP WARHORSE"].crates = 4
+  CTD.state.padStock["FARP WARHORSE"].fuelKg = 200
+  CTD.logistics.applyCredits()
+  T.eq(CTD.state.farps["FARP WARHORSE"].crates, 4, "a later launch does not add the crates again")
+  T.eq(CTD.state.padStock["FARP WARHORSE"].fuelKg, 200, "a later launch does not add the fuel again")
+end)

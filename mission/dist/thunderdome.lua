@@ -435,6 +435,10 @@ CTD.config = {
     -- A tent already placed on the airfield is the Logistics Center even if the zone sits off the beacon.
     placedLcRadius = 5 * 1852,
     startingCrates = 0,
+    -- One launch adds this. The id is saved on the FARP, so the same id never adds again.
+    credits = {
+      ["FARP WARHORSE"] = { id = 1, fuelKg = 1000, crates = 10 },
+    },
     maxCrates = 80,
     zoneRadius = 250,
     -- Crates and troops load within this distance of a FARP tent.
@@ -4471,6 +4475,26 @@ function logistics.limitedPads()
   return names
 end
 
+
+-- A named credit lands once. Spending it is kept. Raising its id in config grants that FARP again.
+function logistics.applyCredits()
+  CTD.state.farpCredits = CTD.state.farpCredits or {}
+  for name, credit in pairs(fcfg().credits or {}) do
+    if type(credit) == "table" and CTD.state.farpCredits[name] ~= credit.id then
+      local farp = CTD.state.farps and CTD.state.farps[name]
+      if farp and not farp.lc then
+        local room = (fcfg().maxCrates or 80) - (farp.crates or 0)
+        local crates = math.max(0, math.min(room, math.floor(credit.crates or 0)))
+        farp.crates = (farp.crates or 0) + crates
+        local stock = logistics.ensurePadStock(name)
+        stock.fuelKg = math.min(999999, (stock.fuelKg or 0) + math.max(0, credit.fuelKg or 0))
+        CTD.state.farpCredits[name] = credit.id
+        util.log("%s credited %d kg of fuel and %d crates", name, credit.fuelKg or 0, crates)
+      end
+    end
+  end
+end
+
 function logistics.syncPads()
   for _, name in ipairs(logistics.limitedPads()) do
     logistics.writeLimitedStock(name)
@@ -5459,6 +5483,7 @@ function logistics.start()
   logistics.equipEditorFarps()
   logistics.trimHumvees()
   logistics.clearPads()
+  logistics.applyCredits()
   logistics.syncPads()
   if CTD.after then
     local function catchLatePads()

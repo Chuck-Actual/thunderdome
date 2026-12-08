@@ -396,19 +396,14 @@ function factories.evaluateColor(f)
 end
 
 function factories.drawZone(f)
-  if not CTD.dcs.drawCircle or factories.status(f) == "captured" then return end
+  if not CTD.dcs.drawCircle or factories.status(f) ~= "destroyed" then return end
   local color = factories.evaluateColor(f)
-  local text = string.format("Factory %s — %s", f.label, COLOR_TEXT[color])
-  if factories.status(f) ~= "destroyed" then
-    color = "red"
-    text = "Factory " .. f.label
-  end
-  if f.zoneShown and f.color == color and f.markText == text then return end
+  if f.zoneShown and f.color == color then return end
   f.color = color
-  f.markText = text
   f.zoneShown = true
   local c = COLORS[color]
-  CTD.dcs.drawCircle("factory-" .. f.name, "all", f.point, factories.zoneRadius(f), c.line, c.fill, text)
+  CTD.dcs.drawCircle("factory-" .. f.name, "all", f.point, factories.zoneRadius(f), c.line, c.fill,
+    string.format("Factory %s — %s", f.label, COLOR_TEXT[color]))
 end
 
 function factories.markDestroyed(f)
@@ -437,7 +432,6 @@ function factories.repair(f)
   f.groundSince = nil
   f.flashMinute = nil
   if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("factory-" .. f.name) end
-  factories.drawZone(f)
   local added = factories.topUp and factories.topUp(f) or 0
   CTD.dcs.message("all", string.format("REDFOR Mi-26 rebuilt factory %s. The buildings are back with %d fresh defenders.", factories.grid(f), added), 15)
 end
@@ -614,7 +608,6 @@ function factories.tick()
     local status = factories.status(f)
     if status ~= "captured" then
       if status == "active" and factories.allStaticsDead(f) then factories.markDestroyed(f) end
-      if factories.status(f) == "active" then factories.drawZone(f) end
       if factories.status(f) == "destroyed" then factories.updateDestroyed(f, now) end
     end
   end
@@ -900,8 +893,6 @@ function factories.start()
     if factories.status(f) == "destroyed" then
       factories.drawZone(f)
       factories.launchRepair(f)
-    elseif factories.status(f) == "active" then
-      factories.drawZone(f)
     end
   end
   CTD.events.on("dead", factories.onDead)

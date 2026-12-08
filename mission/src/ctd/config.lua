@@ -51,8 +51,10 @@ CTD.config = {
     reinforceInterval = 240,
     reinforceIntervalDamaged = 900,
     maxConvoysPerFactory = 2,
-    -- Six statute miles toward the nearest FARP. Ten minutes past the factory was in the sea.
-    repairInboundMeters = 6 * 1609.344,
+    -- m/s. 80 is the Mi-26 at full speed (155 kt). It slows to 35 (68 kt) for the last 2 km.
+    repairSpeed = 80,
+    repairApproachSpeed = 35,
+    repairSlowdownMeters = 2000,
     repairGroundSeconds = 120,
     repairLandingRadius = 400,
     captureRadius = 500,
@@ -64,10 +66,10 @@ CTD.config = {
     seedKeepout = 80,
     -- Mission Editor: Structures, Shelter. The type id is Shelter. Do not pass a separate shape.
     hallType = "Shelter",
-    -- 10 rolls the garrisons again so the one-column flag starts clean. Columns stay in the save after that.
-    layout = 10,
-    -- 15 puts the factory hall and its vehicles back once. Outposts stay on layout and keep their columns.
-    fill = 15,
+    -- 11 rolls every outpost garrison again and clears its column, so each outpost can send one again.
+    layout = 11,
+    -- 16 puts every factory hall and a full garrison back once.
+    fill = 16,
     seedTorMin = 2,
     seedTorMax = 4,
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.
@@ -93,6 +95,8 @@ CTD.config = {
     structureType = "outpost",
     roadblockMin = 4,
     roadblockMax = 12,
+    -- Raise this to roll every CTD_ROADBLOCK_ zone again on the next launch, including a cleared one.
+    roadblockRoll = 1,
     -- Armor, soft vehicles, and AAA guns. No Strela and no Tor on a roadblock.
     roadblockTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
     -- The relief column is vehicles only. Infantry stay with the garrison.

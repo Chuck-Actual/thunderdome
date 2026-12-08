@@ -474,6 +474,20 @@ function outposts.seedRoadblocks()
     local label = zone.name:sub(#prefix + 1)
     local rb = { name = zone.name, point = zone.point, radius = zone.radius or 0, groups = {} }
     local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix("Roadblock " .. label .. " ") or {}
+    local roll = cfg().roadblockRoll or 0
+    if (st.roll or 0) ~= roll then
+      for _, name in ipairs(existing) do
+        outposts.suppress(name)
+        if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(name) end
+        if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("rb-unit-" .. name) end
+      end
+      existing = {}
+      st.cleared = nil
+      st.persistent = nil
+      st.seeded = nil
+      st.roll = roll
+      util.log("roadblock %s rerolled", label)
+    end
     -- The first roll is the block. After that the hook's unit snapshot is the list, including which vehicles are gone.
     if st.cleared or st.persistent or #existing > 0 then
       st.persistent = true

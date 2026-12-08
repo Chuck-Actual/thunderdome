@@ -234,6 +234,44 @@ local function registerEditorSite(name, point, index)
   })
 end
 
+-- A CTD_REDFARP site is the Mi-26 base. Its tent is red and is never a blue FARP with a bank name and crates.
+function logistics.isRedFarpPiece(static)
+  if type(static) ~= "table" then return false end
+  if static.side == "red" then return true end
+  local name = static.name or ""
+  return name:sub(1, #"Red FARP ") == "Red FARP "
+end
+
+local function nearRedFarpZone(point)
+  local prefix = CTD.config.prefixes and CTD.config.prefixes.redFarp
+  if not prefix or not point or not CTD.dcs.zonesWithPrefix then return false end
+  for _, zone in ipairs(CTD.dcs.zonesWithPrefix(prefix)) do
+    if util.distance(zone.point, point) <= math.max(200, zone.radius or 0) then return true end
+  end
+  return false
+end
+
+-- A red FARP tent was once registered as a blue FARP (FARP LONGBOW and FARP DAGGER, 2026-12-07).
+-- That record, its crate label, and the "<tent> Humvee" it spawned are removed.
+function logistics.dropRedFarps()
+  local removed = {}
+  for name, farp in pairs(CTD.state.farps) do
+    if type(farp) == "table" and not farp.lc
+      and (name:sub(1, #"Red FARP ") == "Red FARP " or (farp.editor and nearRedFarpZone(farp))) then
+      removed[#removed + 1] = name
+    end
+  end
+  table.sort(removed)
+  for _, name in ipairs(removed) do
+    CTD.state.farps[name] = nil
+    if CTD.state.padStock then CTD.state.padStock[name] = nil end
+    if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(name .. " Humvee") end
+    if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("farp-stock-" .. name) end
+    util.log("%s is a red FARP piece, not a blue FARP", name)
+  end
+  return removed
+end
+
 -- A pad or tent with no CTD_FARP_ zone still holds crate stock. It is already in the mission, so it is not rebuilt.
 function logistics.discoverEditorPads()
   local removed = logistics.removedPieces or {}
@@ -245,7 +283,9 @@ function logistics.discoverEditorPads()
   if not CTD.dcs.staticObjects then return end
   local tents = {}
   for _, static in ipairs(CTD.dcs.staticObjects()) do
-    if logistics.isTent(static) and not removed[static.name or ""] then tents[#tents + 1] = static end
+    if logistics.isTent(static) and not removed[static.name or ""] and not logistics.isRedFarpPiece(static) then
+      tents[#tents + 1] = static
+    end
   end
   table.sort(tents, function(a, b) return (a.name or "") < (b.name or "") end)
   for _, tent in ipairs(tents) do
@@ -1885,6 +1925,7 @@ function logistics.start()
   logistics.discoverPlaced()
   logistics.dropDeletedFarps()
   logistics.dropStackedFarps()
+  logistics.dropRedFarps()
   logistics.discoverEditorPads()
   logistics.dropGhostEditorFarps()
   logistics.dropOrphanHumvees()

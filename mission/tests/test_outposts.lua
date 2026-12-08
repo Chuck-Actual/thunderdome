@@ -170,6 +170,31 @@ T.test("a second launch does not roll a new roadblock", function()
   T.eq(#plan.spawn, #first, "the hook puts the same vehicles back")
 end)
 
+T.test("raising roadblockRoll rolls every roadblock again, including a cleared one", function()
+  local w = T.fresh()
+  w.zones = {
+    { name = "CTD_FARP_Paphos", point = { x = 0, y = 0 }, radius = 250 },
+    { name = "CTD_ROADBLOCK_Petra", point = { x = 8000, y = 0 }, radius = 200 },
+    { name = "CTD_ROADBLOCK_Kato", point = { x = 12000, y = 0 }, radius = 200 },
+  }
+  w.groups["Roadblock Petra 1#900"] = { template = "CTD_TPL_RED_ARMOR", alias = "Roadblock Petra 1", pos = { x = 8000, y = 0 }, alive = 1, side = "red", kind = "ground" }
+  CTD.state.roadblocks = {
+    CTD_ROADBLOCK_Petra = { seeded = true, persistent = true, roll = CTD.config.outpost.roadblockRoll - 1 },
+    CTD_ROADBLOCK_Kato = { seeded = true, persistent = true, cleared = true },
+  }
+  CTD.outposts.seedRoadblocks()
+  T.eq(w.groups["Roadblock Petra 1#900"].alive, 0)
+  local petra, kato = 0, 0
+  for _, g in pairs(w.groups) do
+    if g.alive > 0 and g.alias:find("Roadblock Petra", 1, true) then petra = petra + 1 end
+    if g.alive > 0 and g.alias:find("Roadblock Kato", 1, true) then kato = kato + 1 end
+  end
+  T.ok(petra >= 4 and petra <= 12, "petra " .. petra)
+  T.ok(kato >= 4 and kato <= 12, "kato " .. kato)
+  T.eq(CTD.state.roadblocks.CTD_ROADBLOCK_Kato.roll, CTD.config.outpost.roadblockRoll)
+  T.eq(CTD.state.roadblocks.CTD_ROADBLOCK_Kato.cleared, nil)
+end)
+
 T.test("replacing an outpost keeps the road outpost on the map and does not start the clock", function()
   local w = T.fresh()
   w.zones = { { name = "CTD_OUTPOST_1", point = { x = 0, y = 0 }, radius = 3000 } }

@@ -298,6 +298,97 @@ T.test("the Mi-26 starts hot on the pad and the route climbs 1000 ft above the g
   world, Group, country, land, coalition = nil, nil, nil, nil, nil
 end)
 
+T.test("the Mi-26 flies at full speed and slows only for the last 2 km", function()
+  T.fresh()
+  local saved = CTD.dcs
+  world = { event = setmetatable({}, { __index = function() return 0 end }) }
+  local captured
+  Group = { Category = { HELICOPTER = 1 }, getByName = function() return nil end }
+  country = { id = { RUSSIA = 0 } }
+  land = { getHeight = function() return 80 end }
+  coalition = { addGroup = function(_, _, data) captured = data return {} end }
+  dofile("src/ctd/dcs.lua")
+  CTD.dcs.spawnHeloHot("CTD_TPL_RED_MI26", { x = 0, y = 0 }, { x = 20000, y = 0 }, "Mi-26 1")
+  local pts = captured.route.points
+  T.eq(#pts, 4)
+  T.eq(pts[2].speed, CTD.config.factory.repairSpeed)
+  T.eq(pts[3].speed, CTD.config.factory.repairSpeed)
+  T.eq(pts[3].x, 18000)
+  T.eq(pts[4].speed, CTD.config.factory.repairApproachSpeed)
+  T.ok(CTD.config.factory.repairSpeed >= 75, "full speed")
+  CTD.dcs = saved
+  world, Group, country, land, coalition = nil, nil, nil, nil, nil
+end)
+
+T.test("a red airfield closer than any red FARP launches the Mi-26", function()
+  local w = setup()
+  w.airbases = {
+    { name = "Abu al-Duhur", point = { x = 3000, y = 0 }, kind = "airdrome", coalition = "red", logistics = true },
+    { name = "Blue Field", point = { x = 500, y = 0 }, kind = "airdrome", coalition = "blue", logistics = true },
+    { name = "Red Helipad", point = { x = 800, y = 0 }, kind = "helipad", coalition = "red", logistics = false },
+  }
+  destroyFactory(w)
+  local halos = groupsWithAlias(w, "Mi-26")
+  T.eq(#halos, 1)
+  T.eq(w.groups[halos[1]].pos.x, 3000)
+  T.ok(w.anyMessage("Abu al%-Duhur"))
+end)
+
+T.test("a red FARP closer than the red airfield launches the Mi-26", function()
+  local w = setup()
+  w.airbases = { { name = "Far Field", point = { x = 50000, y = 0 }, kind = "airdrome", coalition = "red", logistics = true } }
+  destroyFactory(w)
+  T.eq(w.groups[groupsWithAlias(w, "Mi-26")[1]].pos.x, -10000)
+end)
+
+T.test("a rebuilt factory gets fresh defenders up to the zone maximum", function()
+  local w = setup()
+  for i = 1, 5 do
+    w.groups["Red factory IDLIB #" .. i .. "#00" .. i] = { template = "CTD_TPL_RED_ARMOR", alias = "Red factory IDLIB #" .. i, pos = { x = 100, y = i * 10 }, alive = 1, side = "red", kind = "ground" }
+  end
+  destroyFactory(w)
+  local halo = w.groups[groupsWithAlias(w, "Mi-26")[1]]
+  halo.pos = { x = 100, y = 0 }
+  halo.landed = true
+  w.advance(CTD.config.factory.repairGroundSeconds + 40)
+  T.eq(CTD.factories.status(CTD.factories.list[1]), "active")
+  local fresh, inZone = 0, 0
+  for name, g in pairs(w.groups) do
+    if g.alive > 0 and g.side == "red" and CTD.util.distance(g.pos, { x = 0, y = 0 }) <= 300 and g.kind ~= "halo" then
+      inZone = inZone + 1
+    end
+    if g.alive > 0 and g.alias:find("Red factory IDLIB #1", 1, true) and name:find("#10", 1, true) then fresh = fresh + 1 end
+  end
+  T.ok(inZone <= CTD.config.factory.seedVehicles, "in zone " .. inZone)
+  T.ok(inZone >= CTD.config.factory.seedVehicles - 1, "topped up " .. inZone)
+  T.ok(fresh > 0, "new defenders")
+  T.ok(w.anyMessage("fresh defenders"))
+end)
+
+T.test("a factory that already holds the maximum gets no extra defenders when rebuilt", function()
+  local w = setup()
+  for i = 1, CTD.config.factory.seedVehicles do
+    w.groups["Red factory IDLIB #" .. i .. "#0" .. i] = { template = "CTD_TPL_RED_ARMOR", alias = "Red factory IDLIB #" .. i, pos = { x = 100, y = i }, alive = 1, side = "red", kind = "ground" }
+  end
+  T.eq(CTD.factories.topUp(CTD.factories.list[1]), 0)
+end)
+
+T.test("a red FARP tent is never a blue FARP", function()
+  local w = setup()
+  T.eq(CTD.logistics.isRedFarpPiece({ name = "Red FARP 1 Tent", side = "red" }), true)
+  T.eq(CTD.logistics.isRedFarpPiece({ name = "FARP Pinto Tent", side = "blue" }), false)
+  w.statics["Red FARP ABU Tent"] = { side = "red", point = { x = -10070, y = 0 }, alive = true, typeName = "FARP Tent" }
+  CTD.state.farps["Red FARP ABU Tent"] = { name = "Red FARP ABU Tent", x = -10070, y = 0, editor = true, label = "FARP LONGBOW", crates = 10 }
+  w.groups["Red FARP ABU Tent Humvee"] = { template = "Hummer", alias = "Red FARP ABU Tent Humvee", pos = { x = -10000, y = 0 }, alive = 1, side = "blue", kind = "ground" }
+  CTD.logistics.dropRedFarps()
+  CTD.logistics.discoverEditorPads()
+  T.eq(CTD.state.farps["Red FARP ABU Tent"], nil)
+  T.eq(w.groups["Red FARP ABU Tent Humvee"].alive, 0)
+  for _, farp in pairs(CTD.state.farps) do
+    T.ok(CTD.util.distance(farp, { x = -10000, y = 0 }) > 300, "no blue FARP at the red pad: " .. tostring(farp.name))
+  end
+end)
+
 T.test("no Mi-26 is on a red FARP until a factory is destroyed", function()
   local w = setup()
   T.eq(#groupsWithAlias(w, "Mi-26"), 0)
@@ -312,7 +403,7 @@ T.test("a Mi-26 that dies in the first seconds is replaced, and a later death gi
   w.advance(2)
   T.eq(CTD.factories.status(CTD.factories.list[1]), "destroyed")
   T.eq(#groupsWithAlias(w, "Mi-26"), 1)
-  T.ok(w.lastMessage():find("crashed on spawn"))
+  T.ok(w.anyMessage("crashed on spawn"))
   local again = groupsWithAlias(w, "Mi-26")
   CTD.factories.list[1].repairLaunchedAt = -100
   w.groups[again[1]].alive = 0
@@ -454,8 +545,8 @@ T.test("a destroyed factory rolls back to a live hall and the outpost column sta
   w.groups["Red factory 1 #1"] = { template = "CTD_TPL_RED_ARMOR", alias = "Red factory 1 #1", pos = { x = 200, y = 0 }, alive = 1, side = "red", kind = "ground" }
   w.groups["Column 1#001"] = { template = "CTD_TPL_RED_ARMOR", alias = "Column 1", pos = { x = 4000, y = 0 }, alive = 1, side = "red", kind = "ground" }
   w.groups["Red outpost 1"] = { template = "outpost", alias = "Red outpost 1", pos = { x = 8000, y = 0 }, alive = 1, side = "red", kind = "ground" }
-  CTD.state.factories.CTD_FACTORY_1 = { status = "destroyed", seeded = true, layout = 10, hallSeen = true }
-  CTD.state.outposts.CTD_OUTPOST_1 = { status = "intact", seeded = true, built = true, layout = 10, columnSent = true }
+  CTD.state.factories.CTD_FACTORY_1 = { status = "destroyed", seeded = true, layout = CTD.config.factory.layout, hallSeen = true }
+  CTD.state.outposts.CTD_OUTPOST_1 = { status = "intact", seeded = true, built = true, layout = CTD.config.factory.layout, columnSent = true }
   CTD.outposts.start()
   CTD.factories.start()
   T.eq(CTD.factories.status(CTD.factories.list[1]), "active")

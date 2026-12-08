@@ -721,6 +721,9 @@ end
 local HELO_AGL = 304.8 -- 1000 ft above the ground, not above the sea
 local HELO_CRUISE = 60
 local HELO_FINAL = 25
+-- Mi-26 top speed is about 295 km/h (82 m/s, 159 kt).
+local HELO_FULL = 80
+local HELO_APPROACH = 35
 
 -- The highest ground within radius. A single sample in a valley is how an aircraft ends up in the next hill.
 local function highGround(center, radius)
@@ -945,12 +948,21 @@ function dcs.spawnHeloHot(template, pad, dest, alias)
     formation_template = "",
     task = { id = "ComboTask", params = { tasks = {} } },
   }
+  -- A waypoint's speed is the speed flown to reach it. Full speed to 2 km short, then slow for the landing.
+  local fcfg = CTD.config.factory or {}
+  local full = fcfg.repairSpeed or HELO_FULL
+  local approach = fcfg.repairApproachSpeed or HELO_APPROACH
+  local slowFrom = fcfg.repairSlowdownMeters or 2000
   local points = { depart }
   if dist > 2500 then
     local t = 1500 / dist
-    points[#points + 1] = leg({ x = fromV.x + dx * t, y = fromV.y + dy * t }, HELO_CRUISE)
+    points[#points + 1] = leg({ x = fromV.x + dx * t, y = fromV.y + dy * t }, full)
   end
-  points[#points + 1] = leg(toV, HELO_FINAL)
+  if dist > 1500 + slowFrom + 500 then
+    local t = (dist - slowFrom) / dist
+    points[#points + 1] = leg({ x = fromV.x + dx * t, y = fromV.y + dy * t }, full)
+  end
+  points[#points + 1] = leg(toV, approach)
   local name = freshGroupName(alias)
   local groupData = {
     name = name,
@@ -1033,7 +1045,15 @@ function dcs.spawnRedFarp(site)
   local utility = CTD.config.redFarp and CTD.config.redFarp.utility or "UAZ-469"
   for _, piece in ipairs((CTD.config.farp and CTD.config.farp.services) or {}) do
     local spot = util.offset(origin, math.rad(piece.bearing or 0), piece.dist or 40)
-    local objectName = site.name .. " " .. piece.label
+    -- "<name> Humvee" is a blue service vehicle to logistics. The red one is the Truck.
+    local objectName = site.name .. " " .. (piece.kind == "vehicle" and "Truck" or piece.label)
+    if piece.kind == "vehicle" and dcs.destroyGroup then
+      for _, stale in ipairs({ site.name .. " Humvee", site.name .. " Tent Humvee" }) do
+        if (dcs.unitExists and dcs.unitExists(stale)) or (dcs.groupAliveCount and dcs.groupAliveCount(stale) > 0) then
+          dcs.destroyGroup(stale)
+        end
+      end
+    end
     if missing(objectName) then
       if piece.kind == "vehicle" then
         if dcs.spawnGround then dcs.spawnGround(objectName, utility, spot, "red", piece.heading or 90) end

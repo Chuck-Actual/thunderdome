@@ -333,8 +333,10 @@ CTD.config = {
     reinforceInterval = 240,
     reinforceIntervalDamaged = 900,
     maxConvoysPerFactory = 2,
-    -- Six statute miles toward the nearest FARP. Ten minutes past the factory was in the sea.
-    repairInboundMeters = 6 * 1609.344,
+    -- m/s. 80 is the Mi-26 at full speed (155 kt). It slows to 35 (68 kt) for the last 2 km.
+    repairSpeed = 80,
+    repairApproachSpeed = 35,
+    repairSlowdownMeters = 2000,
     repairGroundSeconds = 120,
     repairLandingRadius = 400,
     captureRadius = 500,
@@ -346,10 +348,10 @@ CTD.config = {
     seedKeepout = 80,
     -- Mission Editor: Structures, Shelter. The type id is Shelter. Do not pass a separate shape.
     hallType = "Shelter",
-    -- 10 rolls the garrisons again so the one-column flag starts clean. Columns stay in the save after that.
-    layout = 10,
-    -- 15 puts the factory hall and its vehicles back once. Outposts stay on layout and keep their columns.
-    fill = 15,
+    -- 11 rolls every outpost garrison again and clears its column, so each outpost can send one again.
+    layout = 11,
+    -- 16 puts every factory hall and a full garrison back once.
+    fill = 16,
     seedTorMin = 2,
     seedTorMax = 4,
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.
@@ -375,6 +377,8 @@ CTD.config = {
     structureType = "outpost",
     roadblockMin = 4,
     roadblockMax = 12,
+    -- Raise this to roll every CTD_ROADBLOCK_ zone again on the next launch, including a cleared one.
+    roadblockRoll = 1,
     -- Armor, soft vehicles, and AAA guns. No Strela and no Tor on a roadblock.
     roadblockTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
     -- The relief column is vehicles only. Infantry stay with the garrison.
@@ -1515,6 +1519,9 @@ end
 local HELO_AGL = 304.8 -- 1000 ft above the ground, not above the sea
 local HELO_CRUISE = 60
 local HELO_FINAL = 25
+-- Mi-26 top speed is about 295 km/h (82 m/s, 159 kt).
+local HELO_FULL = 80
+local HELO_APPROACH = 35
 
 -- The highest ground within radius. A single sample in a valley is how an aircraft ends up in the next hill.
 local function highGround(center, radius)
@@ -1739,12 +1746,21 @@ function dcs.spawnHeloHot(template, pad, dest, alias)
     formation_template = "",
     task = { id = "ComboTask", params = { tasks = {} } },
   }
+  -- A waypoint's speed is the speed flown to reach it. Full speed to 2 km short, then slow for the landing.
+  local fcfg = CTD.config.factory or {}
+  local full = fcfg.repairSpeed or HELO_FULL
+  local approach = fcfg.repairApproachSpeed or HELO_APPROACH
+  local slowFrom = fcfg.repairSlowdownMeters or 2000
   local points = { depart }
   if dist > 2500 then
     local t = 1500 / dist
-    points[#points + 1] = leg({ x = fromV.x + dx * t, y = fromV.y + dy * t }, HELO_CRUISE)
+    points[#points + 1] = leg({ x = fromV.x + dx * t, y = fromV.y + dy * t }, full)
   end
-  points[#points + 1] = leg(toV, HELO_FINAL)
+  if dist > 1500 + slowFrom + 500 then
+    local t = (dist - slowFrom) / dist
+    points[#points + 1] = leg({ x = fromV.x + dx * t, y = fromV.y + dy * t }, full)
+  end
+  points[#points + 1] = leg(toV, approach)
   local name = freshGroupName(alias)
   local groupData = {
     name = name,
@@ -1827,7 +1843,15 @@ function dcs.spawnRedFarp(site)
   local utility = CTD.config.redFarp and CTD.config.redFarp.utility or "UAZ-469"
   for _, piece in ipairs((CTD.config.farp and CTD.config.farp.services) or {}) do
     local spot = util.offset(origin, math.rad(piece.bearing or 0), piece.dist or 40)
-    local objectName = site.name .. " " .. piece.label
+    -- "<name> Humvee" is a blue service vehicle to logistics. The red one is the Truck.
+    local objectName = site.name .. " " .. (piece.kind == "vehicle" and "Truck" or piece.label)
+    if piece.kind == "vehicle" and dcs.destroyGroup then
+      for _, stale in ipairs({ site.name .. " Humvee", site.name .. " Tent Humvee" }) do
+        if (dcs.unitExists and dcs.unitExists(stale)) or (dcs.groupAliveCount and dcs.groupAliveCount(stale) > 0) then
+          dcs.destroyGroup(stale)
+        end
+      end
+    end
     if missing(objectName) then
       if piece.kind == "vehicle" then
         if dcs.spawnGround then dcs.spawnGround(objectName, utility, spot, "red", piece.heading or 90) end
@@ -3318,6 +3342,44 @@ local function registerEditorSite(name, point, index)
   })
 end
 
+-- A CTD_REDFARP site is the Mi-26 base. Its tent is red and is never a blue FARP with a bank name and crates.
+function logistics.isRedFarpPiece(static)
+  if type(static) ~= "table" then return false end
+  if static.side == "red" then return true end
+  local name = static.name or ""
+  return name:sub(1, #"Red FARP ") == "Red FARP "
+end
+
+local function nearRedFarpZone(point)
+  local prefix = CTD.config.prefixes and CTD.config.prefixes.redFarp
+  if not prefix or not point or not CTD.dcs.zonesWithPrefix then return false end
+  for _, zone in ipairs(CTD.dcs.zonesWithPrefix(prefix)) do
+    if util.distance(zone.point, point) <= math.max(200, zone.radius or 0) then return true end
+  end
+  return false
+end
+
+-- A red FARP tent was once registered as a blue FARP (FARP LONGBOW and FARP DAGGER, 2026-12-07).
+-- That record, its crate label, and the "<tent> Humvee" it spawned are removed.
+function logistics.dropRedFarps()
+  local removed = {}
+  for name, farp in pairs(CTD.state.farps) do
+    if type(farp) == "table" and not farp.lc
+      and (name:sub(1, #"Red FARP ") == "Red FARP " or (farp.editor and nearRedFarpZone(farp))) then
+      removed[#removed + 1] = name
+    end
+  end
+  table.sort(removed)
+  for _, name in ipairs(removed) do
+    CTD.state.farps[name] = nil
+    if CTD.state.padStock then CTD.state.padStock[name] = nil end
+    if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(name .. " Humvee") end
+    if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("farp-stock-" .. name) end
+    util.log("%s is a red FARP piece, not a blue FARP", name)
+  end
+  return removed
+end
+
 -- A pad or tent with no CTD_FARP_ zone still holds crate stock. It is already in the mission, so it is not rebuilt.
 function logistics.discoverEditorPads()
   local removed = logistics.removedPieces or {}
@@ -3329,7 +3391,9 @@ function logistics.discoverEditorPads()
   if not CTD.dcs.staticObjects then return end
   local tents = {}
   for _, static in ipairs(CTD.dcs.staticObjects()) do
-    if logistics.isTent(static) and not removed[static.name or ""] then tents[#tents + 1] = static end
+    if logistics.isTent(static) and not removed[static.name or ""] and not logistics.isRedFarpPiece(static) then
+      tents[#tents + 1] = static
+    end
   end
   table.sort(tents, function(a, b) return (a.name or "") < (b.name or "") end)
   for _, tent in ipairs(tents) do
@@ -4969,6 +5033,7 @@ function logistics.start()
   logistics.discoverPlaced()
   logistics.dropDeletedFarps()
   logistics.dropStackedFarps()
+  logistics.dropRedFarps()
   logistics.discoverEditorPads()
   logistics.dropGhostEditorFarps()
   logistics.dropOrphanHumvees()
@@ -5499,6 +5564,20 @@ function outposts.seedRoadblocks()
     local label = zone.name:sub(#prefix + 1)
     local rb = { name = zone.name, point = zone.point, radius = zone.radius or 0, groups = {} }
     local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix("Roadblock " .. label .. " ") or {}
+    local roll = cfg().roadblockRoll or 0
+    if (st.roll or 0) ~= roll then
+      for _, name in ipairs(existing) do
+        outposts.suppress(name)
+        if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(name) end
+        if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("rb-unit-" .. name) end
+      end
+      existing = {}
+      st.cleared = nil
+      st.persistent = nil
+      st.seeded = nil
+      st.roll = roll
+      util.log("roadblock %s rerolled", label)
+    end
     -- The first roll is the block. After that the hook's unit snapshot is the list, including which vehicles are gone.
     if st.cleared or st.persistent or #existing > 0 then
       st.persistent = true
@@ -6169,7 +6248,7 @@ function factories.markDestroyed(f)
   f.color = nil
   factories.drawZone(f)
   CTD.dcs.message("all", string.format(
-    "Factory %s destroyed. REDFOR Mi-26 is starting up at the nearest red FARP and taking off for the factory. Two minutes on the ground rebuilds it. If the Mi-26 goes down, the factory is blue. Four blue ground units inside the circle capture it.",
+    "Factory %s destroyed. REDFOR Mi-26 is starting up at the nearest red FARP or red airfield and taking off for the factory. Two minutes on the ground rebuilds it. If the Mi-26 goes down, the factory is blue. Four blue ground units inside the circle capture it.",
     factories.grid(f)), 20)
   CTD.dcs.notify("factory_destroyed", { factory = f.label })
   factories.launchRepair(f)
@@ -6186,7 +6265,8 @@ function factories.repair(f)
   f.groundSince = nil
   f.flashMinute = nil
   if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("factory-" .. f.name) end
-  CTD.dcs.message("all", string.format("REDFOR Mi-26 rebuilt factory %s. The buildings are back.", factories.grid(f)), 15)
+  local added = factories.topUp and factories.topUp(f) or 0
+  CTD.dcs.message("all", string.format("REDFOR Mi-26 rebuilt factory %s. The buildings are back with %d fresh defenders.", factories.grid(f), added), 15)
 end
 
 -- The circle is whatever radius the editor zone was drawn. A smaller zone is a smaller capture circle.
@@ -6236,18 +6316,44 @@ function factories.nearestRedFarp(f)
   return CTD.dcs.nearestZone(prefix, f.point)
 end
 
+-- The closer of the nearest CTD_REDFARP zone and the nearest red airfield. Helipads are not airfields.
+function factories.repairBase(f)
+  if not f or not f.point then return nil end
+  local best, bestDist
+  local pad = factories.nearestRedFarp(f)
+  if pad and pad.point then
+    best = { point = pad.point, name = "Red FARP " .. factories.redFarpLabel(pad.name), kind = "farp" }
+    bestDist = util.distance(pad.point, f.point)
+  end
+  if CTD.dcs.airbases then
+    local ok, list = pcall(CTD.dcs.airbases)
+    for _, ab in ipairs(ok and type(list) == "table" and list or {}) do
+      if ab.coalition == "red" and ab.kind == "airdrome" and ab.logistics ~= false and ab.point then
+        local d = util.distance(ab.point, f.point)
+        if not bestDist or d < bestDist then
+          best, bestDist = { point = ab.point, name = ab.name, kind = "airfield" }, d
+        end
+      end
+    end
+  end
+  return best
+end
+
 function factories.launchRepair(f)
   if f.repairFlight or factories.status(f) ~= "destroyed" then return end
-  local pad = factories.nearestRedFarp(f)
-  if not pad or not pad.point then
+  local base = factories.repairBase(f)
+  if not base then
     if not f.noFarpWarned then
       f.noFarpWarned = true
-      CTD.dcs.message("all", string.format("Factory %s destroyed. No red FARP is on the map, so no Mi-26 is coming.", factories.grid(f)), 20)
+      CTD.dcs.message("all", string.format("Factory %s destroyed. No red FARP or red airfield is on the map, so no Mi-26 is coming.", factories.grid(f)), 20)
     end
     return
   end
   if not CTD.dcs.spawnHeloHot then return end
-  f.repairFlight = CTD.dcs.spawnHeloHot(CTD.config.templates.repairHelo, pad.point, f.point, "Mi-26 " .. f.label)
+  f.repairFlight = CTD.dcs.spawnHeloHot(CTD.config.templates.repairHelo, base.point, f.point, "Mi-26 " .. f.label)
+  if f.repairFlight then
+    CTD.dcs.message("all", string.format("REDFOR Mi-26 lifting off from %s for factory %s.", base.name, factories.grid(f)), 15)
+  end
   if not f.repairFlight then return end
   f.repairLaunchedAt = CTD.dcs.now()
   f.groundSince = nil
@@ -6412,12 +6518,68 @@ local function clusterPoints(center, reach, n, keepout)
   return points
 end
 
+-- The full factory mix for n vehicles: roadblock types, two Strelas, and two to four Tors, shuffled.
+function factories.garrisonBag(n)
+  local pool = CTD.config.outpost and CTD.config.outpost.roadblockTemplates or {}
+  local tors = math.random(cfg().seedTorMin or 2, cfg().seedTorMax or 4)
+  local body = n - tors - 2
+  if body < 0 then body = 0 end
+  local bag = util.mixTemplates(pool, body)
+  local sam = cfg().seedSam or "CTD_TPL_RED_SAM"
+  local tor = cfg().seedTor or "CTD_TPL_RED_TOR"
+  bag[#bag + 1] = sam
+  bag[#bag + 1] = sam
+  for _ = 1, tors do bag[#bag + 1] = tor end
+  return util.spreadCopies(bag)
+end
+
+local function placeGarrison(f, templates, firstIndex)
+  local reach = cfg().seedRadius or 600
+  local keepout = cfg().seedKeepout or 80
+  local facing = facingDegrees(f.point)
+  local spread = reach
+  if f.radius and f.radius > 0 then spread = math.min(reach, f.radius) end
+  local keep = keepout
+  if spread < keepout * 2 then keep = math.max(15, spread * 0.2) end
+  local spots = clusterPoints(f.point, spread, #templates, keep)
+  local placed = { util.toVec2(f.point) }
+  local spawned = 0
+  for i, template in ipairs(templates) do
+    local spot = spots[i]
+    if spot and CTD.dcs.inWater and CTD.dcs.inWater(spot) then
+      spot = factories.drySpot(spot, f.point, f.point, placed)
+    elseif spot then
+      placed[#placed + 1] = util.toVec2(spot)
+    end
+    if spot then
+      local name = CTD.dcs.spawnGroup(template, spot, string.format("Red factory %s #%d", f.label, firstIndex + i - 1), facing)
+      if name then spawned = spawned + 1 end
+    end
+  end
+  return spawned
+end
+
+-- A rebuilt factory gets new defenders up to seedVehicles, counting every red ground unit still in the zone.
+function factories.topUp(f)
+  if not CTD.dcs.spawnGroup or not f or not f.point then return 0 end
+  local n = cfg().seedVehicles or 16
+  local present = CTD.dcs.groundUnitsInRadius and #CTD.dcs.groundUnitsInRadius("red", f.point, factories.zoneRadius(f)) or 0
+  local need = n - present
+  if need <= 0 then return 0 end
+  local bag = factories.garrisonBag(n)
+  local templates = {}
+  for i = 1, need do templates[i] = bag[i] end
+  local st = factoryState(f.name)
+  st.rebuilds = (st.rebuilds or 0) + 1
+  local added = placeGarrison(f, templates, st.rebuilds * 100 + 1)
+  util.log("factory %s rebuilt with %d new vehicles, %d were still there", f.label, added, present)
+  return added
+end
+
 function factories.seed()
   local pool = CTD.config.outpost and CTD.config.outpost.roadblockTemplates
   if not pool or #pool == 0 or not CTD.dcs.spawnStatic or not CTD.dcs.spawnGroup then return end
   local n = cfg().seedVehicles or 16
-  local reach = cfg().seedRadius or 600
-  local keepout = cfg().seedKeepout or 80
   for _, f in ipairs(factories.list) do
     local st = factoryState(f.name)
     if factories.status(f) == "active" and (st.forceFill or not factories.noteHall(f)) then
@@ -6435,36 +6597,7 @@ function factories.seed()
       st.forceFill = nil
       local spawned = #existing
       if #existing == 0 then
-        local tors = math.random(cfg().seedTorMin or 2, cfg().seedTorMax or 4)
-        local body = n - tors - 2
-        if body < 0 then body = 0 end
-        local bag = util.mixTemplates(pool, body)
-        local sam = cfg().seedSam or "CTD_TPL_RED_SAM"
-        local tor = cfg().seedTor or "CTD_TPL_RED_TOR"
-        bag[#bag + 1] = sam
-        bag[#bag + 1] = sam
-        for _ = 1, tors do bag[#bag + 1] = tor end
-        local templates = util.spreadCopies(bag)
-        local facing = facingDegrees(f.point)
-        local spread = reach
-        if f.radius and f.radius > 0 then spread = math.min(reach, f.radius) end
-        local keep = keepout
-        if spread < keepout * 2 then keep = math.max(15, spread * 0.2) end
-        local spots = clusterPoints(f.point, spread, #templates, keep)
-        local placed = { util.toVec2(f.point) }
-        spawned = 0
-        for i, template in ipairs(templates) do
-          local spot = spots[i]
-          if spot and CTD.dcs.inWater and CTD.dcs.inWater(spot) then
-            spot = factories.drySpot(spot, f.point, f.point, placed)
-          elseif spot then
-            placed[#placed + 1] = util.toVec2(spot)
-          end
-          if spot then
-            local name = CTD.dcs.spawnGroup(template, spot, string.format("Red factory %s #%d", f.label, i), facing)
-            if name then spawned = spawned + 1 end
-          end
-        end
+        spawned = placeGarrison(f, factories.garrisonBag(n), 1)
       end
       local hallName = "Red factory " .. f.label .. " hall"
       if CTD.dcs.destroyStatic then CTD.dcs.destroyStatic(hallName) end

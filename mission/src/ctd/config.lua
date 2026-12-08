@@ -75,10 +75,10 @@ CTD.config = {
     seedKeepout = 80,
     -- Mission Editor: Structures, Shelter. The type id is Shelter. Do not pass a separate shape.
     hallType = "Shelter",
-    -- 13 rolls every outpost garrison again and clears its column, so each outpost can send one again.
-    layout = 13,
-    -- 18 puts every factory hall and a full garrison back once.
-    fill = 18,
+    -- 14 rolls every outpost garrison again and clears its column, so each outpost can send one again.
+    layout = 14,
+    -- 19 puts every factory hall and a full garrison back once.
+    fill = 19,
     seedTorMin = 2,
     seedTorMax = 4,
     -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.
@@ -105,7 +105,7 @@ CTD.config = {
     roadblockMin = 4,
     roadblockMax = 12,
     -- Raise this to roll every CTD_ROADBLOCK_ zone again on the next launch, including a cleared one.
-    roadblockRoll = 3,
+    roadblockRoll = 4,
     -- Armor, soft vehicles, and AAA guns. No Strela and no Tor on a roadblock.
     roadblockTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
     -- The relief column is vehicles only. Infantry stay with the garrison.
@@ -193,13 +193,13 @@ CTD.config = {
     garrisonTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
     utility = "UAZ-469",
     -- Raise this to roll every red FARP garrison again on the next launch.
-    roll = 1,
+    roll = 2,
   },
 
   -- A CTD_REDAIRFIELD zone. Spread over the whole zone, off every paved surface.
   redAirfield = {
     -- Raise this to roll every red airfield garrison again on the next launch.
-    roll = 1,
+    roll = 2,
     min = 6,
     max = 12,
     required = {

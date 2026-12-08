@@ -415,7 +415,7 @@ function factories.markDestroyed(f)
   f.color = nil
   factories.drawZone(f)
   CTD.dcs.message("all", string.format(
-    "Factory %s destroyed. REDFOR Mi-26 is airborne 6 miles out, landing at the factory. Two minutes on the ground rebuilds it. If the Mi-26 goes down, the factory is blue. Four blue ground units inside the circle capture it.",
+    "Factory %s destroyed. REDFOR Mi-26 is starting up at the nearest red FARP and taking off for the factory. Two minutes on the ground rebuilds it. If the Mi-26 goes down, the factory is blue. Four blue ground units inside the circle capture it.",
     factories.grid(f)), 20)
   CTD.dcs.notify("factory_destroyed", { factory = f.label })
   factories.launchRepair(f)
@@ -435,6 +435,7 @@ function factories.repair(f)
   CTD.dcs.message("all", string.format("REDFOR Mi-26 rebuilt factory %s. The buildings are back.", factories.grid(f)), 15)
 end
 
+-- The circle is whatever radius the editor zone was drawn. A smaller zone is a smaller capture circle.
 function factories.zoneRadius(f)
   if f.radius and f.radius > 0 then return f.radius end
   return cfg().captureRadius
@@ -468,24 +469,32 @@ function factories.markCaptured(f, reason)
   CTD.dcs.notify("factory_captured", { factory = f.label })
 end
 
--- Six miles from the factory, back toward the nearest FARP, so the spawn stays over the island.
-function factories.inboundPoint(f)
-  local meters = cfg().repairInboundMeters or (6 * 1609.344)
-  local bearing = math.pi / 2
-  if CTD.dcs.nearestZone and CTD.config.prefixes.farp then
-    local farp = CTD.dcs.nearestZone(CTD.config.prefixes.farp, f.point)
-    if farp and farp.point then
-      local dx, dy = farp.point.x - f.point.x, farp.point.y - f.point.y
-      if dx ~= 0 or dy ~= 0 then bearing = math.atan2(dy, dx) end
-    end
-  end
-  return util.offset(f.point, bearing, meters)
+function factories.redFarpLabel(name)
+  local prefix = (CTD.config.prefixes and CTD.config.prefixes.redFarp) or "CTD_REDFARP"
+  local rest = tostring(name or ""):sub(#prefix + 1):gsub("^[-_]", "")
+  if rest == "" then return tostring(name or "") end
+  return rest
+end
+
+function factories.nearestRedFarp(f)
+  local prefix = CTD.config.prefixes and CTD.config.prefixes.redFarp
+  if not prefix or not CTD.dcs.nearestZone or not f or not f.point then return nil end
+  return CTD.dcs.nearestZone(prefix, f.point)
 end
 
 function factories.launchRepair(f)
   if f.repairFlight or factories.status(f) ~= "destroyed" then return end
-  local from = factories.inboundPoint(f)
-  f.repairFlight = CTD.dcs.spawnHeloLanding(CTD.config.templates.repairHelo, from, f.point, "Mi-26 " .. f.label)
+  local pad = factories.nearestRedFarp(f)
+  if not pad or not pad.point then
+    if not f.noFarpWarned then
+      f.noFarpWarned = true
+      CTD.dcs.message("all", string.format("Factory %s destroyed. No red FARP is on the map, so no Mi-26 is coming.", factories.grid(f)), 20)
+    end
+    return
+  end
+  if not CTD.dcs.spawnHeloHot then return end
+  f.repairFlight = CTD.dcs.spawnHeloHot(CTD.config.templates.repairHelo, pad.point, f.point, "Mi-26 " .. f.label)
+  if not f.repairFlight then return end
   f.repairLaunchedAt = CTD.dcs.now()
   f.groundSince = nil
   f.flashMinute = nil
@@ -683,7 +692,11 @@ function factories.seed()
         for _ = 1, tors do bag[#bag + 1] = tor end
         local templates = util.spreadCopies(bag)
         local facing = facingDegrees(f.point)
-        local spots = clusterPoints(f.point, math.min(reach, math.max(f.radius or reach, keepout + 40)), #templates, keepout)
+        local spread = reach
+        if f.radius and f.radius > 0 then spread = math.min(reach, f.radius) end
+        local keep = keepout
+        if spread < keepout * 2 then keep = math.max(15, spread * 0.2) end
+        local spots = clusterPoints(f.point, spread, #templates, keep)
         local placed = { util.toVec2(f.point) }
         spawned = 0
         for i, template in ipairs(templates) do
@@ -769,6 +782,60 @@ function factories.reroll()
   end
 end
 
+local function ringPoint(center, inner, outer)
+  local reach = math.max(outer, inner + 20)
+  for _ = 1, 24 do
+    local spot = util.randomPointInCircle(center, reach)
+    if util.distance(spot, center) >= inner then return spot end
+  end
+  return util.offset(center, math.random() * 2 * math.pi, inner + 15)
+end
+
+-- The pad, tent, and depots go down with the zone. The Mi-26 is not among them.
+function factories.seedRedFarps()
+  local prefix = CTD.config.prefixes and CTD.config.prefixes.redFarp
+  if not prefix or not CTD.dcs.zonesWithPrefix then return 0 end
+  CTD.state.redFarps = CTD.state.redFarps or {}
+  local spec = CTD.config.redFarp or {}
+  local pool = spec.garrisonTemplates or {}
+  local gun = spec.gunTemplate or "CTD_TPL_RED_AAA"
+  local n = 0
+  for _, zone in ipairs(CTD.dcs.zonesWithPrefix(prefix)) do
+    n = n + 1
+    local label = factories.redFarpLabel(zone.name)
+    local st = CTD.state.redFarps[zone.name] or {}
+    CTD.state.redFarps[zone.name] = st
+    local padName = "Red FARP " .. label
+    if CTD.dcs.spawnRedFarp then CTD.dcs.spawnRedFarp({ name = padName, point = zone.point, label = label }) end
+    local groupPrefix = padName .. " "
+    local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(groupPrefix) or {}
+    if not st.seeded and #existing == 0 and CTD.dcs.spawnOne and #pool > 0 then
+      local guns = math.random(spec.gunsMin or 1, spec.gunsMax or 2)
+      local total = math.random(spec.garrisonMin or 4, spec.garrisonMax or 8)
+      if total < guns then total = guns end
+      local templates = {}
+      for _ = 1, guns do templates[#templates + 1] = gun end
+      for _ = 1, total - guns do templates[#templates + 1] = pool[math.random(#pool)] end
+      local inner = spec.padKeepout or 70
+      local outer = (zone.radius and zone.radius > inner + 30) and (zone.radius * 0.9) or (inner + 90)
+      for i, template in ipairs(templates) do
+        local spot = ringPoint(zone.point, inner, outer)
+        local heading = math.random(0, 359)
+        CTD.dcs.spawnOne(template, spot, string.format("%s %d", padName, i), heading)
+      end
+      st.seeded = true
+    elseif #existing > 0 then
+      st.seeded = true
+    end
+    if CTD.dcs.drawCircle then
+      local radius = (zone.radius and zone.radius > 0) and zone.radius or 150
+      CTD.dcs.drawCircle("redfarp-" .. zone.name, "red", zone.point, radius, { 1, 0.3, 0.2, 1 }, { 1, 0.2, 0.1, 0.12 }, "Red FARP " .. label)
+    end
+  end
+  util.log("red FARPs: %d zones", n)
+  return n
+end
+
 function factories.start()
   if CTD.outposts then CTD.outposts.quiet = true end
   factories.discover()
@@ -776,6 +843,7 @@ function factories.start()
   factories.applySavedState()
   factories.recoverUnbuilt()
   factories.seed()
+  factories.seedRedFarps()
   if CTD.outposts then CTD.outposts.quiet = false end
   for _, f in ipairs(factories.list) do
     if factories.status(f) == "destroyed" then

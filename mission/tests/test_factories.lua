@@ -4,6 +4,7 @@ local function setup()
     { name = "CTD_FACTORY_IDLIB", point = { x = 0, y = 0 }, radius = 300 },
     { name = "CTD_AO_SARAQIB", point = { x = 20000, y = 0 }, radius = 3000 },
     { name = "CTD_AO_ARIHA", point = { x = 0, y = 20000 }, radius = 3000 },
+    { name = "CTD_REDFARP_ABU", point = { x = -10000, y = 0 }, radius = 300 },
     { name = "CTD_REDHELI_ABU", point = { x = -30000, y = 0 }, radius = 300 },
   }
   w.statics.hall1 = { side = "red", point = { x = 50, y = 0 }, alive = true }
@@ -100,12 +101,12 @@ T.test("a Mi-26 six miles out rebuilds the factory after two minutes on the grou
   local circle = w.drawings["factory-CTD_FACTORY_IDLIB"]
   T.eq(circle.radius, 300)
   T.eq(circle.side, "all")
-  T.ok(w.anyMessage("6 miles"))
+  T.ok(w.anyMessage("red FARP"))
   local halos = groupsWithAlias(w, "Mi-26")
   T.eq(#halos, 1)
   local halo = w.groups[halos[1]]
-  local dist = CTD.util.distance(halo.pos, { x = 0, y = 0 })
-  T.ok(dist > 9000 and dist < 11000, "inbound distance " .. dist)
+  T.eq(halo.pos.x, -10000)
+  T.eq(halo.hot, true)
   T.ok(CTD.util.distance(halo.routedTo, { x = 0, y = 0 }) < 1)
   halo.pos = { x = 100, y = 0 }
   halo.landed = true
@@ -267,6 +268,42 @@ T.test("a Mi-26 that appears below the measured ground is placed 1000 ft above t
   world, Group, country, land, coalition = nil, nil, nil, nil, nil
 end)
 
+T.test("the Mi-26 starts hot on the pad and the route climbs 1000 ft above the ground", function()
+  T.fresh()
+  local saved = CTD.dcs
+  world = { event = setmetatable({}, { __index = function() return 0 end }) }
+  local captured
+  Group = { Category = { HELICOPTER = 1 }, getByName = function() return nil end }
+  country = { id = { RUSSIA = 0 } }
+  land = { getHeight = function() return 80 end }
+  coalition = {
+    addGroup = function(_, category, data)
+      captured = { category = category, data = data }
+      return { getName = function() return data.name end }
+    end,
+  }
+  dofile("src/ctd/dcs.lua")
+  local name = CTD.dcs.spawnHeloHot("CTD_TPL_RED_MI26", { x = 500, y = -2000 }, { x = 8000, y = -2000 }, "Mi-26 1")
+  local data = captured.data
+  T.eq(name, data.name)
+  T.eq(captured.category, 1)
+  T.eq(data.units[1].alt, 0)
+  T.eq(data.units[1].speed, 0)
+  T.eq(data.route.points[1].type, "TakeOffGroundHot")
+  T.eq(data.route.points[1].action, "From Ground Area Hot")
+  local last = data.route.points[#data.route.points]
+  T.eq(last.alt_type, "RADIO")
+  T.eq(last.alt, 304.8)
+  CTD.dcs = saved
+  world, Group, country, land, coalition = nil, nil, nil, nil, nil
+end)
+
+T.test("no Mi-26 is on a red FARP until a factory is destroyed", function()
+  local w = setup()
+  T.eq(#groupsWithAlias(w, "Mi-26"), 0)
+  T.ok(w.statics["Red FARP ABU"] ~= nil)
+end)
+
 T.test("a Mi-26 that dies in the first seconds is replaced, and a later death gives the factory to blue", function()
   local w = setup()
   destroyFactory(w)
@@ -283,12 +320,12 @@ T.test("a Mi-26 that dies in the first seconds is replaced, and a later death gi
   T.eq(CTD.factories.status(CTD.factories.list[1]), "captured")
 end)
 
-T.test("the Mi-26 spawns toward the nearest FARP, and a dead Mi-26 gives the factory to blue", function()
+T.test("the Mi-26 spawns on the nearest red FARP, and a dead Mi-26 gives the factory to blue", function()
   local w = setup()
   table.insert(w.zones, { name = "CTD_FARP_WEST", point = { x = -20000, y = 0 }, radius = 200 })
   destroyFactory(w)
   local halos = groupsWithAlias(w, "Mi-26")
-  T.ok(w.groups[halos[1]].pos.x < -8000, "toward the FARP")
+  T.eq(w.groups[halos[1]].pos.x, -10000)
   CTD.factories.list[1].repairLaunchedAt = -100
   w.groups[halos[1]].alive = 0
   w.advance(2)

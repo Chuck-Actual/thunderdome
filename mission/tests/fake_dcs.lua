@@ -152,6 +152,20 @@ function fake.new()
     if n then w.groups[n].routedTo = util.toVec2(to) end
     return n
   end
+  function dcs.spawnHeloHot(template, from, to, alias)
+    local n = spawnAir(template, from, alias, "halo")
+    if n then
+      w.groups[n].routedTo = util.toVec2(to)
+      w.groups[n].hot = true
+      w.groups[n].pos = util.toVec2(from)
+    end
+    return n
+  end
+  function dcs.spawnRedFarp(site)
+    if type(site) ~= "table" or type(site.name) ~= "string" then return nil end
+    w.statics[site.name] = { side = "red", point = util.toVec2(site.point), alive = true, typeName = "FARP" }
+    return site.name
+  end
   function dcs.spawnAttackHelo(template, from, target, alias) return spawnAir(template, from, alias, "havoc") end
   function dcs.spawnInterceptor(template, from, target, alias) return spawnAir(template, from, alias, "fighter") end
 

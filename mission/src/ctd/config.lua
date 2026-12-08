@@ -19,6 +19,8 @@ CTD.config = {
     outpost = "CTD_OUTPOST_",
     roadblock = "CTD_ROADBLOCK_",
     area = "CTD_AO_",
+    -- CTD_REDFARP-1 and CTD_REDFARP_1 both match. The hyphen is the name to draw.
+    redFarp = "CTD_REDFARP",
     redHeliBase = "CTD_REDHELI_",
     redAirBase = "CTD_REDAIR_",
     blueZone = "CTD_BLUEZONE_",
@@ -165,6 +167,18 @@ CTD.config = {
       { kind = "static", label = "Windsock", typeName = "Windsock", shape = "H-Windsock_RW", category = "Fortifications", dist = 50, bearing = 0, heading = 0 },
       { kind = "vehicle", label = "Humvee", typeName = "Hummer", dist = 45, bearing = 270, heading = 90 },
     },
+  },
+
+  -- A CTD_REDFARP zone. Same pad, tent, and depots as a blue FARP. The utility truck is a UAZ, and the country is red.
+  redFarp = {
+    padKeepout = 70,
+    garrisonMin = 4,
+    garrisonMax = 8,
+    gunsMin = 1,
+    gunsMax = 2,
+    gunTemplate = "CTD_TPL_RED_AAA",
+    garrisonTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
+    utility = "UAZ-469",
   },
 
   csar = {

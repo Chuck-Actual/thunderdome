@@ -301,6 +301,8 @@ CTD.config = {
     outpost = "CTD_OUTPOST_",
     roadblock = "CTD_ROADBLOCK_",
     area = "CTD_AO_",
+    -- CTD_REDFARP-1 and CTD_REDFARP_1 both match. The hyphen is the name to draw.
+    redFarp = "CTD_REDFARP",
     redHeliBase = "CTD_REDHELI_",
     redAirBase = "CTD_REDAIR_",
     blueZone = "CTD_BLUEZONE_",
@@ -447,6 +449,18 @@ CTD.config = {
       { kind = "static", label = "Windsock", typeName = "Windsock", shape = "H-Windsock_RW", category = "Fortifications", dist = 50, bearing = 0, heading = 0 },
       { kind = "vehicle", label = "Humvee", typeName = "Hummer", dist = 45, bearing = 270, heading = 90 },
     },
+  },
+
+  -- A CTD_REDFARP zone. Same pad, tent, and depots as a blue FARP. The utility truck is a UAZ, and the country is red.
+  redFarp = {
+    padKeepout = 70,
+    garrisonMin = 4,
+    garrisonMax = 8,
+    gunsMin = 1,
+    gunsMax = 2,
+    gunTemplate = "CTD_TPL_RED_AAA",
+    garrisonTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
+    utility = "UAZ-469",
   },
 
   csar = {
@@ -1097,7 +1111,7 @@ function dcs.spawnStatic(name, typeName, point, headingDeg, shapeName)
 end
 
 -- A red or blue ground object, visible on the map. The road outpost is a unit of type "outpost".
-function dcs.spawnGround(name, typeName, point, side)
+function dcs.spawnGround(name, typeName, point, side, headingDeg)
   if type(name) ~= "string" or name == "" or not coalition or not coalition.addGroup then return nil end
   if dcs.unitExists(name) then return name end
   if dcs.groupAliveCount and dcs.groupAliveCount(name) > 0 then return name end
@@ -1119,7 +1133,7 @@ function dcs.spawnGround(name, typeName, point, side)
         skill = "Average",
         x = vec.x,
         y = vec.y,
-        heading = 0,
+        heading = math.rad(headingDeg or 0),
         playerCanDrive = false,
         transportable = { randomTransportable = false },
       },
@@ -1695,6 +1709,134 @@ function dcs.spawnHeloLanding(template, from, to, alias)
   end
   util.log("%s spawn x=%.0f z=%.0f ground=%.0f agl=%.0f type=%s alt_type=%s", name, fromV.x, fromV.y, spawnAlt.ground, groupData.units[1].alt, info.type, groupData.units[1].alt_type)
   return name
+end
+
+-- The Mi-26 sits on the red FARP pad with the engines running and lifts off toward the factory.
+-- Nothing is spawned here until a factory is destroyed. The cruise after takeoff is 1000 ft above the ground.
+function dcs.spawnHeloHot(template, pad, dest, alias)
+  if not coalition or not coalition.addGroup or not Group or not Group.Category then return nil end
+  local fromV, toV = util.toVec2(pad), util.toVec2(dest)
+  local info = heloTemplate(template)
+  local dx, dy = toV.x - fromV.x, toV.y - fromV.y
+  local dist = math.sqrt(dx * dx + dy * dy)
+  local heading = math.atan2(dx, dy)
+  if heading < 0 then heading = heading + 2 * math.pi end
+  local function leg(p, speed)
+    local alt = dcs.altitudeAboveGround(p, HELO_AGL)
+    return airPoint(p, alt.agl, alt.alt_type, speed)
+  end
+  local depart = {
+    type = "TakeOffGroundHot",
+    action = "From Ground Area Hot",
+    x = fromV.x,
+    y = fromV.y,
+    alt = 0,
+    alt_type = "RADIO",
+    speed = 0,
+    speed_locked = true,
+    ETA = 0,
+    ETA_locked = true,
+    formation_template = "",
+    task = { id = "ComboTask", params = { tasks = {} } },
+  }
+  local points = { depart }
+  if dist > 2500 then
+    local t = 1500 / dist
+    points[#points + 1] = leg({ x = fromV.x + dx * t, y = fromV.y + dy * t }, HELO_CRUISE)
+  end
+  points[#points + 1] = leg(toV, HELO_FINAL)
+  local name = freshGroupName(alias)
+  local groupData = {
+    name = name,
+    task = "Transport",
+    tasks = {},
+    uncontrolled = false,
+    lateActivation = false,
+    visible = false,
+    hidden = false,
+    communication = true,
+    start_time = 0,
+    modulation = 0,
+    frequency = 251,
+    x = fromV.x,
+    y = fromV.y,
+    route = { points = points },
+    units = {
+      {
+        name = name .. "-01",
+        type = info.type,
+        skill = info.skill,
+        x = fromV.x,
+        y = fromV.y,
+        alt = 0,
+        alt_type = "RADIO",
+        speed = 0,
+        heading = heading,
+        psi = -heading,
+        livery_id = info.livery,
+        onboard_num = info.onboard,
+        callsign = info.callsign,
+        payload = info.payload,
+      },
+    },
+  }
+  local ok, g = pcall(coalition.addGroup, info.country, Group.Category.HELICOPTER, groupData)
+  if not ok then
+    util.log("%s hot spawn failed: %s", name, tostring(g))
+    return nil
+  end
+  if not g and Group.getByName then
+    local okG, found = pcall(Group.getByName, name)
+    g = okG and found or nil
+  end
+  if not g then
+    util.log("%s did not appear", name)
+    return nil
+  end
+  util.log("%s hot pad x=%.0f z=%.0f heading toward factory", name, fromV.x, fromV.y)
+  return name
+end
+
+-- The blue FARP layout, placed for red. The pad is the zone center. The truck is a UAZ.
+function dcs.spawnRedFarp(site)
+  if type(site) ~= "table" or not site.point or type(site.name) ~= "string" or site.name == "" then return nil end
+  local origin = util.toVec2(site.point)
+  local function missing(name)
+    if dcs.objectExists and dcs.objectExists(name) then return false end
+    if dcs.isStaticAlive and dcs.isStaticAlive(name) then return false end
+    if dcs.unitExists and dcs.unitExists(name) then return false end
+    return true
+  end
+  if missing(site.name) then
+    local countryId = country and country.id and country.id.RUSSIA or 0
+    local data = {
+      name = site.name,
+      type = "FARP",
+      category = "Heliports",
+      shape_name = "FARPS",
+      x = origin.x,
+      y = origin.y,
+      heading = 0,
+      dead = false,
+    }
+    if coalition and coalition.addStaticObject then
+      local ok, err = pcall(coalition.addStaticObject, countryId, data)
+      if not ok then util.log("red FARP pad %s failed: %s", site.name, tostring(err)) end
+    end
+  end
+  local utility = CTD.config.redFarp and CTD.config.redFarp.utility or "UAZ-469"
+  for _, piece in ipairs((CTD.config.farp and CTD.config.farp.services) or {}) do
+    local spot = util.offset(origin, math.rad(piece.bearing or 0), piece.dist or 40)
+    local objectName = site.name .. " " .. piece.label
+    if missing(objectName) then
+      if piece.kind == "vehicle" then
+        if dcs.spawnGround then dcs.spawnGround(objectName, utility, spot, "red", piece.heading or 90) end
+      elseif dcs.spawnStatic then
+        dcs.spawnStatic(objectName, piece.typeName, spot, piece.heading or 0, piece.shape)
+      end
+    end
+  end
+  return site.name
 end
 
 -- A Land waypoint is for an airfield or a pad. The field landing is the Land task, sent only overhead.
@@ -6027,7 +6169,7 @@ function factories.markDestroyed(f)
   f.color = nil
   factories.drawZone(f)
   CTD.dcs.message("all", string.format(
-    "Factory %s destroyed. REDFOR Mi-26 is airborne 6 miles out, landing at the factory. Two minutes on the ground rebuilds it. If the Mi-26 goes down, the factory is blue. Four blue ground units inside the circle capture it.",
+    "Factory %s destroyed. REDFOR Mi-26 is starting up at the nearest red FARP and taking off for the factory. Two minutes on the ground rebuilds it. If the Mi-26 goes down, the factory is blue. Four blue ground units inside the circle capture it.",
     factories.grid(f)), 20)
   CTD.dcs.notify("factory_destroyed", { factory = f.label })
   factories.launchRepair(f)
@@ -6047,6 +6189,7 @@ function factories.repair(f)
   CTD.dcs.message("all", string.format("REDFOR Mi-26 rebuilt factory %s. The buildings are back.", factories.grid(f)), 15)
 end
 
+-- The circle is whatever radius the editor zone was drawn. A smaller zone is a smaller capture circle.
 function factories.zoneRadius(f)
   if f.radius and f.radius > 0 then return f.radius end
   return cfg().captureRadius
@@ -6080,24 +6223,32 @@ function factories.markCaptured(f, reason)
   CTD.dcs.notify("factory_captured", { factory = f.label })
 end
 
--- Six miles from the factory, back toward the nearest FARP, so the spawn stays over the island.
-function factories.inboundPoint(f)
-  local meters = cfg().repairInboundMeters or (6 * 1609.344)
-  local bearing = math.pi / 2
-  if CTD.dcs.nearestZone and CTD.config.prefixes.farp then
-    local farp = CTD.dcs.nearestZone(CTD.config.prefixes.farp, f.point)
-    if farp and farp.point then
-      local dx, dy = farp.point.x - f.point.x, farp.point.y - f.point.y
-      if dx ~= 0 or dy ~= 0 then bearing = math.atan2(dy, dx) end
-    end
-  end
-  return util.offset(f.point, bearing, meters)
+function factories.redFarpLabel(name)
+  local prefix = (CTD.config.prefixes and CTD.config.prefixes.redFarp) or "CTD_REDFARP"
+  local rest = tostring(name or ""):sub(#prefix + 1):gsub("^[-_]", "")
+  if rest == "" then return tostring(name or "") end
+  return rest
+end
+
+function factories.nearestRedFarp(f)
+  local prefix = CTD.config.prefixes and CTD.config.prefixes.redFarp
+  if not prefix or not CTD.dcs.nearestZone or not f or not f.point then return nil end
+  return CTD.dcs.nearestZone(prefix, f.point)
 end
 
 function factories.launchRepair(f)
   if f.repairFlight or factories.status(f) ~= "destroyed" then return end
-  local from = factories.inboundPoint(f)
-  f.repairFlight = CTD.dcs.spawnHeloLanding(CTD.config.templates.repairHelo, from, f.point, "Mi-26 " .. f.label)
+  local pad = factories.nearestRedFarp(f)
+  if not pad or not pad.point then
+    if not f.noFarpWarned then
+      f.noFarpWarned = true
+      CTD.dcs.message("all", string.format("Factory %s destroyed. No red FARP is on the map, so no Mi-26 is coming.", factories.grid(f)), 20)
+    end
+    return
+  end
+  if not CTD.dcs.spawnHeloHot then return end
+  f.repairFlight = CTD.dcs.spawnHeloHot(CTD.config.templates.repairHelo, pad.point, f.point, "Mi-26 " .. f.label)
+  if not f.repairFlight then return end
   f.repairLaunchedAt = CTD.dcs.now()
   f.groundSince = nil
   f.flashMinute = nil
@@ -6295,7 +6446,11 @@ function factories.seed()
         for _ = 1, tors do bag[#bag + 1] = tor end
         local templates = util.spreadCopies(bag)
         local facing = facingDegrees(f.point)
-        local spots = clusterPoints(f.point, math.min(reach, math.max(f.radius or reach, keepout + 40)), #templates, keepout)
+        local spread = reach
+        if f.radius and f.radius > 0 then spread = math.min(reach, f.radius) end
+        local keep = keepout
+        if spread < keepout * 2 then keep = math.max(15, spread * 0.2) end
+        local spots = clusterPoints(f.point, spread, #templates, keep)
         local placed = { util.toVec2(f.point) }
         spawned = 0
         for i, template in ipairs(templates) do
@@ -6381,6 +6536,60 @@ function factories.reroll()
   end
 end
 
+local function ringPoint(center, inner, outer)
+  local reach = math.max(outer, inner + 20)
+  for _ = 1, 24 do
+    local spot = util.randomPointInCircle(center, reach)
+    if util.distance(spot, center) >= inner then return spot end
+  end
+  return util.offset(center, math.random() * 2 * math.pi, inner + 15)
+end
+
+-- The pad, tent, and depots go down with the zone. The Mi-26 is not among them.
+function factories.seedRedFarps()
+  local prefix = CTD.config.prefixes and CTD.config.prefixes.redFarp
+  if not prefix or not CTD.dcs.zonesWithPrefix then return 0 end
+  CTD.state.redFarps = CTD.state.redFarps or {}
+  local spec = CTD.config.redFarp or {}
+  local pool = spec.garrisonTemplates or {}
+  local gun = spec.gunTemplate or "CTD_TPL_RED_AAA"
+  local n = 0
+  for _, zone in ipairs(CTD.dcs.zonesWithPrefix(prefix)) do
+    n = n + 1
+    local label = factories.redFarpLabel(zone.name)
+    local st = CTD.state.redFarps[zone.name] or {}
+    CTD.state.redFarps[zone.name] = st
+    local padName = "Red FARP " .. label
+    if CTD.dcs.spawnRedFarp then CTD.dcs.spawnRedFarp({ name = padName, point = zone.point, label = label }) end
+    local groupPrefix = padName .. " "
+    local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(groupPrefix) or {}
+    if not st.seeded and #existing == 0 and CTD.dcs.spawnOne and #pool > 0 then
+      local guns = math.random(spec.gunsMin or 1, spec.gunsMax or 2)
+      local total = math.random(spec.garrisonMin or 4, spec.garrisonMax or 8)
+      if total < guns then total = guns end
+      local templates = {}
+      for _ = 1, guns do templates[#templates + 1] = gun end
+      for _ = 1, total - guns do templates[#templates + 1] = pool[math.random(#pool)] end
+      local inner = spec.padKeepout or 70
+      local outer = (zone.radius and zone.radius > inner + 30) and (zone.radius * 0.9) or (inner + 90)
+      for i, template in ipairs(templates) do
+        local spot = ringPoint(zone.point, inner, outer)
+        local heading = math.random(0, 359)
+        CTD.dcs.spawnOne(template, spot, string.format("%s %d", padName, i), heading)
+      end
+      st.seeded = true
+    elseif #existing > 0 then
+      st.seeded = true
+    end
+    if CTD.dcs.drawCircle then
+      local radius = (zone.radius and zone.radius > 0) and zone.radius or 150
+      CTD.dcs.drawCircle("redfarp-" .. zone.name, "red", zone.point, radius, { 1, 0.3, 0.2, 1 }, { 1, 0.2, 0.1, 0.12 }, "Red FARP " .. label)
+    end
+  end
+  util.log("red FARPs: %d zones", n)
+  return n
+end
+
 function factories.start()
   if CTD.outposts then CTD.outposts.quiet = true end
   factories.discover()
@@ -6388,6 +6597,7 @@ function factories.start()
   factories.applySavedState()
   factories.recoverUnbuilt()
   factories.seed()
+  factories.seedRedFarps()
   if CTD.outposts then CTD.outposts.quiet = false end
   for _, f in ipairs(factories.list) do
     if factories.status(f) == "destroyed" then

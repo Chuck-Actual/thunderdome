@@ -317,7 +317,7 @@ function dcs.spawnStatic(name, typeName, point, headingDeg, shapeName)
 end
 
 -- A red or blue ground object, visible on the map. The road outpost is a unit of type "outpost".
-function dcs.spawnGround(name, typeName, point, side)
+function dcs.spawnGround(name, typeName, point, side, headingDeg)
   if type(name) ~= "string" or name == "" or not coalition or not coalition.addGroup then return nil end
   if dcs.unitExists(name) then return name end
   if dcs.groupAliveCount and dcs.groupAliveCount(name) > 0 then return name end
@@ -339,7 +339,7 @@ function dcs.spawnGround(name, typeName, point, side)
         skill = "Average",
         x = vec.x,
         y = vec.y,
-        heading = 0,
+        heading = math.rad(headingDeg or 0),
         playerCanDrive = false,
         transportable = { randomTransportable = false },
       },
@@ -915,6 +915,134 @@ function dcs.spawnHeloLanding(template, from, to, alias)
   end
   util.log("%s spawn x=%.0f z=%.0f ground=%.0f agl=%.0f type=%s alt_type=%s", name, fromV.x, fromV.y, spawnAlt.ground, groupData.units[1].alt, info.type, groupData.units[1].alt_type)
   return name
+end
+
+-- The Mi-26 sits on the red FARP pad with the engines running and lifts off toward the factory.
+-- Nothing is spawned here until a factory is destroyed. The cruise after takeoff is 1000 ft above the ground.
+function dcs.spawnHeloHot(template, pad, dest, alias)
+  if not coalition or not coalition.addGroup or not Group or not Group.Category then return nil end
+  local fromV, toV = util.toVec2(pad), util.toVec2(dest)
+  local info = heloTemplate(template)
+  local dx, dy = toV.x - fromV.x, toV.y - fromV.y
+  local dist = math.sqrt(dx * dx + dy * dy)
+  local heading = math.atan2(dx, dy)
+  if heading < 0 then heading = heading + 2 * math.pi end
+  local function leg(p, speed)
+    local alt = dcs.altitudeAboveGround(p, HELO_AGL)
+    return airPoint(p, alt.agl, alt.alt_type, speed)
+  end
+  local depart = {
+    type = "TakeOffGroundHot",
+    action = "From Ground Area Hot",
+    x = fromV.x,
+    y = fromV.y,
+    alt = 0,
+    alt_type = "RADIO",
+    speed = 0,
+    speed_locked = true,
+    ETA = 0,
+    ETA_locked = true,
+    formation_template = "",
+    task = { id = "ComboTask", params = { tasks = {} } },
+  }
+  local points = { depart }
+  if dist > 2500 then
+    local t = 1500 / dist
+    points[#points + 1] = leg({ x = fromV.x + dx * t, y = fromV.y + dy * t }, HELO_CRUISE)
+  end
+  points[#points + 1] = leg(toV, HELO_FINAL)
+  local name = freshGroupName(alias)
+  local groupData = {
+    name = name,
+    task = "Transport",
+    tasks = {},
+    uncontrolled = false,
+    lateActivation = false,
+    visible = false,
+    hidden = false,
+    communication = true,
+    start_time = 0,
+    modulation = 0,
+    frequency = 251,
+    x = fromV.x,
+    y = fromV.y,
+    route = { points = points },
+    units = {
+      {
+        name = name .. "-01",
+        type = info.type,
+        skill = info.skill,
+        x = fromV.x,
+        y = fromV.y,
+        alt = 0,
+        alt_type = "RADIO",
+        speed = 0,
+        heading = heading,
+        psi = -heading,
+        livery_id = info.livery,
+        onboard_num = info.onboard,
+        callsign = info.callsign,
+        payload = info.payload,
+      },
+    },
+  }
+  local ok, g = pcall(coalition.addGroup, info.country, Group.Category.HELICOPTER, groupData)
+  if not ok then
+    util.log("%s hot spawn failed: %s", name, tostring(g))
+    return nil
+  end
+  if not g and Group.getByName then
+    local okG, found = pcall(Group.getByName, name)
+    g = okG and found or nil
+  end
+  if not g then
+    util.log("%s did not appear", name)
+    return nil
+  end
+  util.log("%s hot pad x=%.0f z=%.0f heading toward factory", name, fromV.x, fromV.y)
+  return name
+end
+
+-- The blue FARP layout, placed for red. The pad is the zone center. The truck is a UAZ.
+function dcs.spawnRedFarp(site)
+  if type(site) ~= "table" or not site.point or type(site.name) ~= "string" or site.name == "" then return nil end
+  local origin = util.toVec2(site.point)
+  local function missing(name)
+    if dcs.objectExists and dcs.objectExists(name) then return false end
+    if dcs.isStaticAlive and dcs.isStaticAlive(name) then return false end
+    if dcs.unitExists and dcs.unitExists(name) then return false end
+    return true
+  end
+  if missing(site.name) then
+    local countryId = country and country.id and country.id.RUSSIA or 0
+    local data = {
+      name = site.name,
+      type = "FARP",
+      category = "Heliports",
+      shape_name = "FARPS",
+      x = origin.x,
+      y = origin.y,
+      heading = 0,
+      dead = false,
+    }
+    if coalition and coalition.addStaticObject then
+      local ok, err = pcall(coalition.addStaticObject, countryId, data)
+      if not ok then util.log("red FARP pad %s failed: %s", site.name, tostring(err)) end
+    end
+  end
+  local utility = CTD.config.redFarp and CTD.config.redFarp.utility or "UAZ-469"
+  for _, piece in ipairs((CTD.config.farp and CTD.config.farp.services) or {}) do
+    local spot = util.offset(origin, math.rad(piece.bearing or 0), piece.dist or 40)
+    local objectName = site.name .. " " .. piece.label
+    if missing(objectName) then
+      if piece.kind == "vehicle" then
+        if dcs.spawnGround then dcs.spawnGround(objectName, utility, spot, "red", piece.heading or 90) end
+      elseif dcs.spawnStatic then
+        dcs.spawnStatic(objectName, piece.typeName, spot, piece.heading or 0, piece.shape)
+      end
+    end
+  end
+  return site.name
 end
 
 -- A Land waypoint is for an airfield or a pad. The field landing is the Land task, sent only overhead.

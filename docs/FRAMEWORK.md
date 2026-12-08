@@ -159,6 +159,36 @@ Outpost crates are loaded only at a logistics center or a FARP tent. A logistics
 
 Red outposts, factories, red air, paratroopers, lives, map markers, convoys, and the live map each have their own module and start from `CTD.start`. Red ground units in this build spawn from templates again. They are not saved and restored as live groups. That persistence was removed with the MASH rollback.
 
+## Test server
+
+A Windows VM (hostname `Chucks_Win_VM`, user `chuck`) runs a DCS dedicated server that agents use to check a build without the owner flying it. No players use it. Agents may start and stop `DCS_server.exe`. Ask the owner before editing `MissionScripting.lua`, deleting a save folder, or installing or updating DCS. The paths in the rest of this file (`Hill`, `D:\Games\DCS World`) do not exist on this VM.
+
+| What | Where |
+| --- | --- |
+| Repo | `C:\rotorheads`. GitHub is `Chuck-Actual/thunderdome` (the old `rotorheads` address redirects there). The DCS server list name is separate and is `Rotorheads Private`. |
+| Server install | `C:\Program Files\Eagle Dynamics\DCS World Server` (registry `HKCU:\Software\Eagle Dynamics\DCS World Server`) |
+| Server exe | `bin\DCS_server.exe`. 2.9.32.30490 on 2026-12-03, branch `dcs_server.release`. Syria is installed. |
+| MissionScripting.lua | `C:\Program Files\Eagle Dynamics\DCS World Server\Scripts\MissionScripting.lua` |
+| Saved Games (`lfs.writedir()`) | `C:\Users\chuck\Saved Games\DCS.dcs_serverrelease`. `DCS.release_server` beside it is unused and holds only `Config`. |
+| Server config | `DCS.dcs_serverrelease\Config\serverSettings.lua`. Port 10308, password unchanged, `isPublic` true. The list name is `Rotorheads Private`, matching `campaignName` in `config.lua`, until the campaign agents land a new name. The mission list is `RH Campaign A.miz`. `serverSettings.lua.rh-backup` is the previous mission list. Leave that backup where it is. Do not copy it back. |
+| Log | `DCS.dcs_serverrelease\Logs\dcs.log`, timestamps in UTC. The VM clock is America/Chicago. |
+
+`dcs_start_options.lua` in the install sets `norender=true`, `servermode=1`, and `webgui=true`. Starting `bin\DCS_server.exe` with no arguments therefore runs headless and hosts `missionList[listStartIndex]` by itself.
+
+The Cursor worker on this VM is `agent worker start --name dcs-test-vm`, run from `C:\Users\chuck\AppData\Local\cursor-agent\cursor-agent.ps1`. It is a personal My Machines worker. An idle worker exits after an hour, which drops the chat. The desktop shortcut `Connect Cursor Agent` runs `C:\Scripts\connect-cursor-agent.ps1`: if that worker is already running it says so, otherwise it starts one and stays up until the window is closed. The scheduled task `Cursor dcs-test-vm` is the same start command at logon, and it had never run as of 2026-12-03. Do not start a second worker while one is running.
+
+The owner's own server scripts are in `C:\Scripts`. The scheduled task `DCS Watchdog` runs every 2 minutes and relaunches DCS when port 10308 is down. `DCS Auto Restart` kills and relaunches DCS at 6:00, 12:00, and 18:00 local time. Both do nothing while `C:\Scripts\dcs_enabled.txt` is missing, and it was missing on 2026-12-03. Check that before a test, or the watchdog relaunches the server you stopped and pings Discord. Do not create or delete that flag; it belongs to the owner. Do not copy those scripts into the repo: they contain a Discord webhook.
+
+State on 2026-12-03: none of the Rotorheads files are installed on this server (no `Missions\Rotorheads`, campaign `.miz`, `rh_hooks.lua`, or `rotorheads` save folder). The owner approved desanitizing, and `MissionScripting.lua` now has `sanitizeModule('os')`, `sanitizeModule('io')`, and `sanitizeModule('lfs')` commented out. The untouched copy is `MissionScripting.lua.rh-backup` beside it. `lua5.1` is not installed on this VM, so `tests/run.lua` cannot run here yet.
+
+Install a build: `powershell -ExecutionPolicy Bypass -File tools\windows\install.ps1 -Server` copies `rotorheads.lua`, the hook, `rh_miz.lua`, and `inflate.lua`, and downloads MOOSE. It does not copy `mission\dist\rh_loader.lua` or the mission; copy those to `Missions\Rotorheads\rh_loader.lua` and `Missions\RH Manual.miz` by hand. `-Desanitize` needs an Administrator shell and the owner's approval.
+
+As of 2026-12-03 6:45 PM (America/Chicago) this VM stays on the Rotorheads campaign until the owner says otherwise. Do not copy `serverSettings.lua.rh-backup` back over the live file. The live file is named `Rotorheads Private`, is public, has `pause_on_load` false, and hosts `RH Campaign A.miz` (newer than B). The campaign agents are still changing that name in the repo. The next launch waits for that commit, then takes the name from the repo. The loader waits two seconds on a mission timer, and that timer does not move while the mission is paused. The server rewrites `serverSettings.lua` as it shuts down, so check the name and the mission list after a stop before trusting them.
+
+The first run was 2026-12-03 6:33 PM (America/Chicago), commit `9db0766`. `main` had nothing newer. `origin/cursor/csar-block-pads-1902` is behind `main`. The mission loaded in about a minute. The log showed `[RH hook] loaded`, `[RH] starting Rotorheads Private`, `[RH] no campaign save found, starting a fresh campaign`, and `[RH] campaign saved`, with no `[RH] failed` line. Missing templates were skipped: `RH_TPL_RED_APC`, `RH_TPL_RED_IFV`, `RH_TPL_RED_PARA_RPG`, `RH_TPL_RED_PARA_MANPADS`, `RH_TPL_RED_ARTY`. The hook wrote `RH Campaign A.miz`, then B, then A again, and the last note says to host A. That first run created `rotorheads\campaign.lua` and `world.lua`. Do not delete that folder without asking. Hundreds of `No suitable driver found to mount` lines, and MOOSE `Norm of wind is zero`, are normal on this headless server. `dcs.log` is replaced on each launch, so read the current file. The server was stopped afterward. The owner then said to leave the Rotorheads campaign in place, so the live settings file was pointed at `RH Campaign A.miz` under the name `Rotorheads Private`.
+
+What the log shows: every campaign line starts with `[RH]`. A good start logs `[RH] starting Rotorheads Private`, then `[RH] campaign saved` (saved only when desanitized). A failure logs `[RH] failed while loading <module>.lua:`, `[RH] failed during start:`, or `[RH] failed to start:` (the loader). The "is live" text and the `ROTORHEADS failed …` text are on-screen `outText` only. They never reach `dcs.log`, so do not wait for them there.
+
 ## Do not repeat
 
 - Do not rebuild a FARP with `coalition.addGroup`. The dynamic-spawn list uses `coalition.addStaticObject` with `dynamicSpawn = true`, or the pad already saved in the mission.

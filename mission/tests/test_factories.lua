@@ -720,16 +720,45 @@ T.test("a factory nobody takes in 30 minutes is rebuilt for red", function()
   T.eq(#groupsWithAlias(w, "Mi-26"), 0, "the inbound Mi-26 is gone and no replacement lifts")
 end)
 
-T.test("blue in the circle still loses the factory when the Mi-26 is alive at 30 minutes", function()
+T.test("blue holding the circle keeps the factory when the 30 minutes run out, even with the Mi-26 alive", function()
   local w = setup()
   destroyFactory(w)
   local f = CTD.factories.list[1]
   for i = 1, 6 do w.addUnit("blue", { x = 40 + i, y = 0 }) end
   CTD.state.factories[f.name].destroyedFor = CTD.config.factory.captureTimeoutSeconds - 5
   w.advance(10)
+  T.eq(CTD.factories.status(f), "captured")
+  T.eq(w.statics.hall1.alive, false, "a blue win does not rebuild the hall")
+  T.ok(w.anyMessage("30 minutes ran out and blue holds the circle"))
+  T.eq(#groupsWithAlias(w, "Mi-26"), 0, "the Mi-26 is removed with the decision")
+end)
+
+T.test("red holding the circle keeps the factory when the 30 minutes run out", function()
+  local w = setup()
+  destroyFactory(w)
+  local f = CTD.factories.list[1]
+  for i = 1, 4 do w.addUnit("blue", { x = 40 + i, y = 0 }) end
+  for i = 1, 5 do w.addUnit("red", { x = 10, y = i }) end
+  CTD.state.factories[f.name].destroyedFor = CTD.config.factory.captureTimeoutSeconds - 5
+  w.advance(10)
   T.eq(CTD.factories.status(f), "active")
   T.ok(w.statics.hall1.alive)
-  T.ok(w.anyMessage("not taken in 30 minutes"))
+  T.ok(w.anyMessage("is red after 30 minutes"))
+end)
+
+T.test("a tie or fewer than four blue at 30 minutes gives the factory back to red", function()
+  local w = setup()
+  destroyFactory(w)
+  local f = CTD.factories.list[1]
+  for i = 1, 4 do w.addUnit("blue", { x = 40 + i, y = 0 }) end
+  for i = 1, 4 do w.addUnit("red", { x = 10, y = i }) end
+  f.repairLaunchedAt = -100
+  w.groups[groupsWithAlias(w, "Mi-26")[1]].alive = 0
+  CTD.state.factories[f.name].destroyedFor = CTD.config.factory.captureTimeoutSeconds - 5
+  w.advance(10)
+  T.eq(CTD.factories.status(f), "active")
+  T.ok(w.statics.hall1.alive)
+  T.ok(w.anyMessage("circle was open"))
 end)
 
 T.test("five minutes from the cap, the factory warns and stays destroyed", function()

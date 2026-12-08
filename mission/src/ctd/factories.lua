@@ -421,7 +421,7 @@ function factories.markDestroyed(f)
   f.color = nil
   factories.drawZone(f)
   CTD.dcs.message("all", string.format(
-    "Factory %s destroyed. A REDFOR Mi-26 is lifting off with troops. If it lands and stays alive for two minutes, the factory is rebuilt for red. To capture it, kill the Mi-26 and hold the circle with at least %d blue ground units and more blue than red. If neither side takes it in 30 minutes, it goes back to red.",
+    "Factory %s destroyed. A REDFOR Mi-26 is lifting off with troops. If it lands and stays alive for two minutes, the factory is rebuilt for red. To capture it, kill the Mi-26 and hold the circle with at least %d blue ground units and more blue than red. After 30 minutes the circle decides it: blue holding the circle keeps it, and a red or open circle goes back to red.",
     factories.grid(f), cfg().captureUnitsRequired), 20)
   CTD.dcs.notify("factory_destroyed", { factory = f.label })
   factories.launchRepair(f)
@@ -442,10 +442,11 @@ function factories.repair(f, reason)
   f.flashMinute = nil
   if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("factory-" .. f.name) end
   local added = factories.topUp and factories.topUp(f) or 0
-  if reason == "timeout" then
-    CTD.dcs.message("all", string.format(
-      "Factory %s was not taken in 30 minutes. It is rebuilt for red with %d fresh defenders. Blue has to destroy it again.",
-      factories.grid(f), added), 20)
+  if reason == "timeout" or reason == "timeout-red" then
+    local line = reason == "timeout-red"
+      and "Factory %s is red after 30 minutes. It is rebuilt for red with %d fresh defenders."
+      or "Factory %s was not taken in 30 minutes. The circle was open, so it is rebuilt for red with %d fresh defenders. Blue has to destroy it again."
+    CTD.dcs.message("all", string.format(line, factories.grid(f), added), 20)
   else
     CTD.dcs.message("all", string.format("REDFOR Mi-26 rebuilt factory %s. The buildings are back with %d fresh defenders.", factories.grid(f), added), 15)
   end
@@ -471,7 +472,7 @@ function factories.canCapture(f)
   return blue >= cfg().captureUnitsRequired and blue > red
 end
 
-function factories.markCaptured(f)
+function factories.markCaptured(f, reason)
   local st = factoryState(f.name)
   if st.status == "captured" then return end
   local blue, red = factories.headcount(f)
@@ -485,8 +486,10 @@ function factories.markCaptured(f)
   f.zoneShown = nil
   f.color = nil
   factories.markLost(f)
-  CTD.dcs.message("all", string.format(
-    "Factory in %s is blue. The Mi-26 is dead and blue holds the circle, %d blue to %d red.", factories.grid(f), blue, red), 20)
+  local line = reason == "timeout"
+    and "Factory in %s is blue. The 30 minutes ran out and blue holds the circle, %d blue to %d red."
+    or "Factory in %s is blue. The Mi-26 is dead and blue holds the circle, %d blue to %d red."
+  CTD.dcs.message("all", string.format(line, factories.grid(f), blue, red), 20)
   CTD.dcs.notify("factory_captured", { factory = f.label })
 end
 
@@ -662,19 +665,28 @@ function factories.warnCap(f)
   local mins = math.max(1, math.ceil(left / 60))
   local word = mins == 1 and "minute" or "minutes"
   CTD.dcs.message("all", string.format(
-    "Factory %s has %d %s left. If it is not taken, it is rebuilt for red.", factories.grid(f), mins, word), 15)
+    "Factory %s has %d %s left. When the time runs out, blue holding the circle keeps it. A red or open circle goes back to red.", factories.grid(f), mins, word), 15)
 end
 
--- Neither side finished it. The hall comes back for red and any Mi-26 still coming is removed.
+-- The 30 minutes are up. Blue holding the circle keeps the factory. A red circle or an open one goes back to red.
+-- The Mi-26 does not count here: a blue circle wins even if the helicopter is still flying.
 function factories.rebuildOnTimeout(f)
   if factories.status(f) ~= "destroyed" then return end
+  if factories.canCapture(f) then
+    factories.markCaptured(f)
+    return
+  end
   local g = f.repairFlight
   f.repairFlight = nil
   f.groundSince = nil
   f.landing = nil
   f.flashMinute = nil
   if g and CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(g) end
-  factories.repair(f, "timeout")
+  if factories.evaluateColor(f) == "blue" then
+    factories.markCaptured(f, "timeout")
+    return
+  end
+  factories.repair(f, factories.evaluateColor(f) == "red" and "timeout-red" or "timeout")
 end
 
 function factories.watchFlights()
@@ -682,7 +694,7 @@ function factories.watchFlights()
   for _, f in ipairs(factories.list) do
     if factories.status(f) == "destroyed" then
       factories.watchFlight(f, now)
-      if factories.status(f) == "destroyed" and factories.captureExpired(f, now) and not factories.canCapture(f) then
+      if factories.status(f) == "destroyed" and factories.captureExpired(f, now) then
         factories.rebuildOnTimeout(f)
       elseif factories.status(f) == "destroyed" then
         factories.warnCap(f)

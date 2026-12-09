@@ -95,8 +95,7 @@ CTD.config = {
     contestedRadius = 1.5 * 1852,
     evaluateInterval = 30,
     -- The circle is up for this long after the outpost is destroyed. The color at the end decides it.
-    -- Two minutes while the capture clock is being tested. Put this back up after the tests.
-    holdSeconds = 120,
+    holdSeconds = 600,
     -- An empty CTD_OUTPOST_ zone gets one road outpost, the same unit type the blue outpost uses.
     seedVehicles = 8,
     seedRadius = 500,

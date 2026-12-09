@@ -13,9 +13,8 @@ Agents read this before editing. When you change a mechanic, update that mechani
 
 ### Test-only settings still on
 
-These were set short for solo testing. Each one is in `mission/src/ctd/config.lua`. Change them before real players, only when the owner says so:
+These were set short for solo testing. Each one is in `mission/src/ctd/config.lua`. The owner kept them on for the first test with other players on 2026-12-09. The outpost clock was raised to 10 minutes then. Change the rest only when the owner says so:
 
-- `outpost.holdSeconds = 120`. The outpost clock is 2 minutes. The code comment says to put it back up.
 - `farp.testCratesForFarp = 1`. One crate builds a FARP. `nil` uses `cratesForFarp` (6).
 - `testVehicleCrates = 1`. One crate builds any vehicle. `nil` uses each vehicle's own count.
 - `kits.outpost.crates = 1`. One crate builds a blue outpost. The real kit is 4.
@@ -234,7 +233,7 @@ Back-burner, not built: capturing an outpost reveals the ring of the factory tha
 
 This is the red-zone agent's fight from 2026-12-06 to 2026-12-09, merged onto `main` that day. It replaced the older `main` fight (drive-time hold, 10 to 20 vehicle column with a Strela, 5 km factory reveal). The tests in `test_outposts.lua` and `test_factories.lua` are the rules.
 
-A `CTD_OUTPOST_` zone with nothing in it is filled once with a road outpost (unit type `outpost`) and 8 vehicles (`config.outpost.seedVehicles`). A placed outpost is left alone. Killing the road outpost opens a neutral circle, 1.5 NM radius (`contestedRadius`), and launches a Havoc. The circle is red when red outnumbers blue, blue when blue outnumbers red, and neutral when even or empty. When `holdSeconds` runs out, blue captures it and red rebuilds it otherwise. A restart keeps a running clock and a capture. The first garrison death at each outpost sends one relief column from the factory that feeds it, vehicles only (`columnPool`), once for the whole campaign. Factory 1 feeds outposts `1` and `1-2`.
+A `CTD_OUTPOST_` zone with nothing in it is filled once with a road outpost (unit type `outpost`) and 8 vehicles (`config.outpost.seedVehicles`). A placed outpost is left alone. Killing the road outpost opens a neutral circle, 1.5 NM radius (`contestedRadius`), and launches a Havoc. The circle is red when red outnumbers blue, blue when blue outnumbers red, and neutral when even or empty. When `holdSeconds` (600, 10 minutes) runs out, blue captures it and red rebuilds it otherwise. A restart keeps a running clock and a capture. The first garrison death at each outpost sends one relief column from the factory that feeds it, vehicles only (`columnPool`), once for the whole campaign. Factory 1 feeds outposts `1` and `1-2`.
 
 A `CTD_ROADBLOCK_` zone rolls 4 to 12 vehicles once, on the road, facing the nearest blue FARP, with no Strela or Tor. The hook writes them into the next campaign file, so a later launch does not roll again. Raising `roadblockRoll` rolls every roadblock again, including a cleared one.
 

@@ -130,8 +130,10 @@ CTD.config = {
   prisoners = {
     -- Chance a destroyed red vehicle leaves survivors. Only a vehicle that was hit counts, so a reroll leaves none.
     chance = 0.25,
-    -- Survivors stand this far from the wreck, clear of the explosion.
-    runDistance = 25,
+    -- Survivors appear this long after the death, once the warhead and the first cook-off have gone off,
+    -- this far from the wreck. They are immortal as well. The first test put them in the Hellfire's blast.
+    spawnDelay = 8,
+    runDistance = 40,
     -- Unarmed infantry type the survivors spawn as. They hold fire and AI ignores them.
     infantryType = "Infantry AK",
     -- A player helicopter on the ground this close starts the walk. They walk 2 m/s.
@@ -141,7 +143,7 @@ CTD.config = {
     lifetime = 1800,
     -- Each destroyed vehicle in a red relief column or factory convoy may drop a document case.
     documentChance = 0.25,
-    documentPickupRadius = 50,
+    documentPickupRadius = 150,
     documentLifetime = 600,
     -- Landing within this of a blue FARP, or of a blue airfield, delivers what is aboard.
     farpRadius = 500,
@@ -156,6 +158,8 @@ CTD.config = {
     testMinMiles = 4,
     testCount = 8,
     testSpacing = 120,
+    -- Seconds after the last test vehicle dies before a new column parks in the same place.
+    testRespawn = 120,
   },
 
   redAir = {

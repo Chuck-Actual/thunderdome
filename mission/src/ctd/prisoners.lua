@@ -6,7 +6,7 @@ local util = CTD.util
 -- helicopter lands to take them aboard and lands again at a blue FARP or airfield to hand them
 -- over. Each prisoner and each case is one step of intel from intel.nextFromPrisoner. Nothing
 -- here is saved: survivors, cases, and what a helicopter carries are gone after a restart.
-local prisoners = { pickups = {}, cargo = {}, hitAt = {}, handled = {}, serial = 0 }
+local prisoners = { pickups = {}, cargo = {}, hitAt = {}, handled = {}, serial = 0, testGroups = {} }
 CTD.prisoners = prisoners
 
 local function cfg() return CTD.config.prisoners end
@@ -120,7 +120,14 @@ function prisoners.destroyed(name, info)
   local documents = column and math.random() < cfg().documentChance
   util.log("prisoners: %s (%s) destroyed, survivors %s, %s", name, tostring(typeName),
     survivors and "yes" or "no", column and (documents and "document case" or "no document case") or "not a column")
-  if survivors then prisoners.spawnSurvivors(typeName, pos) end
+  if survivors then
+    local delay = cfg().spawnDelay or 0
+    if delay > 0 then
+      CTD.after(delay, function() prisoners.spawnSurvivors(typeName, pos) end)
+    else
+      prisoners.spawnSurvivors(typeName, pos)
+    end
+  end
   if documents then prisoners.dropDocuments(pos) end
   return true
 end
@@ -229,6 +236,10 @@ function prisoners.tick()
       (p.kind == "prisoners" and CTD.dcs.groupAliveCount(p.name) > 0)
     if not alive then
       removePickup(i)
+      if p.kind == "prisoners" then
+        CTD.dcs.message("blue", string.format("The survivors%s are gone.", gridText(p.point)), 10)
+        util.log("prisoners: %s died before pickup", p.name)
+      end
     elseif now >= p.expires and not p.boarding then
       clearPickup(p)
       removePickup(i)
@@ -387,6 +398,7 @@ function prisoners.placeTestColumn()
     util.log("prisoners: test column spawned nothing")
     return 0
   end
+  prisoners.testGroups, prisoners.testRespawnAt = names, nil
   local head = spots[1]
   CTD.dcs.drawLabel("test-column", "blue", head, "Test column", 16, nil, { 1, 0.85, 0.2, 1 })
   if CTD.dcs.smoke then
@@ -401,8 +413,31 @@ function prisoners.placeTestColumn()
   return #names
 end
 
+-- Once every test vehicle is dead, a fresh column parks in the same place after testRespawn seconds.
+function prisoners.watchTestColumn()
+  if not cfg().testColumn or #prisoners.testGroups == 0 then return end
+  local now = CTD.dcs.now()
+  if prisoners.testRespawnAt then
+    if now >= prisoners.testRespawnAt then
+      prisoners.testRespawnAt = nil
+      local ok, err = pcall(prisoners.placeTestColumn)
+      if not ok then util.log("prisoners: test column failed: %s", tostring(err)) end
+    end
+    return
+  end
+  for _, name in ipairs(prisoners.testGroups) do
+    if CTD.dcs.groupAliveCount(name) > 0 then return end
+  end
+  local wait = cfg().testRespawn or 120
+  prisoners.testRespawnAt = now + wait
+  CTD.dcs.message("blue", string.format("Test column destroyed. A new one parks in the same place in %d minutes.",
+    math.max(1, math.floor(wait / 60 + 0.5))), 15)
+end
+
 function prisoners.start()
   prisoners.pickups, prisoners.cargo, prisoners.hitAt, prisoners.handled = {}, {}, {}, {}
+  prisoners.testGroups, prisoners.testRespawnAt = {}, nil
+  CTD.every(10, prisoners.watchTestColumn, 10)
   CTD.events.on("hit", prisoners.onHit)
   CTD.events.on("kill", prisoners.onKill)
   CTD.events.on("dead", function(event) prisoners.onDead(event) end)

@@ -21,6 +21,7 @@ local function setup(opts)
   CTD.config.prisoners.chance = opts.chance or 1
   CTD.config.prisoners.documentChance = opts.documentChance or 0
   CTD.config.prisoners.testColumn = false
+  CTD.config.prisoners.spawnDelay = opts.spawnDelay or 0
   CTD.prisoners.start()
   return w
 end
@@ -60,15 +61,18 @@ local function deliver(w, n)
   end
 end
 
-T.test("a destroyed IFV that was hit leaves 2 to 4 survivors 25 m off, once for both death events", function()
-  local w = setup()
+T.test("a destroyed IFV that was hit leaves 2 to 4 survivors 40 m off, after the blast, once for both death events", function()
+  local w = setup({ spawnDelay = 8 })
   w.attributes["BMP-2"] = { IFV = true, Vehicles = true }
   kill("bmp 1", "BMP-2", { x = 5000, y = 0, z = 0 })
+  T.eq(#w.prisonersSpawned, 0, "nobody stands in the warhead's blast")
+  T.ok(not w.anyMessage("survivor"))
+  w.advance(9)
   T.eq(#w.prisonersSpawned, 1)
   local g = w.groups[w.prisonersSpawned[1]]
   T.ok(g.alive >= 2 and g.alive <= 4, "count " .. g.alive)
   local d = CTD.util.distance(g.pos, { x = 5000, y = 0 })
-  T.ok(d >= 25 and d <= 30, "distance " .. d)
+  T.ok(d >= 40 and d <= 45, "distance " .. d)
   T.ok(w.anyMessage("survivor"))
   T.ok(w.drawings["pickup-" .. w.prisonersSpawned[1]], "blue label")
 end)
@@ -234,10 +238,10 @@ T.test("a column vehicle drops a document case that counts as one step", functio
   local cases = {}
   for name, s in pairs(w.statics) do if name:sub(1, 14) == "CTD Documents " and s.alive then cases[#cases + 1] = s end end
   T.eq(#cases, 1)
-  heli(w, { x = cases[1].point.x + 60, y = cases[1].point.y }, true)
+  heli(w, { x = cases[1].point.x + 160, y = cases[1].point.y }, true)
   w.advance(3)
   T.eq(CTD.prisoners.cargo["Huey-1"], nil, "too far")
-  heli(w, { x = cases[1].point.x + 20, y = cases[1].point.y }, true)
+  heli(w, { x = cases[1].point.x + 140, y = cases[1].point.y }, true)
   w.advance(3)
   T.eq(CTD.prisoners.cargo["Huey-1"].documents, 1)
   T.eq(cases[1].alive, false)
@@ -289,6 +293,43 @@ T.test("a test column parks 8 column vehicles on the road 5 miles from Paphos an
   T.eq(CTD.config.prisoners.chance, 1)
   T.eq(CTD.config.prisoners.documentChance, 0)
   T.eq(CTD.world.excluded("Relief Test 1#001"), true)
+end)
+
+T.test("a wiped out test column parks again after the wait, and again after that", function()
+  local w = setup()
+  w.airbases = { { name = "Paphos", point = { x = 0, y = 0 }, kind = "airdrome", coalition = "blue" } }
+  CTD.config.prisoners.testColumn = true
+  local function alive()
+    local n = 0
+    for name, g in pairs(w.groups) do
+      if name:sub(1, 12) == "Relief Test " and g.alive > 0 then n = n + 1 end
+    end
+    return n
+  end
+  local function wipe()
+    for name, g in pairs(w.groups) do if name:sub(1, 12) == "Relief Test " then g.alive = 0 end end
+  end
+  for round = 1, 2 do
+    if round == 1 then T.eq(CTD.prisoners.placeTestColumn(), 8) end
+    T.eq(alive(), 8, "round " .. round)
+    wipe()
+    w.advance(15)
+    T.ok(w.anyMessage("Test column destroyed"))
+    T.eq(alive(), 0)
+    w.advance(CTD.config.prisoners.testRespawn)
+    T.eq(alive(), 8, "parked again after round " .. round)
+  end
+end)
+
+T.test("survivors that die before pickup are reported and their label goes", function()
+  local w = setup()
+  kill("tank", "T-72B", { x = 5000, y = 0 })
+  local name = w.prisonersSpawned[1]
+  w.groups[name].alive = 0
+  w.advance(3)
+  T.eq(#CTD.prisoners.pickups, 0)
+  T.eq(w.drawings["pickup-" .. name], nil)
+  T.ok(w.anyMessage("are gone"))
 end)
 
 T.test("survivors left on the ground are removed after the lifetime", function()

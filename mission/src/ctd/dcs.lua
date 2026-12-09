@@ -409,6 +409,7 @@ function dcs.spawnPrisoners(name, typeName, point, count, headingDeg)
       pcall(c.setOption, c, AI.Option.Ground.id.ALARM_STATE, AI.Option.Ground.val.ALARM_STATE.GREEN)
     end
     pcall(c.setCommand, c, { id = "SetInvisible", params = { value = true } })
+    pcall(c.setCommand, c, { id = "SetImmortal", params = { value = true } })
   end
   calm()
   CTD.after(1, calm)

@@ -3,3 +3,5 @@
 Read `docs/FRAMEWORK.md` before editing, and update the section for any mechanic you change before you finish. That file is what the next agent reads. Host and save rules also live in `.cursor/rules/dcs-host.mdc`.
 
 The owner hosts a LAN server from the DCS client on one PC. Scripts are in `Saved Games\DCS\Missions\Thunderdome`. The campaign save is the separate folder `Saved Games\DCS\thunderdome`. Host the newest of `td_syria_a.miz` and `td_syria_b.miz`, which the hook writes from the save; `td_syria_start.miz` starts a fresh war. Do not respawn units from `persistence/Thunderdome.json` inside a mission file.
+
+The host PC runs a private worker named `thunderdome` (worker id `4a27248c-f9ca-4f4d-ba27-adaab909f4a5`). Its folder is `C:\Users\Hill\Saved Games\DCS`. When you need the live log, a mission, or the campaign save, ask that worker. Do not guess what `dcs.log` or a `.miz` contains. Read `docs/FRAMEWORK.md` under "The host PC".

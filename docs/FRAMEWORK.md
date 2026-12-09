@@ -10,6 +10,22 @@ Agents read this before editing. When you change a mechanic, update that mechani
 - The owner replaces `C:\Users\Hill\Saved Games\DCS\Missions\Thunderdome\thunderdome.lua`, quits the mission to the main menu, and hosts the newest `td_syria_a.miz` or `td_syria_b.miz` (see Campaign files). Replacing the script does not reload a mission that is already running.
 - Editor changes go into the newest campaign file, saved under the same name with the server stopped. `td_syria_start.miz` is only the start of a fresh war.
 
+### The host PC
+
+The owner runs a private worker named `thunderdome` on the DCS PC. Worker id: `4a27248c-f9ca-4f4d-ba27-adaab909f4a5`. Its folder is `C:\Users\Hill\Saved Games\DCS`. The PowerShell window that started `cursor-agent worker start` has to stay open. Closing it disconnects the machine.
+
+Cloud agents cannot see that disk. When you need the live log, a mission, or the campaign save, place the work on the worker named `thunderdome` and ask for the file. Do not guess what `dcs.log` or a `.miz` contains.
+
+Ask for one of these:
+
+- `Logs\dcs.log`, the lines that start with `[CTD]`
+- `Missions\Thunderdome\hook_status.txt` and `last_export.txt`
+- Which of `Missions\td_syria_a.miz` and `td_syria_b.miz` is newer
+- `thunderdome\campaign.lua` and `thunderdome\world.lua`
+- The zones and groups inside a `.miz`. A `.miz` is a zip.
+
+That worker reads and reports. It does not stop the mission, open the Mission Editor, delete `Saved Games\DCS\thunderdome`, or save over the hosted `.miz` unless the owner said to. The game client profile is `Saved Games\DCS`. `Saved Games\DCS.dcs_serverrelease` is a different folder on the same PC.
+
 ## Names
 
 The campaign is Chuck's Thunderdome. Player-facing text says `Chuck's Thunderdome` or `Thunderdome`. On-screen warnings start with `THUNDERDOME`. Mission files use `td_`, as in `td_syria_a.miz` and `td_syria_b.miz`. A new map uses `td_<map>_a.miz` and `td_<map>_b.miz`, with `td_<map>_start.miz` for a fresh war. The code tag stays `CTD` because the mission groups and the save already use it. Do not rename those groups in the Mission Editor.

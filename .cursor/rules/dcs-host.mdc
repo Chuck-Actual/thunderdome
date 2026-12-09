@@ -31,6 +31,12 @@ The server, missions, scripts, and docs are named Chuck's Thunderdome. Do not br
 - Nothing may sit within 40 m of a FARP pad. Crates there blow up or hot-start dynamic spawns. The mission clears them at launch.
 - `Missions\Thunderdome\hook_status.txt` shows whether the hook loaded. `last_export.txt` shows the last campaign write.
 
+## Host PC agent
+
+The DCS PC runs a private worker named `thunderdome` (worker id `4a27248c-f9ca-4f4d-ba27-adaab909f4a5`). Its folder is `C:\Users\Hill\Saved Games\DCS`. The PowerShell window that started it has to stay open.
+
+When you need the live log, a mission file, or the campaign save, ask that worker. Do not invent log lines or mission contents. Ask for `Logs\dcs.log` (`[CTD]` lines), `Missions\Thunderdome\hook_status.txt`, `last_export.txt`, which of `td_syria_a.miz` and `td_syria_b.miz` is newer, or `thunderdome\campaign.lua` and `world.lua`. A `.miz` is a zip. Read the files and report them. Do not stop the mission, open the Mission Editor, delete the `thunderdome` save, or save over the hosted `.miz` unless the owner said to.
+
 ## Scripting
 
 - A hook `net.dostring_in('mission', 'return ...')` does not see mission globals. Call mission code with `a_do_script`.

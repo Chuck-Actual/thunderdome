@@ -229,7 +229,7 @@ T.test("cargo is lost when the helicopter crashes", function()
   T.eq(rings(w), 0)
 end)
 
-T.test("a test column parks 8 column vehicles on the road 2 miles from Paphos and does not shoot", function()
+T.test("a test column parks 8 column vehicles on the road 5 miles from Paphos and does not shoot", function()
   local w = setup()
   w.airbases = { { name = "Paphos", point = { x = 0, y = 0 }, kind = "airdrome", coalition = "blue" } }
   w.roadPoint = function(p)
@@ -244,8 +244,13 @@ T.test("a test column parks 8 column vehicles on the road 2 miles from Paphos an
   end
   T.eq(#parked, 8)
   table.sort(parked, function(a, b) return a.pos.x < b.pos.x end)
-  T.ok(parked[1].pos.x > 1.5 * MILE, "not the airfield road")
-  T.ok(CTD.util.distance(parked[1].pos, { x = 2 * MILE, y = 0 }) < 50, "head of the column is 2 miles out")
+  local miles = CTD.config.prisoners.testMiles
+  local floorDist = CTD.config.prisoners.testMinMiles * MILE
+  T.ok(parked[1].pos.x > floorDist, "outside the capture ring")
+  T.ok(CTD.util.distance(parked[1].pos, { x = miles * MILE, y = 0 }) < 50, "head of the column is 5 miles out")
+  for _, g in ipairs(parked) do
+    T.ok(CTD.util.distance(g.pos, { x = 0, y = 0 }) >= floorDist, "vehicle inside the floor")
+  end
   T.ok(math.abs(parked[2].pos.x - parked[1].pos.x - 120) < 1, "spaced along the road")
   local held = 0
   for name in pairs(w.held) do if name:sub(1, 12) == "Relief Test " then held = held + 1 end end

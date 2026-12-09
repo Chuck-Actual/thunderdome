@@ -148,9 +148,12 @@ CTD.config = {
     airfieldRadius = 3000,
     interval = 2,
     -- Temporary, for the host's test. Eight column vehicles parked on the road this many miles from Paphos.
-    -- The 25% rolls are unchanged. Set this false to stop spawning them. They are not saved.
+    -- An airfield capture ring is 2 km. Two miles let the road snap put vehicles inside it, which turned
+    -- Paphos red and blocked dynamic spawn. Nothing is placed closer than testMinMiles. The 25% rolls
+    -- are unchanged. Set testColumn false to stop spawning them. They are not saved.
     testColumn = true,
-    testMiles = 2,
+    testMiles = 5,
+    testMinMiles = 4,
     testCount = 8,
     testSpacing = 120,
   },

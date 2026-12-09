@@ -271,9 +271,11 @@ function prisoners.spread(path, spacing, count)
   return spots
 end
 
--- The road point nearest the 2 mile ring. A snap back to the airfield road is rejected.
+-- The road point nearest the 5 mile ring. Anything inside testMinMiles is inside reach of the 2 km capture ring
+-- once the road bends, so it is rejected.
 function prisoners.testRoad(base)
-  local want = (cfg().testMiles or 2) * MILE
+  local want = (cfg().testMiles or 5) * MILE
+  local floorDist = (cfg().testMinMiles or 4) * MILE
   local best
   for i = 0, 23 do
     local bearing = i * (math.pi / 12)
@@ -282,7 +284,7 @@ function prisoners.testRoad(base)
     if road then
       local fromBase = util.distance(road, base)
       local snap = util.distance(road, aim)
-      if fromBase > want * 0.65 and fromBase < want * 1.4 and snap < 1500 then
+      if fromBase >= floorDist and fromBase < want * 1.4 and snap < 1500 then
         local err = math.abs(fromBase - want) + snap * 0.25
         if not best or err < best.err then best = { point = road, bearing = bearing, err = err } end
       end
@@ -302,22 +304,27 @@ function prisoners.placeTestColumn()
   end
   local picked = prisoners.testRoad(base)
   if not picked then
-    util.log("prisoners: test column found no road about 2 miles from Paphos")
-    CTD.dcs.message("blue", "Test column found no road about 2 miles from Paphos.", 15)
+    util.log("prisoners: test column found no road about %d miles from Paphos", cfg().testMiles or 5)
+    CTD.dcs.message("blue", string.format("Test column found no road about %d miles from Paphos.", cfg().testMiles or 5), 15)
     return 0
   end
   local count = cfg().testCount or 8
   local spacing = cfg().testSpacing or 120
+  local floorDist = (cfg().testMinMiles or 4) * MILE
   local far = util.offset(picked.point, picked.bearing, spacing * (count - 1) + 400)
   local path = CTD.dcs.roadPath and CTD.dcs.roadPath(picked.point, far) or nil
-  local spots = path and prisoners.spread(path, spacing, count) or {}
+  local spots = {}
+  for _, spot in ipairs(path and prisoners.spread(path, spacing, count) or {}) do
+    if util.distance(spot, base) >= floorDist then spots[#spots + 1] = spot end
+  end
   if #spots < 4 then
     spots = { picked.point }
     local prev = picked.point
     for _ = 2, count do
       local aim = util.offset(prev, picked.bearing, spacing)
       local road = CTD.dcs.roadPoint and CTD.dcs.roadPoint(aim) or aim
-      if util.distance(road, prev) < 40 then road = aim end
+      if util.distance(road, base) < floorDist or util.distance(road, prev) < 40 then road = aim end
+      if util.distance(road, base) < floorDist then break end
       spots[#spots + 1] = road
       prev = road
     end
@@ -344,7 +351,7 @@ function prisoners.placeTestColumn()
     local color = trigger and trigger.smokeColor and trigger.smokeColor.Orange or 3
     CTD.dcs.smoke(head, color)
   end
-  local miles = cfg().testMiles or 2
+  local miles = cfg().testMiles or 5
   CTD.dcs.message("blue", string.format(
     "Test column parked on the road %d miles from Paphos%s. The yellow Test column mark is on the F10 map, and orange smoke is on the first vehicle. %d vehicles, weapons held. They will not shoot. Each one still rolls 25%% for prisoners and 25%% for a document case.",
     miles, gridText(head), #names), 30)

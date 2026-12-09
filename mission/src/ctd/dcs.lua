@@ -355,6 +355,82 @@ function dcs.spawnGround(name, typeName, point, side, headingDeg)
   return nil
 end
 
+function dcs.unitAttributes(typeName)
+  if type(typeName) ~= "string" or not Unit or not Unit.getDescByName then return nil end
+  local ok, desc = pcall(Unit.getDescByName, typeName)
+  if ok and type(desc) == "table" and type(desc.attributes) == "table" then return desc.attributes end
+  return nil
+end
+
+-- Survivors of a destroyed red vehicle. Red so they have a country, holding fire, and invisible
+-- to AI so nobody shoots them before a helicopter lands.
+function dcs.spawnPrisoners(name, typeName, point, count, headingDeg)
+  if type(name) ~= "string" or name == "" or not coalition or not coalition.addGroup then return nil end
+  local vec = util.toVec2(point)
+  local heading = math.rad(headingDeg or 0)
+  local units = {}
+  for i = 1, count do
+    local a = heading + (i - 1) * 2 * math.pi / count
+    units[i] = {
+      type = typeName,
+      name = string.format("%s-%d", name, i),
+      skill = "Average",
+      x = vec.x + math.cos(a) * 2,
+      y = vec.y + math.sin(a) * 2,
+      heading = heading,
+      playerCanDrive = false,
+    }
+  end
+  local groupData = {
+    visible = false,
+    hidden = false,
+    task = "Ground Nothing",
+    name = name,
+    x = vec.x,
+    y = vec.y,
+    start_time = 0,
+    route = { points = { { x = vec.x, y = vec.y, type = "Off Road", action = "Off Road", speed = 0 } } },
+    units = units,
+  }
+  local countryId = country and country.id and country.id.RUSSIA or 0
+  local ok, err = pcall(coalition.addGroup, countryId, Group.Category.GROUND, groupData)
+  if not ok then
+    util.log("prisoners %s failed: %s", name, tostring(err))
+    return nil
+  end
+  local function calm()
+    local g = Group.getByName(name)
+    if not g or not g:isExist() then return end
+    local c = g:getController()
+    if not c then return end
+    if AI and AI.Option and AI.Option.Ground then
+      pcall(c.setOption, c, AI.Option.Ground.id.ROE, AI.Option.Ground.val.ROE.WEAPON_HOLD)
+      pcall(c.setOption, c, AI.Option.Ground.id.ALARM_STATE, AI.Option.Ground.val.ALARM_STATE.GREEN)
+    end
+    pcall(c.setCommand, c, { id = "SetInvisible", params = { value = true } })
+  end
+  calm()
+  CTD.after(1, calm)
+  return name
+end
+
+-- A document case: a small cargo box that cannot be slung. Red, because every campaign file has a red country.
+function dcs.spawnDocuments(name, point)
+  if not coalition or not coalition.addStaticObject then return nil end
+  local vec = util.toVec2(point)
+  local countryId = country and country.id and country.id.RUSSIA or 0
+  local data = {
+    name = name, type = "ammo_cargo", category = "Cargos", shape_name = "ammo_box_cargo",
+    canCargo = false, mass = 50, x = vec.x, y = vec.y, heading = 0, dead = false,
+  }
+  local ok, err = pcall(coalition.addStaticObject, countryId, data)
+  if not ok then
+    util.log("documents %s failed: %s", name, tostring(err))
+    return nil
+  end
+  return name
+end
+
 -- DCS does not remove a FARP model or its airbase when the static is destroyed. The call still
 -- drops dynamic slots on some builds. Neutral keeps it from being used as a blue spawn until
 -- the next mission file, which is what actually leaves the pad out.
@@ -370,6 +446,11 @@ function dcs.silenceFarp(name)
 end
 
 -- Units and groups ---------------------------------------------------------------
+
+-- Prisoners are red units only so DCS has a country for them. Nothing counts them as red.
+function dcs.isPrisoner(name)
+  return type(name) == "string" and name:sub(1, 13) == "CTD Prisoner "
+end
 
 local function unitInfo(u)
   local p = u:getPoint()
@@ -392,7 +473,7 @@ local function collect(side, point, radius, groundOnly)
         -- getGroups can return a group whose getUnits throws "Group doesn't exist".
         local ok, units = pcall(g.getUnits, g)
         for _, u in ipairs(ok and units or {}) do
-          if u:isExist() and u:getLife() > 0 then table.insert(out, unitInfo(u)) end
+          if u:isExist() and u:getLife() > 0 and not dcs.isPrisoner(u:getName()) then table.insert(out, unitInfo(u)) end
         end
       end
     end
@@ -402,7 +483,7 @@ local function collect(side, point, radius, groundOnly)
   -- circle drawn on the map, far enough that a unit still short of the line is counted.
   local volume = { id = world.VolumeType.SPHERE, params = { point = vec3(point), radius = radius } }
   world.searchObjects(Object.Category.UNIT, volume, function(u)
-    if u:getCoalition() == sideId and u:getLife() > 0 then
+    if u:getCoalition() == sideId and u:getLife() > 0 and not dcs.isPrisoner(u:getName()) then
       local cat = u:getDesc().category
       if not groundOnly or cat == Unit.Category.GROUND_UNIT then
         local info = unitInfo(u)
@@ -1344,6 +1425,16 @@ function dcs.mgrsGrid(point)
   return util.mgrsSquare(mgrs)
 end
 
+-- 37S BV 12345 67890, the 1 m grid.
+function dcs.mgrsFull(point)
+  if not coord or not coord.LOtoLL or not coord.LLtoMGRS or not point then return nil end
+  local ok, lat, lon = pcall(coord.LOtoLL, vec3(point, 0))
+  if not ok or not lat then return nil end
+  local converted, m = pcall(coord.LLtoMGRS, lat, lon)
+  if not converted or type(m) ~= "table" then return nil end
+  return util.mgrsText(m)
+end
+
 function dcs.marks()
   local out = {}
   for _, m in ipairs(world.getMarkPanels() or {}) do
@@ -1423,6 +1514,19 @@ function dcs.drawIntelRing(id, side, point, radius, text)
   trigger.action.circleToAll(sideId, circleId, vec3(point), radius, { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 3, true, "")
   trigger.action.textToAll(sideId, textId, vec3(point), { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 14, true, text)
   dcs.drawIds[id] = { circleId, textId }
+end
+
+-- Exact intel: a small black square on the object, with the grid in black beside it.
+function dcs.drawIntelSquare(id, side, point, half, text)
+  dcs.removeDrawing(id)
+  local sideId = SIDE_IDS[side] or -1
+  local p = util.toVec2(point)
+  local rectId, textId = dcs.nextDrawId, dcs.nextDrawId + 1
+  dcs.nextDrawId = dcs.nextDrawId + 2
+  trigger.action.rectToAll(sideId, rectId, vec3({ x = p.x - half, y = p.y - half }), vec3({ x = p.x + half, y = p.y + half }),
+    { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 1, true, "")
+  trigger.action.textToAll(sideId, textId, vec3({ x = p.x, y = p.y + half * 1.5 }), { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 12, true, text)
+  dcs.drawIds[id] = { rectId, textId }
 end
 
 -- Closed or open chain. Hoggit DCS_func_lineToAll: one mark per segment, lineType 2 dashed.

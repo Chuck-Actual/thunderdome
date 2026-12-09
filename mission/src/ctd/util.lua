@@ -41,6 +41,12 @@ function util.mgrsSquare(mgrs)
   return mgrs.MGRSDigraph .. east .. north
 end
 
+function util.mgrsText(m)
+  if type(m) ~= "table" or type(m.MGRSDigraph) ~= "string" then return nil end
+  local function five(v) return string.format("%05d", math.floor(tonumber(v) or 0) % 100000) end
+  return string.format("%s %s %s %s", m.UTMZone or "", m.MGRSDigraph, five(m.Easting), five(m.Northing))
+end
+
 function util.distance(a, b)
   local p, q = util.toVec2(a), util.toVec2(b)
   local dx, dy = p.x - q.x, p.y - q.y

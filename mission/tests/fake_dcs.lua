@@ -106,7 +106,7 @@ function fake.new()
       end
     end
     for name, g in pairs(w.groups) do
-      if g.side == side and g.alive > 0 and (not groundOnly or g.kind == nil or g.kind == "ground")
+      if g.side == side and g.alive > 0 and g.kind ~= "prisoner" and (not groundOnly or g.kind == nil or g.kind == "ground")
         and (not point or util.distance(g.pos, point) <= radius) then
         table.insert(out, { name = name .. "-1", typeName = g.template, pos = g.pos, isAA = false })
       end
@@ -242,6 +242,23 @@ function fake.new()
   function dcs.illumination(point) table.insert(w.illuminations, point) end
   function dcs.drawIntelRing(id, side, point, radius, text)
     w.drawings[id] = { kind = "intel", side = side, point = point, radius = radius, text = text }
+  end
+  function dcs.drawIntelSquare(id, side, point, half, text)
+    w.drawings[id] = { kind = "intelSquare", side = side, point = util.toVec2(point), half = half, text = text }
+  end
+  function dcs.mgrsFull(p) return string.format("37S BV %05d %05d", math.floor(p.x) % 100000, math.floor(p.y) % 100000) end
+  w.attributes = {}
+  function dcs.unitAttributes(typeName) return w.attributes[typeName] end
+  function dcs.isPrisoner(name) return type(name) == "string" and name:sub(1, 13) == "CTD Prisoner " end
+  w.prisonersSpawned = {}
+  function dcs.spawnPrisoners(name, typeName, point, count)
+    w.groups[name] = { template = typeName, alias = name, pos = util.toVec2(point), alive = count, side = "red", kind = "prisoner" }
+    table.insert(w.prisonersSpawned, name)
+    return name
+  end
+  function dcs.spawnDocuments(name, point)
+    w.statics[name] = { side = "red", point = util.toVec2(point), alive = true, typeName = "ammo_cargo" }
+    return name
   end
   function dcs.drawCircle(id, side, point, radius, line, fill, text, lineType)
     w.drawings[id] = {

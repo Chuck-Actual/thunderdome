@@ -123,6 +123,30 @@ CTD.config = {
     ringRadius = 2.5 * 1609.344,
     -- The site sits up to this fraction of the radius away from the ring centre. 0 centres it.
     offset = 0.6,
+    -- Half the side of the black square drawn on an exact location.
+    squareHalf = 100,
+  },
+
+  prisoners = {
+    -- Chance a destroyed red vehicle leaves survivors. Only a vehicle that was hit counts, so a reroll leaves none.
+    chance = 0.25,
+    -- Survivors stand this far from the wreck, clear of the explosion.
+    runDistance = 25,
+    -- Unarmed infantry type the survivors spawn as. They hold fire and AI ignores them.
+    infantryType = "Infantry AK",
+    -- A player helicopter on the ground this close starts the walk. They walk 2 m/s.
+    pickupRadius = 150,
+    walkSpeed = 2,
+    -- Survivors and cases left on the ground are removed after this many seconds.
+    lifetime = 1800,
+    -- Each destroyed vehicle in a red relief column or factory convoy may drop a document case.
+    documentChance = 0.25,
+    documentPickupRadius = 50,
+    documentLifetime = 600,
+    -- Landing within this of a blue FARP, or of a blue airfield, delivers what is aboard.
+    farpRadius = 500,
+    airfieldRadius = 3000,
+    interval = 2,
   },
 
   redAir = {

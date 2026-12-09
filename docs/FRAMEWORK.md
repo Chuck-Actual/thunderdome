@@ -46,9 +46,9 @@ It never overwrites a new-name file or folder that already exists, and it leaves
 
 `ctd_loader.lua` loads MOOSE, then `thunderdome.lua`. `tools/build.lua` concatenates the modules in this order, each inside its own `pcall`:
 
-`util`, `config`, `core`, `dcs`, `world`, `logistics`, `outposts`, `factories`, `airfields`, `intel`, `redair`, `lives`, `markers`, `convoy`, `livemap`, `ctld`, `csar`, `main`
+`util`, `config`, `core`, `dcs`, `world`, `logistics`, `outposts`, `factories`, `airfields`, `intel`, `prisoners`, `redair`, `lives`, `markers`, `convoy`, `livemap`, `ctld`, `csar`, `main`
 
-`CTD.start` in `main.lua` loads the save, restores the world, then starts logistics, outposts, factories, intel, airfields, red air, paratroopers, lives, markers, convoy, CTLD, CSAR, and the live map. `CTD.persistence.save` writes `Saved Games\DCS\thunderdome\campaign.lua`. Everything under `CTD.state` is that file.
+`CTD.start` in `main.lua` loads the save, restores the world, then starts logistics, outposts, factories, intel, prisoners, airfields, red air, paratroopers, lives, markers, convoy, CTLD, CSAR, and the live map. `CTD.persistence.save` writes `Saved Games\DCS\thunderdome\campaign.lua`. Everything under `CTD.state` is that file.
 
 `server/Hooks/ctd_hooks.lua` is the server hook. It cannot see mission globals through `net.dostring_in`. Mission calls go through `a_do_script`.
 
@@ -166,6 +166,28 @@ The red unit icons on F10 are DCS fog of war, not this script. No CTD module cal
 The zone size is read from `zoneRadius` or `radius`, because the host's installed build keeps it under a different field than this branch. The first check at launch runs inside `pcall`, and a failure there logs `intel: first check failed` and leaves the rest of `CTD.start` running. Before that guard, `attempt to compare number with nil` in the intel module stopped startup after the red FARPs, so airfields, red air, CTLD, CSAR, and the autosave never started.
 
 History, 2026-12-08: the first ring aimed at a point 2 m off the ground at the zone centre and a Humvee 3 miles from a factory never located it. The same day, locating was limited to blue ground units after a check that any blue aircraft would mark every site in a valley it flew over. Infantry stays in that ground list. DCS files an infantry squad as a ground group, the same call that returns the vehicles, so a squad marks a site and a plane or helicopter does not. A version that labelled every red unit and static blue could see was tried and removed at the host's request; DCS fog of war (turned on in the editor) does the per-unit spotting, and the script cannot change how DCS fog of war detects. An earlier attempt that also ringed big SAM sites was walked back before it was installed.
+
+Spotting gives only the ring, never the exact spot. That holds for every ground unit, an infantry team on a ridge included, however long it watches: the spotting check runs only for sites with no ring and only calls `intel.locate`. The host decided this on 2026-12-09 so a team overlooking every site cannot win the whole map. Exact spots come only from prisoners and document cases, below.
+
+### Prisoners and document cases
+
+`prisoners.lua` lets blue helicopters buy intel. When a red ground vehicle dies, `config.prisoners.chance` (0.25) of the time it leaves survivors 25 to 30 m from the wreck, so the explosion does not kill them. The count comes from the type's DCS attributes (`dcs.unitAttributes`): a tank 1 or 2, an IFV, APC, or other infantry carrier 2 to 4, a truck or unarmed vehicle 1, anything else 1 or 2, infantry none. Only a vehicle that took a `hit` or `kill` in the last 300 seconds counts, so a group the script removes or rerolls leaves nobody. If the kill event arrives after the death, the death is checked again a second later. DCS sends dead and unit lost for one vehicle, so each name is handled once.
+
+Survivors are one red group named `CTD Prisoner N` (`dcs.spawnPrisoners`, type `config.prisoners.infantryType`), set to weapon hold, alarm green, and `SetInvisible`, so AI on either side leaves them alone. Red only so DCS has a country for them. `dcs.isPrisoner` keeps them out of every red unit count (`collect` and the unit-by-side list), `outposts.respondToLoss` ignores them, and `world.lua` does not save them. Blue gets a message with the 10 km grid and a white label `Prisoners xN` on F10. Left alone they are removed after `config.prisoners.lifetime` (30 minutes).
+
+A destroyed vehicle in a red relief column or factory convoy (group names starting `Relief `, `Column `, or `Convoy `) also drops a document case, `config.prisoners.documentChance` (0.25) of the time: a red `ammo_cargo` static named `CTD Documents N`, 8 m from the wreck, with a `Documents` label. It stays `config.prisoners.documentLifetime` (10 minutes). Red columns have no trucks, so any column vehicle can drop one.
+
+Every 2 seconds the module looks at blue player helicopters (`dcs.players`, category helicopter). One on the ground within `pickupRadius` (150 m) of survivors starts boarding: the group is routed to it, and they are aboard after distance / `walkSpeed` (2 m/s) seconds, at least 5. Lifting off or moving more than 30 m past the radius cancels the walk and the pilot is told to land again. A case is aboard as soon as a helicopter lands within `documentPickupRadius` (50 m). What a helicopter carries is kept by unit name and lost on crash, ejection, pilot death, leaving the slot, or the unit disappearing. Nothing here is saved, so a restart clears survivors, cases, and cargo.
+
+Landing within `farpRadius` (500 m) of a blue FARP (`logistics.farpAt`) or `airfieldRadius` (3000 m) of a blue airdrome hands everything over. Each prisoner and each case is one call to `intel.nextFromPrisoner`, which messages blue as `Prisoner intel:` or `Captured documents:`. It works on sets: a factory and the outposts it feeds (`factories.forOutpost`), or an outpost no factory feeds on its own. Roadblocks are not in any set. Sets with at least one site still standing are ranked by how close their nearest live site is to the nearest blue FARP or blue logistics airdrome. In the closest set it gives:
+
+1. the dotted ring for a random site with no ring;
+2. once every live site in the set has a ring, the exact spot of a random outpost;
+3. once every outpost is exact, the exact spot of the factory.
+
+A destroyed site is skipped, as is one already ringed or exact. A set with nothing left passes to the next closest. When nothing is left anywhere blue is told `nothing new` and the rest of the load is dropped. The exact spot is the Shelter static for a factory, the `outpost` static or unit for an outpost, or the zone centre if neither is found. It gets a small black square (`dcs.drawIntelSquare`, `config.intel.squareHalf` 100 m) with the full MGRS (`dcs.mgrsFull`, `37S BV 12345 67890`) in black beside it, and the same grid in the message. The square is saved in `CTD.state.intelExact`, redrawn on launch, and removed with the ring when the site falls.
+
+Back-burner, not built: capturing an outpost reveals the ring of the factory that feeds it, and a red column on the move shows an arrow toward the site it is heading for. The host wants these later.
 
 ### The rest
 

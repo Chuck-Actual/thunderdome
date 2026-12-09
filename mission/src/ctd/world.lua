@@ -22,6 +22,8 @@ local EXCLUDE_PREFIXES = {
   "Mi-26 ",
   "CTD Pilot ",
   "Downed Pilot",
+  "CTD Prisoner ",
+  "CTD Documents ",
 }
 
 function world.excluded(name)

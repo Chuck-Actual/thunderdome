@@ -2,7 +2,7 @@
 
 Read `docs/FRAMEWORK.md` before editing, and update the section for any mechanic you change before you finish. That file is what the next agent reads. Host and save rules also live in `.cursor/rules/dcs-host.mdc`.
 
-New work starts from `main`. That is the copy the game runs. Bring finished work back onto `main` in small pieces and keep the campaign tests green. Do not replace `outposts.lua` or `factories.lua` with another branch. This copy keeps the drive-time outpost hold, the 10 to 20 vehicle column plus one Strela, the red-then-blue-then-yellow circle, the 5 km factory reveal, and the Mi-26 that lands beside the factory.
+New work starts from `main`. That is the copy the game runs. Every agent's build was merged into `main` on 2026-12-09. Work on `main`, or on a short branch merged back the same day, and keep `lua5.1 tests/run.lua` green there. An old branch is an old copy: do not fix it, and do not merge it over `main`.
 
 The owner hosts LAN tests from the DCS client on a personal PC. The dedicated server is a different computer and is not in use yet. Scripts on the test PC are in `Saved Games\DCS\Missions\Thunderdome`. The campaign save is the separate folder `Saved Games\DCS\thunderdome`. Host the newest of `td_syria_a.miz` and `td_syria_b.miz`, which the hook writes from the save; `td_syria_start.miz` starts a fresh war. Do not respawn units from `persistence/Thunderdome.json` inside a mission file.
 

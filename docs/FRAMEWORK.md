@@ -11,6 +11,16 @@ Agents read this before editing. When you change a mechanic, update that mechani
 - The owner replaces `C:\Users\Hill\Saved Games\DCS\Missions\Thunderdome\thunderdome.lua`, quits the mission to the main menu, and hosts the newest `td_syria_a.miz` or `td_syria_b.miz` (see Campaign files). Replacing the script does not reload a mission that is already running.
 - Editor changes go into the newest campaign file, saved under the same name with the server stopped. `td_syria_start.miz` is only the start of a fresh war.
 
+### Test-only settings still on
+
+These were set short for solo testing. Each one is in `mission/src/ctd/config.lua`. Change them before real players, only when the owner says so:
+
+- `outpost.holdSeconds = 120`. The outpost clock is 2 minutes. The code comment says to put it back up.
+- `farp.testCratesForFarp = 1`. One crate builds a FARP. `nil` uses `cratesForFarp` (6).
+- `testVehicleCrates = 1`. One crate builds any vehicle. `nil` uses each vehicle's own count.
+- `kits.outpost.crates = 1`. One crate builds a blue outpost. The real kit is 4.
+- `farp.farpCratesFromTents = true`. A FARP tent hands out FARP crates. `false` keeps them at logistics centers and ships.
+
 ### The host PC
 
 The owner runs a private worker named `thunderdome` on the personal PC used for LAN testing. Worker id: `4a27248c-f9ca-4f4d-ba27-adaab909f4a5`. Its folder is `C:\Users\Hill\Saved Games\DCS`. The PowerShell window that started `cursor-agent worker start` has to stay open. Closing it disconnects the machine.
@@ -220,7 +230,17 @@ A temporary test column of eight hold-fire `Relief Test` vehicles was parked on 
 
 Back-burner, not built: capturing an outpost reveals the ring of the factory that feeds it, and a red column on the move shows an arrow toward the site it is heading for. The host wants these later.
 
-Reslot and disconnect do not cost a life and do not leave a pilot. The server hook marks the player in `onPlayerTryChangeSlot` when they already hold a slot, and in `onPlayerDisconnect`. A crash or leave in the next few seconds ends the sortie with the life still there, and a pilot spawned in that moment is removed. A crash, ejection, or stranded crew over shallow water or open water (`land.getSurfaceType` 2 or 3) is the same: no CSAR and no life. A pilot already in the water is removed on the same pass as the pad cleanup, and one life lost in the last day for that player is returned.
+### Red outposts, roadblocks, and factories
+
+This is the red-zone agent's fight from 2026-12-06 to 2026-12-09, merged onto `main` that day. It replaced the older `main` fight (drive-time hold, 10 to 20 vehicle column with a Strela, 5 km factory reveal). The tests in `test_outposts.lua` and `test_factories.lua` are the rules.
+
+A `CTD_OUTPOST_` zone with nothing in it is filled once with a road outpost (unit type `outpost`) and 8 vehicles (`config.outpost.seedVehicles`). A placed outpost is left alone. Killing the road outpost opens a neutral circle, 1.5 NM radius (`contestedRadius`), and launches a Havoc. The circle is red when red outnumbers blue, blue when blue outnumbers red, and neutral when even or empty. When `holdSeconds` runs out, blue captures it and red rebuilds it otherwise. A restart keeps a running clock and a capture. The first garrison death at each outpost sends one relief column from the factory that feeds it, vehicles only (`columnPool`), once for the whole campaign. Factory 1 feeds outposts `1` and `1-2`.
+
+A `CTD_ROADBLOCK_` zone rolls 4 to 12 vehicles once, on the road, facing the nearest blue FARP, with no Strela or Tor. The hook writes them into the next campaign file, so a later launch does not roll again. Raising `roadblockRoll` rolls every roadblock again, including a cleared one.
+
+A `CTD_FACTORY_` zone with nothing in it is filled once with a `Shelter` hall, 16 vehicles, 2 to 4 Tors, and two Strelas. A 2000 lb bomb that hits the hall removes it. A 500 lb bomb does not. When the hall dies the factory is destroyed and pops red smoke. Its gray capture circle (500 m) goes up then. An Mi-26 starts hot on the nearest red FARP or red airfield, flies at 80 m/s, slows to 35 m/s for the last 2 km, lands within 400 m, and unloads 4 troops. After 120 seconds on the ground it rebuilds the factory. When an Mi-26 dies, the next one lifts 300 seconds later. Blue captures with at least 4 ground units in the circle, more blue than red, and no Mi-26 alive. At 30 minutes (`captureTimeoutSeconds`, kept across a restart) blue keeps the factory if it holds the circle, and red gets it back otherwise. Blue is warned 5 minutes before.
+
+A `CTD_REDFARP` zone, with or without a suffix, is a red FARP pad with 4 to 8 guards. It never counts as a blue FARP. Pieces of a red FARP whose zone was deleted are removed. Red airfield garrisons are written into the campaign file, so a restart keeps them. A captured airfield is saved blue, and the next campaign file writes it blue.
 
 ### The rest
 

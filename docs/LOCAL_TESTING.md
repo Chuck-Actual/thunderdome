@@ -72,7 +72,7 @@ captured later keep the setting.
 2. **Outpost**: three red *Container red* statics together, ~10 km closer to the airfield than the factory.
    Trigger zone `CTD_OUTPOST_Test` (~100 m) over them.
 3. **Area of operations**: trigger zone `CTD_AO_Test`, radius 3 km, near the outpost.
-4. **Red FARP** (Mi-26 and Mi-28 launch from here): trigger zone `CTD_REDFARP_East` on a red pad behind the factory. `CTD_REDHELI_East` still works if you have not placed a red FARP yet.
+4. **Red FARP** (the repair Mi-26 starts here): trigger zone `CTD_REDFARP-East` behind the factory. `CTD_REDFARP_East` also works. A red airfield closer to the factory launches the Mi-26 instead.
 
 ### 3c. Template groups (all with **Late Activation** ticked)
 
@@ -107,7 +107,7 @@ Anything the scripts need but you have not placed is skipped with a line in `dcs
    dofile(lfs.writedir() .. [[Missions\Thunderdome\thunderdome.lua]])
    ```
    The overrides shorten the factory and air timers so you can see them during a test. The outpost
-   clock stays the drive from the factory. Delete that block later for the full campaign timings.
+   clock is `config.outpost.holdSeconds`. Delete that block later for the full campaign timings.
 
 Loading with `dofile` means the mission always uses the latest script on disk: after an update you only
 re-run the install script and restart the mission. No need to re-open the Mission Editor.
@@ -135,9 +135,9 @@ Do these in order. Stop at the first one that fails and send me what happened (s
 | 4 | F10 map → Other → **CTLD** → Manage Troops | Load **Standard (6)** while on the apron, take off, land, unload. Blue infantry appears. |
 | 5 | In a Chinook (6 internal crates): CTLD → Manage Crates → **Humvee TOW** → **1**. That loads four small CDS crates. Fly at least 300 m off the apron, drop them, then Manage Crates → Build while the four are within 50 m | A TOW HMMWV is built where the crates were. |
 | 6 | Place an F10 map marker with the text `-smoke,green` near you (within 15 km) | Green smoke appears at the marker. |
-| 7 | Fly towards the factory | At 5 km it is revealed on the F10 map. The AO has sparse clusters. They do not come back when killed. |
-| 8 | Destroy the outpost statics (any attack helo) | A circle 5 miles across appears. It is yellow while empty, red while any red ground unit is inside. One column leaves the factory for the outpost, and a Mi-28 launches from the red FARP. |
-| 9 | Clear that circle and keep one blue ground unit inside it until the column's drive is over | The circle turns blue. When the clock ends the outpost is captured. The clock is the drive from the factory at 40 km/h. |
+| 7 | Drive a blue ground unit within 10 miles of the factory with line of sight | A dotted black ring, 5 miles across, appears on the blue map with `Factory Located` and the grid. |
+| 8 | Destroy the road outpost (any attack helo) | A neutral circle 1.5 NM in radius appears and a Havoc launches. Red outnumbering blue turns it red, blue outnumbering red turns it blue. |
+| 9 | Clear that circle and keep more blue than red inside it until the clock ends | The circle is blue and the outpost is captured. Even or red means red rebuilds it. |
 | 10 | Spawn an **AH-64D** or **Ka-50**, crash or eject | `-lives` shows 2. A downed pilot appears (F10 → Other → CSAR). |
 | 11 | Rescue that pilot in a UH-1H and land at the MASH / airfield | Message that the life was restored; `-lives` shows 3 again. |
 | 12 | Type `-save`, end the mission, start it again | Captured outpost stays captured, built units are back where you left them, lives are kept. |

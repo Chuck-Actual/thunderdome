@@ -493,7 +493,7 @@ function CTDHook.writeStatus(line)
   pcall(writeText, path, text .. "\r\n")
 end
 
-CTDHook.version = "2026-12-08a"
+CTDHook.version = "2026-12-09a"
 CTDHook.loadedAt = os.date("%Y-%m-%d %H:%M:%S")
 DCS.setUserCallbacks(CTDHook)
 CTDHook.writeStatus()

@@ -10,6 +10,7 @@ function fake.new()
     messages = {}, unitMessages = {}, drawings = {}, files = {}, notifications = {}, smokes = {},
     illuminations = {}, destroyedUnits = {}, destroyedWeapons = {}, farpsSpawned = {}, mashesSpawned = {},
     jobs = {}, spawnCount = 0, missingTemplates = {},
+    paved = {}, objects = {}, attributes = {}, field = { bases = {}, runways = {}, parking = {} },
   }
   local dcs = {}
 
@@ -85,7 +86,8 @@ function fake.new()
       end
     end
     for name, g in pairs(w.groups) do
-      if g.side == side and g.alive > 0 and (not point or util.distance(g.pos, point) <= radius) then
+      local prisoner = g.kind == "prisoner" or (type(name) == "string" and name:sub(1, 13) == "CTD Prisoner ")
+      if not prisoner and g.side == side and g.alive > 0 and (not point or util.distance(g.pos, point) <= radius) then
         table.insert(out, { name = name .. "-1", typeName = g.template, pos = g.pos, isAA = false })
       end
     end
@@ -94,13 +96,23 @@ function fake.new()
   function dcs.groundUnitsInRadius(side, point, radius) return unitsOf(side, point, radius, true) end
   function dcs.unitsInRadius(side, point, radius) return unitsOf(side, point, radius, false) end
 
-  function dcs.spawnGroup(template, point, alias)
+  function dcs.spawnGroup(template, point, alias, heading)
     if w.missingTemplates[template] then return nil end
     w.spawnCount = w.spawnCount + 1
     local name = string.format("%s#%03d", alias, w.spawnCount)
     local side = template:find("RED") and "red" or (template:find("TRUCK") and "neutral" or "blue")
-    w.groups[name] = { template = template, alias = alias, pos = util.toVec2(point), alive = 4, side = side, kind = "ground" }
+    w.groups[name] = {
+      template = template, alias = alias, pos = util.toVec2(point), alive = 4, side = side,
+      kind = "ground", heading = heading or 0,
+    }
     return name
+  end
+  function dcs.groupNamesWithPrefix(prefix)
+    local out = {}
+    for name, g in pairs(w.groups) do
+      if g.alive > 0 and type(name) == "string" and name:sub(1, #prefix) == prefix then out[#out + 1] = name end
+    end
+    return out
   end
   function dcs.trimToOneUnit(name)
     if w.groups[name] then w.groups[name].alive = 1 end
@@ -168,7 +180,49 @@ function fake.new()
     for _, f in pairs(CTD.state.farps) do if util.distance(f, pos) <= radius then return true end end
     return false
   end
-  function dcs.lineOfSight() return true end
+  function w.lineOfSight() return true end
+  function dcs.lineOfSight(a, b) return w.lineOfSight(a, b) end
+  function dcs.terrainHeight() return 0 end
+  function dcs.isPaved(point)
+    local p = util.toVec2(point)
+    for _, r in ipairs(w.paved) do
+      if p.x >= r[1] and p.x <= r[3] and p.y >= r[2] and p.y <= r[4] then return true end
+    end
+    return false
+  end
+  function dcs.airfieldLayout(point, reach)
+    local out = { bases = {}, runways = w.field.runways, parking = w.field.parking }
+    for _, b in ipairs(w.field.bases) do
+      if util.distance(b.point, point) <= reach then out.bases[#out.bases + 1] = b end
+    end
+    return out
+  end
+  function dcs.objectNear(point, radius)
+    for _, o in ipairs(w.objects) do if util.distance(o, point) <= radius then return true end end
+    return false
+  end
+  function dcs.groundRise() return 0 end
+  function dcs.inWater() return false end
+  function dcs.helipads() return {} end
+  function dcs.drawIntelRing(id, side, point, radius, text)
+    w.drawings[id] = { kind = "intel", side = side, point = point, radius = radius, text = text }
+  end
+  function dcs.drawIntelSquare(id, side, point, half, text)
+    w.drawings[id] = { kind = "intelSquare", side = side, point = util.toVec2(point), half = half, text = text }
+  end
+  function dcs.mgrsFull(p) return string.format("37S BV %05d %05d", math.floor(p.x) % 100000, math.floor(p.y) % 100000) end
+  function dcs.unitAttributes(typeName) return w.attributes and w.attributes[typeName] end
+  function dcs.isPrisoner(name) return type(name) == "string" and name:sub(1, 13) == "CTD Prisoner " end
+  w.prisonersSpawned = {}
+  function dcs.spawnPrisoners(name, typeName, point, count)
+    w.groups[name] = { template = typeName, alias = name, pos = util.toVec2(point), alive = count, side = "red", kind = "prisoner" }
+    w.prisonersSpawned[#w.prisonersSpawned + 1] = name
+    return name
+  end
+  function dcs.spawnDocuments(name, point)
+    w.statics[name] = { side = "red", point = util.toVec2(point), alive = true, typeName = "ammo_cargo" }
+    return name
+  end
   function dcs.toLatLon(p) return 35 + p.x / 111000, 36 + p.y / 91000 end
   function dcs.marks() return {} end
 

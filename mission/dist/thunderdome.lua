@@ -46,6 +46,28 @@ function util.mgrsSquare(mgrs)
   return mgrs.MGRSDigraph .. east .. north
 end
 
+function util.mgrsText(m)
+  if type(m) ~= "table" or type(m.MGRSDigraph) ~= "string" then return nil end
+  local function five(v) return string.format("%05d", math.floor(tonumber(v) or 0) % 100000) end
+  return string.format("%s %s %s %s", m.UTMZone or "", m.MGRSDigraph, five(m.Easting), five(m.Northing))
+end
+
+function util.mixTemplates(pool, n)
+  local bag = {}
+  for i, name in ipairs(pool) do bag[i] = name end
+  for i = #bag, 2, -1 do
+    local j = math.random(i)
+    bag[i], bag[j] = bag[j], bag[i]
+  end
+  local out = {}
+  for i = 1, n do
+    local pick = bag[((i - 1) % #bag) + 1]
+    if pick == out[#out] and #bag > 1 then pick = bag[(i % #bag) + 1] end
+    out[i] = pick
+  end
+  return out
+end
+
 function util.distance(a, b)
   local p, q = util.toVec2(a), util.toVec2(b)
   local dx, dy = p.x - q.x, p.y - q.y
@@ -230,6 +252,8 @@ CTD.config = {
     roadblock = "CTD_ROADBLOCK_",
     area = "CTD_AO_",
     redFarp = "CTD_REDFARP_",
+    -- CTD_REDAIRFIELD, CTD_REDAIRFIELD-1, CTD_REDAIRFIELD_2. Not the CTD_REDAIR_ fighter zones.
+    redAirfield = "CTD_REDAIRFIELD",
     redHeliBase = "CTD_REDHELI_",
     redAirBase = "CTD_REDAIR_",
     blueZone = "CTD_BLUEZONE_",
@@ -263,6 +287,7 @@ CTD.config = {
     captureRadius = 500,
     captureUnitsRequired = 4,
     smokeInterval = 290,
+    hallType = "Shelter",
   },
 
   area = {
@@ -304,6 +329,60 @@ CTD.config = {
     defenderMax = 12,
     staticType = "outpost_road",
     staticCategory = "Fortifications",
+    structureType = "outpost_road",
+  },
+
+  intel = {
+    -- A blue ground unit this close, with line of sight, locates a factory, outpost, or roadblock.
+    -- Planes and helicopters do not. 10 statute miles.
+    spotRange = 10 * 1609.344,
+    buildingHeight = 6,
+    interval = 10,
+    ringRadius = 2.5 * 1609.344,
+    offset = 0.6,
+    squareHalf = 100,
+  },
+
+  prisoners = {
+    chance = 0.25,
+    spawnDelay = 8,
+    runDistance = 40,
+    infantryType = "Infantry AK",
+    pickupRadius = 150,
+    walkSpeed = 2,
+    lifetime = 1800,
+    documentChance = 0.25,
+    documentPickupRadius = 150,
+    documentLifetime = 600,
+    farpRadius = 500,
+    airfieldRadius = 3000,
+    interval = 2,
+  },
+
+  redAirfield = {
+    roll = 1,
+    min = 6,
+    max = 12,
+    required = {
+      { template = "CTD_TPL_RED_TOR", count = 2 },
+      { template = "CTD_TPL_RED_ARMOR", count = 2 },
+      { template = "CTD_TPL_RED_IFV", count = 2 },
+    },
+    pool = {
+      "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY",
+      "CTD_TPL_RED_SAM", "CTD_TPL_RED_SA8", "CTD_TPL_RED_MANPADS", "CTD_TPL_RED_INF",
+    },
+    pavedBuffer = 60,
+    runwayBuffer = 150,
+    parkingBuffer = 80,
+    padKeepout = 120,
+    spacing = 200,
+    objectBuffer = 30,
+    maxRise = 4,
+    edgeFraction = 0.97,
+    attempts = 80,
+    candidates = 10,
+    captureRadius = 2000,
   },
 
   redAir = {
@@ -800,7 +879,7 @@ function dcs.normalize(event)
   init = ok and init or nil
   if init then
     e.initiatorName, e.initiatorType, e.initiatorCoalition = init.name, init.typeName, init.coalition
-    e.initiatorCategory, e.playerName, e.groupId = init.category, init.playerName, init.groupId
+    e.initiatorCategory, e.playerName, e.groupId, e.groupName = init.category, init.playerName, init.groupId, init.groupName
     e.pos, e.initiatorPos, e.onGround = init.pos, init.pos, init.inAir == false
   elseif event.initiator and event.initiator.getName then
     local okName, name = pcall(event.initiator.getName, event.initiator)
@@ -814,7 +893,7 @@ function dcs.normalize(event)
     local okT, target = pcall(describe, event.target)
     if okT and target then
       e.targetName, e.targetType, e.targetCoalition, e.targetCategory = target.name, target.typeName, target.coalition, target.category
-      e.targetPos = target.pos
+      e.targetPos, e.targetGroupName = target.pos, target.groupName
       e.targetIsCsarPilot = CTD.csar and CTD.csar.isDownedPilot and CTD.csar.isDownedPilot(target.groupName) or false
     end
   elseif id == "shot" then
@@ -952,6 +1031,10 @@ local function unitInfo(u)
   }
 end
 
+function dcs.isPrisoner(name)
+  return type(name) == "string" and name:sub(1, 13) == "CTD Prisoner "
+end
+
 local function collect(side, point, radius, groundOnly)
   local out = {}
   local sideId = SIDE_IDS[side]
@@ -960,7 +1043,7 @@ local function collect(side, point, radius, groundOnly)
     for _, cat in ipairs(cats) do
       for _, g in ipairs(coalition.getGroups(sideId, cat)) do
         for _, u in ipairs(g:getUnits()) do
-          if u:isExist() and u:getLife() > 0 then table.insert(out, unitInfo(u)) end
+          if u:isExist() and u:getLife() > 0 and not dcs.isPrisoner(u:getName()) then table.insert(out, unitInfo(u)) end
         end
       end
     end
@@ -968,7 +1051,7 @@ local function collect(side, point, radius, groundOnly)
   end
   local volume = { id = world.VolumeType.SPHERE, params = { point = vec3(point), radius = radius } }
   world.searchObjects(Object.Category.UNIT, volume, function(u)
-    if u:getCoalition() == sideId and u:getLife() > 0 then
+    if u:getCoalition() == sideId and u:getLife() > 0 and not dcs.isPrisoner(u:getName()) then
       local cat = u:getDesc().category
       if not groundOnly or cat == Unit.Category.GROUND_UNIT then table.insert(out, unitInfo(u)) end
     end
@@ -1732,6 +1815,253 @@ function dcs.captureFarpStock(farp)
   farp.liquids = { [0] = live.fuelKg }
   farp.ammoItems = live.missiles
   return true
+end
+
+function dcs.spawnGround(name, typeName, point, side, headingDeg)
+  if type(name) ~= "string" or name == "" or not coalition or not coalition.addGroup then return nil end
+  if dcs.unitExists(name) then return name end
+  if dcs.groupAliveCount and dcs.groupAliveCount(name) > 0 then return name end
+  local vec = util.toVec2(point)
+  local countryId = country and country.id and (side == "blue" and country.id.USA or country.id.RUSSIA) or 0
+  local groupData = {
+    visible = true, hidden = false, task = "Ground Nothing", name = name,
+    x = vec.x, y = vec.y, start_time = 0,
+    route = { points = { { x = vec.x, y = vec.y, type = "Off Road", action = "Off Road", speed = 0 } } },
+    units = {
+      {
+        type = typeName, name = name, skill = "Average", x = vec.x, y = vec.y,
+        heading = math.rad(headingDeg or 0), playerCanDrive = false,
+        transportable = { randomTransportable = false },
+      },
+    },
+  }
+  local ok, err = pcall(coalition.addGroup, countryId, Group.Category.GROUND, groupData)
+  if not ok then util.log("ground %s failed: %s", name, tostring(err)); return nil end
+  if dcs.unitExists(name) or (dcs.groupAliveCount and dcs.groupAliveCount(name) > 0) then return name end
+  return nil
+end
+
+function dcs.unitAttributes(typeName)
+  if type(typeName) ~= "string" or not Unit or not Unit.getDescByName then return nil end
+  local ok, desc = pcall(Unit.getDescByName, typeName)
+  if ok and type(desc) == "table" and type(desc.attributes) == "table" then return desc.attributes end
+  return nil
+end
+
+function dcs.spawnPrisoners(name, typeName, point, count, headingDeg)
+  if type(name) ~= "string" or name == "" or not coalition or not coalition.addGroup then return nil end
+  local vec = util.toVec2(point)
+  local heading = math.rad(headingDeg or 0)
+  local units = {}
+  for i = 1, count do
+    local a = heading + (i - 1) * 2 * math.pi / count
+    units[i] = {
+      type = typeName, name = string.format("%s-%d", name, i), skill = "Average",
+      x = vec.x + math.cos(a) * 2, y = vec.y + math.sin(a) * 2, heading = heading, playerCanDrive = false,
+    }
+  end
+  local groupData = {
+    visible = false, hidden = false, task = "Ground Nothing", name = name,
+    x = vec.x, y = vec.y, start_time = 0,
+    route = { points = { { x = vec.x, y = vec.y, type = "Off Road", action = "Off Road", speed = 0 } } },
+    units = units,
+  }
+  local countryId = country and country.id and country.id.RUSSIA or 0
+  local ok, err = pcall(coalition.addGroup, countryId, Group.Category.GROUND, groupData)
+  if not ok then util.log("prisoners %s failed: %s", name, tostring(err)); return nil end
+  local function calm()
+    local g = Group.getByName(name)
+    if not g or not g:isExist() then return end
+    local c = g:getController()
+    if not c then return end
+    if AI and AI.Option and AI.Option.Ground then
+      pcall(c.setOption, c, AI.Option.Ground.id.ROE, AI.Option.Ground.val.ROE.WEAPON_HOLD)
+      pcall(c.setOption, c, AI.Option.Ground.id.ALARM_STATE, AI.Option.Ground.val.ALARM_STATE.GREEN)
+    end
+    pcall(c.setCommand, c, { id = "SetInvisible", params = { value = true } })
+    pcall(c.setCommand, c, { id = "SetImmortal", params = { value = true } })
+  end
+  calm()
+  CTD.after(1, calm)
+  return name
+end
+
+function dcs.spawnDocuments(name, point)
+  if not coalition or not coalition.addStaticObject then return nil end
+  local vec = util.toVec2(point)
+  local countryId = country and country.id and country.id.RUSSIA or 0
+  local data = {
+    name = name, type = "ammo_cargo", category = "Cargos", shape_name = "ammo_box_cargo",
+    canCargo = false, mass = 50, x = vec.x, y = vec.y, heading = 0, dead = false,
+  }
+  local ok, err = pcall(coalition.addStaticObject, countryId, data)
+  if not ok then util.log("documents %s failed: %s", name, tostring(err)); return nil end
+  return name
+end
+
+function dcs.terrainHeight(point)
+  if not land or not land.getHeight then return 0 end
+  local v = util.toVec2(point)
+  local h = land.getHeight({ x = v.x, y = v.y, z = v.y })
+  if type(h) ~= "number" or h < 0 then return 0 end
+  return h
+end
+
+function dcs.groupNamesWithPrefix(prefix)
+  local out = {}
+  if type(prefix) ~= "string" or prefix == "" or not coalition or not coalition.getGroups then return out end
+  for _, sideId in ipairs({ 0, 1, 2 }) do
+    for _, g in ipairs(coalition.getGroups(sideId, Group.Category.GROUND) or {}) do
+      local ok, name = pcall(function()
+        if not g:isExist() then return nil end
+        return g:getName()
+      end)
+      if ok and type(name) == "string" and name:sub(1, #prefix) == prefix then out[#out + 1] = name end
+    end
+  end
+  return out
+end
+
+function dcs.unitExists(unitName)
+  if type(unitName) ~= "string" or unitName == "" or not Unit or not Unit.getByName then return false end
+  local ok, u = pcall(Unit.getByName, unitName)
+  return ok and u ~= nil and u.isExist ~= nil and u:isExist()
+end
+
+function dcs.isPaved(point)
+  if not land or not land.getSurfaceType or not land.SurfaceType or not point then return false end
+  local p = util.toVec2(point)
+  local ok, kind = pcall(land.getSurfaceType, { x = p.x, y = p.y })
+  return ok and kind == land.SurfaceType.RUNWAY
+end
+
+local function runwayAxis(cx, cy, course, length)
+  local best, bestHits
+  for _, h in ipairs({ -course, course }) do
+    local ux, uy = math.cos(h), math.sin(h)
+    local hits = 0
+    for _, f in ipairs({ -0.4, -0.25, 0.25, 0.4 }) do
+      if dcs.isPaved({ x = cx + ux * length * f, y = cy + uy * length * f }) then hits = hits + 1 end
+    end
+    if not bestHits or hits > bestHits then best, bestHits = { ux, uy }, hits end
+  end
+  return best
+end
+
+function dcs.airfieldLayout(point, reach)
+  local out = { bases = {}, runways = {}, parking = {} }
+  if not world or not world.getAirbases or not point then return out end
+  local origin = util.toVec2(point)
+  local okList, list = pcall(world.getAirbases)
+  if not okList or type(list) ~= "table" then return out end
+  for _, ab in ipairs(list) do
+    pcall(function()
+      local desc = ab:getDesc()
+      if type(desc) ~= "table" or desc.category ~= 0 then return end
+      local p = ab:getPoint()
+      local center = { x = p.x, y = p.z }
+      if util.distance(center, origin) > reach then return end
+      out.bases[#out.bases + 1] = { name = ab:getName(), point = center, side = SIDES[ab:getCoalition()] or "neutral" }
+      local okR, runways = pcall(function() return ab:getRunways() end)
+      for _, rw in ipairs(okR and type(runways) == "table" and runways or {}) do
+        local pos = rw.position or {}
+        local length = rw.length or rw.Length or 0
+        if type(pos.x) == "number" and type(pos.z) == "number" and type(rw.course) == "number" and length > 0 then
+          local axis = runwayAxis(pos.x, pos.z, rw.course, length)
+          out.runways[#out.runways + 1] = {
+            x = pos.x, y = pos.z, ux = axis[1], uy = axis[2],
+            length = length, width = rw.width or rw.Width or 60, base = ab:getName(),
+          }
+        end
+      end
+      local okP, spots = pcall(function() return ab:getParking() end)
+      for _, spot in ipairs(okP and type(spots) == "table" and spots or {}) do
+        local v = spot.vTerminalPos
+        if v and type(v.x) == "number" and type(v.z) == "number" then out.parking[#out.parking + 1] = { x = v.x, y = v.z } end
+      end
+    end)
+  end
+  return out
+end
+
+function dcs.objectNear(point, radius)
+  if not world or not world.searchObjects or not Object or not Object.Category then return false end
+  local found = false
+  local volume = { id = world.VolumeType.SPHERE, params = { point = vec3(point), radius = radius } }
+  pcall(world.searchObjects, { Object.Category.SCENERY, Object.Category.STATIC, Object.Category.UNIT }, volume, function()
+    found = true
+    return false
+  end)
+  return found
+end
+
+function dcs.groundRise(point, step)
+  if not land or not land.getHeight or not point then return 0 end
+  local p = util.toVec2(point)
+  local ok, h0 = pcall(land.getHeight, { x = p.x, y = p.y })
+  if not ok then return 0 end
+  local rise = 0
+  for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+    local okH, h = pcall(land.getHeight, { x = p.x + d[1] * step, y = p.y + d[2] * step })
+    if okH and math.abs(h - h0) > rise then rise = math.abs(h - h0) end
+  end
+  return rise
+end
+
+function dcs.helipads()
+  local out = {}
+  if not world or not world.getAirbases then return out end
+  local ok, list = pcall(world.getAirbases)
+  if not ok or type(list) ~= "table" then return out end
+  for _, ab in ipairs(list) do
+    local okRow, row = pcall(function()
+      local desc = ab:getDesc()
+      if not desc or desc.category ~= 1 then return nil end
+      local p = ab:getPoint()
+      return { name = ab:getName(), x = p.x, y = p.z, side = SIDES[ab:getCoalition()] or "neutral", typeName = "FARP" }
+    end)
+    if okRow and row and type(row.name) == "string" then out[#out + 1] = row end
+  end
+  return out
+end
+
+function dcs.mgrsFull(point)
+  if not coord or not coord.LOtoLL or not coord.LLtoMGRS or not point then return nil end
+  local ok, lat, lon = pcall(coord.LOtoLL, vec3(point, 0))
+  if not ok or not lat then return nil end
+  local converted, m = pcall(coord.LLtoMGRS, lat, lon)
+  if not converted or type(m) ~= "table" then return nil end
+  return util.mgrsText(m)
+end
+
+function dcs.drawIntelRing(id, side, point, radius, text)
+  dcs.removeDrawing(id)
+  local sideId = SIDE_IDS[side] or -1
+  local circleId, textId = dcs.nextDrawId, dcs.nextDrawId + 1
+  dcs.nextDrawId = dcs.nextDrawId + 2
+  trigger.action.circleToAll(sideId, circleId, vec3(point), radius, { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 3, true, "")
+  trigger.action.textToAll(sideId, textId, vec3(point), { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 14, true, text)
+  dcs.drawIds[id] = { circleId, textId }
+end
+
+function dcs.drawIntelSquare(id, side, point, half, text)
+  dcs.removeDrawing(id)
+  local sideId = SIDE_IDS[side] or -1
+  local p = util.toVec2(point)
+  local rectId, textId = dcs.nextDrawId, dcs.nextDrawId + 1
+  dcs.nextDrawId = dcs.nextDrawId + 2
+  trigger.action.rectToAll(sideId, rectId, vec3({ x = p.x - half, y = p.y - half }), vec3({ x = p.x + half, y = p.y + half }),
+    { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 1, true, "")
+  trigger.action.textToAll(sideId, textId, vec3({ x = p.x, y = p.y + half * 1.5 }), { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 12, true, text)
+  dcs.drawIds[id] = { rectId, textId }
+end
+
+function dcs.inWater(point)
+  if not land or not land.getSurfaceType or not land.SurfaceType or not point then return false end
+  local p = util.toVec2(point)
+  local ok, kind = pcall(land.getSurfaceType, { x = p.x, y = p.y })
+  if not ok or type(kind) ~= "number" then return false end
+  return kind == land.SurfaceType.WATER or kind == land.SurfaceType.SHALLOW_WATER
 end
 
 function dcs.spawnMash(name, point)
@@ -3560,6 +3890,7 @@ end
 function outposts.onLoss(event)
   local name, side, category, pos = outposts.lossFrom(event)
   if not name or side ~= "red" or category ~= "ground" or not pos or outposts.counted[name] then return end
+  if CTD.dcs.isPrisoner and CTD.dcs.isPrisoner(name) then return end
   local point = util.toVec2(pos)
   for _, o in ipairs(outposts.list) do
     if outposts.status(o) ~= "captured" and o.zoneRadius > 0 and util.distance(point, o.point) <= o.zoneRadius then
@@ -3702,6 +4033,16 @@ end
 
 function factories.status(f)
   return factoryState(f.name).status
+end
+
+-- The factory that feeds an outpost: the nearest one still in the war. Intel uses this to keep
+-- a factory and its outposts as one set, so prisoner intel marks that set before the next.
+function factories.forOutpost(name)
+  if not CTD.outposts or not CTD.outposts.list or not CTD.outposts.nearestFactory then return nil end
+  for _, o in ipairs(CTD.outposts.list) do
+    if o.name == name then return CTD.outposts.nearestFactory(o.point) end
+  end
+  return nil
 end
 
 -- Applied once after loading the save: destroyed factories are rebuilt on restart, captured ones stay gone.
@@ -3900,6 +4241,830 @@ if not __ok then
   trigger.action.outText("THUNDERDOME failed while loading factories.lua: " .. tostring(__err), 60)
   return
 end end
+-- ===== airfields.lua =====
+do local __ok, __err = pcall(function()
+CTD = CTD or {}
+
+local util = CTD.util
+
+-- A CTD_REDAIRFIELD zone is a red airfield garrison: 6 to 12 single-vehicle groups spread over the
+-- whole zone, off the runways, taxiways, aprons, and parking spots, on random headings.
+local airfields = { list = {} }
+CTD.airfields = airfields
+
+local function cfg() return CTD.config.redAirfield end
+
+local function zoneState(name)
+  CTD.state.redAirfields = CTD.state.redAirfields or {}
+  CTD.state.redAirfields[name] = CTD.state.redAirfields[name] or {}
+  return CTD.state.redAirfields[name]
+end
+
+-- CTD_REDAIRFIELD-3 is 3 and CTD_REDAIRFIELD_3 is 3. The bare CTD_REDAIRFIELD is 0.
+function airfields.label(name)
+  local prefix = CTD.config.prefixes.redAirfield
+  local rest = tostring(name or ""):sub(#prefix + 1):gsub("^[-_]", "")
+  if rest == "" then return "0" end
+  return rest
+end
+
+function airfields.groupPrefix(label)
+  return "Red airfield " .. label .. " "
+end
+
+-- Two Tors, two tanks, two IFVs, and the rest drawn at random, shuffled so the required ones are not bunched.
+function airfields.garrisonBag(total)
+  local spec = cfg()
+  local bag = {}
+  for _, req in ipairs(spec.required) do
+    for _ = 1, req.count do bag[#bag + 1] = req.template end
+  end
+  local extra = total - #bag
+  if extra > 0 then
+    for _, t in ipairs(util.mixTemplates(spec.pool, extra)) do bag[#bag + 1] = t end
+  end
+  for i = #bag, 2, -1 do
+    local j = math.random(i)
+    bag[i], bag[j] = bag[j], bag[i]
+  end
+  return bag
+end
+
+local function insideRunway(p, rw, buffer)
+  local dx, dy = p.x - rw.x, p.y - rw.y
+  local along = dx * rw.ux + dy * rw.uy
+  local across = -dx * rw.uy + dy * rw.ux
+  return math.abs(along) <= rw.length / 2 + buffer and math.abs(across) <= rw.width / 2 + buffer
+end
+
+-- A FARP pad of either side, so nothing ends up inside the 40 m around one.
+local function padPoints()
+  local out = {}
+  if CTD.dcs.helipads then
+    for _, pad in ipairs(CTD.dcs.helipads() or {}) do out[#out + 1] = { x = pad.x, y = pad.y } end
+  end
+  return out
+end
+
+-- relax 0 is every rule. 1 halves the spacing. 2 also drops the object and slope checks.
+-- The runway, taxiway, apron, and parking rules are never relaxed.
+function airfields.spotOk(p, zone, layout, placed, pads, relax)
+  local spec = cfg()
+  if util.distance(p, zone.point) > zone.radius * spec.edgeFraction then return false end
+  if CTD.dcs.inWater and CTD.dcs.inWater(p) then return false end
+  if CTD.dcs.isPaved then
+    if CTD.dcs.isPaved(p) then return false end
+    for ring = 1, 2 do
+      local d = spec.pavedBuffer * ring / 2
+      for k = 0, 7 do
+        if CTD.dcs.isPaved(util.offset(p, k * math.pi / 4, d)) then return false end
+      end
+    end
+  end
+  for _, rw in ipairs(layout.runways) do
+    if insideRunway(p, rw, spec.runwayBuffer) then return false end
+  end
+  for _, spot in ipairs(layout.parking) do
+    if util.distance(p, spot) < spec.parkingBuffer then return false end
+  end
+  for _, pad in ipairs(pads) do
+    if util.distance(p, pad) < spec.padKeepout then return false end
+  end
+  local spacing = relax >= 1 and spec.spacing / 2 or spec.spacing
+  for _, q in ipairs(placed) do
+    if util.distance(p, q) < spacing then return false end
+  end
+  if relax < 2 then
+    if CTD.dcs.objectNear and CTD.dcs.objectNear(p, spec.objectBuffer) then return false end
+    if CTD.dcs.groundRise and CTD.dcs.groundRise(p, 15) > spec.maxRise then return false end
+  end
+  return true
+end
+
+-- Best of several valid draws: the one farthest from every vehicle already placed. That spreads the
+-- garrison over the whole zone instead of clumping where the first draws landed.
+function airfields.pickSpot(zone, layout, placed, pads)
+  local spec = cfg()
+  for relax = 0, 2 do
+    local best, bestGap
+    local found = 0
+    for _ = 1, spec.attempts do
+      local p = util.randomPointInCircle(zone.point, zone.radius * spec.edgeFraction)
+      if airfields.spotOk(p, zone, layout, placed, pads, relax) then
+        found = found + 1
+        local gap = math.huge
+        for _, q in ipairs(placed) do
+          local d = util.distance(p, q)
+          if d < gap then gap = d end
+        end
+        if not bestGap or gap > bestGap then best, bestGap = p, gap end
+        if found >= spec.candidates then break end
+      end
+    end
+    if best then return best end
+  end
+  return nil
+end
+
+function airfields.baseIn(zone, layout)
+  local best, bestDist
+  for _, b in ipairs(layout.bases) do
+    local d = util.distance(b.point, zone.point)
+    if d <= zone.radius + 1000 and (not bestDist or d < bestDist) then best, bestDist = b, d end
+  end
+  return best
+end
+
+function airfields.clear(label)
+  if not CTD.dcs.groupNamesWithPrefix or not CTD.dcs.destroyGroup then return 0 end
+  local n = 0
+  for _, name in ipairs(CTD.dcs.groupNamesWithPrefix(airfields.groupPrefix(label))) do
+    CTD.dcs.destroyGroup(name)
+    n = n + 1
+  end
+  return n
+end
+
+function airfields.seedZone(zone)
+  local spec = cfg()
+  local label = airfields.label(zone.name)
+  local layout = CTD.dcs.airfieldLayout and CTD.dcs.airfieldLayout(zone.point, zone.radius + 4000) or { bases = {}, runways = {}, parking = {} }
+  local base = airfields.baseIn(zone, layout)
+  if base and base.side == "blue" then
+    util.log("red airfield %s: %s is blue, no garrison", label, base.name)
+    return 0
+  end
+  local total = math.random(spec.min, spec.max)
+  local bag = airfields.garrisonBag(total)
+  local pads = padPoints()
+  local placed, spawned, inCapture = {}, 0, 0
+  for i, template in ipairs(bag) do
+    local spot = airfields.pickSpot(zone, layout, placed, pads)
+    if spot then
+      placed[#placed + 1] = spot
+      local name = CTD.dcs.spawnGroup(template, spot, string.format("Red airfield %s %d", label, i), math.random(0, 359))
+      if name then
+        spawned = spawned + 1
+        if base and util.distance(spot, base.point) <= spec.captureRadius then inCapture = inCapture + 1 end
+      end
+    else
+      util.log("red airfield %s: no clear ground for vehicle %d (%s)", label, i, template)
+    end
+  end
+  util.log("red airfield %s: %d of %d vehicles at %s, %d inside its 2 km capture circle, %d runways and %d parking spots kept clear",
+    label, spawned, total, base and base.name or "no airfield found", inCapture, #layout.runways, #layout.parking)
+  return spawned
+end
+
+function airfields.start()
+  local spec = cfg()
+  local prefix = CTD.config.prefixes.redAirfield
+  if not spec or not prefix or not CTD.dcs.zonesWithPrefix or not CTD.dcs.spawnGroup then return end
+  airfields.list = CTD.dcs.zonesWithPrefix(prefix)
+  for _, zone in ipairs(airfields.list) do
+    local label = airfields.label(zone.name)
+    local st = zoneState(zone.name)
+    local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(airfields.groupPrefix(label)) or {}
+    -- These vehicles are not written into the campaign file. A new launch finds none and places
+    -- a garrison again. A launch that still has them, and the same roll, does not add a second set.
+    if #existing == 0 or st.roll ~= spec.roll then
+      if st.roll ~= spec.roll then
+        local removed = airfields.clear(label)
+        if removed > 0 then util.log("red airfield %s rerolled, %d old vehicles removed", label, removed) end
+      end
+      st.count = airfields.seedZone(zone)
+      st.roll = spec.roll
+    end
+  end
+  util.log("red airfields: %d zones", #airfields.list)
+end
+
+return airfields
+
+end)
+if not __ok then
+  env.error("[CTD] failed while loading airfields.lua: " .. tostring(__err))
+  trigger.action.outText("THUNDERDOME failed while loading airfields.lua: " .. tostring(__err), 60)
+  return
+end end
+-- ===== intel.lua =====
+do local __ok, __err = pcall(function()
+CTD = CTD or {}
+
+local util = CTD.util
+
+-- A dotted black ring on the blue map once a blue ground unit has seen a factory Shelter, an
+-- outpost building, or a roadblock vehicle. Planes and helicopters do not locate a site: from
+-- above the hills they can see into every valley inside the range. The ring is not centred on
+-- the site, so it gives the area and not the spot. It is saved, drawn again on every launch,
+-- and removed when that site is destroyed. A site that red rebuilds has to be located again.
+local intel = {}
+CTD.intel = intel
+
+local function cfg() return CTD.config.intel end
+
+local NAMES = { factory = "Factory", outpost = "Outpost", roadblock = "Roadblock" }
+
+function intel.saved()
+  CTD.state.intel = CTD.state.intel or {}
+  return CTD.state.intel
+end
+
+local function roadblockCleared(name)
+  local st = CTD.state.roadblocks and CTD.state.roadblocks[name]
+  return st ~= nil and st.cleared == true
+end
+
+-- Other builds keep the zone size as radius or zoneRadius, so read either.
+local function radiusOf(t, fallback)
+  local r = tonumber(t.zoneRadius) or tonumber(t.radius) or 0
+  if r > 0 then return r end
+  return fallback
+end
+
+function intel.sites()
+  local out = {}
+  for _, f in ipairs(CTD.factories and CTD.factories.list or {}) do
+    out[#out + 1] = { name = f.name, point = f.point, radius = radiusOf(f, 500), kind = "factory",
+      gone = CTD.factories.status(f) ~= "active" }
+  end
+  for _, o in ipairs(CTD.outposts and CTD.outposts.list or {}) do
+    out[#out + 1] = { name = o.name, point = o.point, radius = radiusOf(o, 500), kind = "outpost",
+      gone = CTD.outposts.status(o) ~= "intact" }
+  end
+  for _, rb in ipairs(CTD.outposts and CTD.outposts.roadblocks or {}) do
+    out[#out + 1] = { name = rb.name, point = rb.point, radius = radiusOf(rb, 200), kind = "roadblock",
+      gone = roadblockCleared(rb.name) }
+  end
+  local valid = {}
+  for _, site in ipairs(out) do
+    if type(site.name) == "string" and type(site.point) == "table" then valid[#valid + 1] = site end
+  end
+  return valid
+end
+
+local function above(point, height)
+  local p = util.toVec2(point)
+  return { x = p.x, y = CTD.dcs.terrainHeight(p) + height, z = p.y }
+end
+
+-- What has to be seen: the building at the centre and any red static in the zone for a factory
+-- or an outpost, and the vehicles for a roadblock, which has no building.
+function intel.targets(site, statics)
+  local out = {}
+  if site.kind == "roadblock" then
+    for _, r in ipairs(CTD.dcs.groundUnitsInRadius("red", site.point, site.radius)) do
+      out[#out + 1] = r.pos3 or r.pos
+    end
+    return out
+  end
+  out[1] = above(site.point, cfg().buildingHeight)
+  for _, s in ipairs(statics) do
+    local p = { x = s.x, y = s.y }
+    if util.distance(p, site.point) <= site.radius then out[#out + 1] = above(p, cfg().buildingHeight) end
+  end
+  return out
+end
+
+function intel.spotted(site, statics, blue)
+  local near = {}
+  for _, u in ipairs(blue) do
+    if util.distance(u.pos, site.point) <= cfg().spotRange then near[#near + 1] = u end
+  end
+  if #near == 0 then return false end
+  for _, t in ipairs(intel.targets(site, statics)) do
+    for _, u in ipairs(near) do
+      if CTD.dcs.lineOfSight(u.pos3 or u.pos, t) then return true end
+    end
+  end
+  return false
+end
+
+function intel.text(site)
+  local grid = CTD.dcs.mgrsGrid and CTD.dcs.mgrsGrid(site.point) or nil
+  local text = NAMES[site.kind] .. " Located"
+  if type(grid) == "string" and grid ~= "" then text = text .. " " .. grid end
+  return text
+end
+
+function intel.draw(site, rec)
+  local p = util.toVec2(site.point)
+  local center = { x = p.x + rec.dx, y = p.y + rec.dy }
+  CTD.dcs.drawIntelRing("intel-" .. site.name, "blue", center, cfg().ringRadius, intel.text(site))
+end
+
+local drawn = {}
+local drawnExact = {}
+
+function intel.locate(site, source)
+  local angle = math.random() * 2 * math.pi
+  local dist = math.random() * cfg().offset * cfg().ringRadius
+  local rec = { dx = math.cos(angle) * dist, dy = math.sin(angle) * dist }
+  intel.saved()[site.name] = rec
+  intel.draw(site, rec)
+  drawn[site.name] = true
+  CTD.dcs.message("blue", (source or "Intel") .. ": " .. intel.text(site) .. ". The dotted ring on the F10 map is its rough area.", 15)
+  util.log("intel: %s located", site.name)
+end
+
+function intel.exactSaved()
+  CTD.state.intelExact = CTD.state.intelExact or {}
+  return CTD.state.intelExact
+end
+
+-- The building itself: the factory Shelter, or the road outpost, which is a unit of type "outpost".
+function intel.objectPoint(site)
+  local want = site.kind == "factory" and CTD.config.factory.hallType or CTD.config.outpost.structureType
+  for _, s in ipairs(CTD.dcs.staticObjects()) do
+    local p = { x = s.x, y = s.y }
+    if s.side == "red" and s.typeName == want and util.distance(p, site.point) <= site.radius then return p end
+  end
+  if site.kind == "outpost" then
+    for _, u in ipairs(CTD.dcs.groundUnitsInRadius("red", site.point, site.radius)) do
+      if u.typeName == want then return util.toVec2(u.pos) end
+    end
+  end
+  return util.toVec2(site.point)
+end
+
+function intel.exactText(site, point)
+  local grid = CTD.dcs.mgrsFull and CTD.dcs.mgrsFull(point) or nil
+  local text = NAMES[site.kind]
+  if type(grid) == "string" and grid ~= "" then text = text .. " " .. grid end
+  return text
+end
+
+function intel.drawExact(site, rec)
+  CTD.dcs.drawIntelSquare("intel-exact-" .. site.name, "blue", rec, cfg().squareHalf, intel.exactText(site, rec))
+end
+
+function intel.pinpoint(site, source)
+  local p = intel.objectPoint(site)
+  local rec = { x = p.x, y = p.y }
+  intel.exactSaved()[site.name] = rec
+  intel.drawExact(site, rec)
+  drawnExact[site.name] = true
+  CTD.dcs.message("blue", string.format("%s: %s exact location %s. The black square on the F10 map is on it.",
+    source or "Intel", NAMES[site.kind], intel.exactText(site, rec):sub(#NAMES[site.kind] + 2)), 20)
+  util.log("intel: %s pinpointed", site.name)
+end
+
+-- A factory and the outposts it feeds. An outpost no factory feeds is a set of its own.
+function intel.sets()
+  local sets, byFactory = {}, {}
+  for _, site in ipairs(intel.sites()) do
+    if site.kind == "factory" then
+      local set = { factory = site, sites = { site } }
+      byFactory[site.name] = set
+      sets[#sets + 1] = set
+    end
+  end
+  for _, site in ipairs(intel.sites()) do
+    if site.kind == "outpost" then
+      local f = CTD.factories and CTD.factories.forOutpost and CTD.factories.forOutpost(site.name)
+      local set = f and byFactory[f.name]
+      if set then
+        set.sites[#set.sites + 1] = site
+      else
+        sets[#sets + 1] = { sites = { site } }
+      end
+    end
+  end
+  return sets
+end
+
+function intel.blueBases()
+  local out = {}
+  for _, farp in ipairs(CTD.logistics and CTD.logistics.farps and CTD.logistics.farps() or {}) do
+    if type(farp.x) == "number" and type(farp.y) == "number" then out[#out + 1] = { x = farp.x, y = farp.y } end
+  end
+  for _, ab in ipairs(CTD.dcs.airbases and CTD.dcs.airbases() or {}) do
+    if ab.coalition == "blue" and ab.kind == "airdrome" and ab.logistics ~= false then out[#out + 1] = ab.point end
+  end
+  return out
+end
+
+local function baseDistance(point, bases)
+  local best
+  for _, b in ipairs(bases) do
+    local d = util.distance(point, b)
+    if not best or d < best then best = d end
+  end
+  return best or 0
+end
+
+local function pick(list)
+  if #list == 0 then return nil end
+  return list[math.random(#list)]
+end
+
+-- One prisoner or document case. The closest set to a blue FARP or airfield gives a ring for a
+-- site that has none, then the exact spot of each outpost, then the exact spot of its factory.
+-- A set with nothing left passes to the next closest.
+function intel.nextFromPrisoner(source)
+  local bases = intel.blueBases()
+  local ranked = {}
+  for _, set in ipairs(intel.sets()) do
+    local live, nearest = {}, nil
+    for _, site in ipairs(set.sites) do
+      if not site.gone then
+        live[#live + 1] = site
+        local d = baseDistance(site.point, bases)
+        if not nearest or d < nearest then nearest = d end
+      end
+    end
+    if #live > 0 then ranked[#ranked + 1] = { sites = live, distance = nearest } end
+  end
+  table.sort(ranked, function(a, b) return a.distance < b.distance end)
+  local rings, exact = intel.saved(), intel.exactSaved()
+  for _, set in ipairs(ranked) do
+    local unringed, outposts, factory = {}, {}, nil
+    for _, site in ipairs(set.sites) do
+      if not rings[site.name] then
+        unringed[#unringed + 1] = site
+      elseif not exact[site.name] then
+        if site.kind == "outpost" then outposts[#outposts + 1] = site else factory = site end
+      end
+    end
+    local site = pick(unringed)
+    if site then
+      intel.locate(site, source)
+      return site, "ring"
+    end
+    site = pick(outposts) or factory
+    if site then
+      intel.pinpoint(site, source)
+      return site, "exact"
+    end
+  end
+  CTD.dcs.message("blue", (source or "Intel") .. ": nothing new. Every factory and outpost still standing is already marked.", 15)
+  return nil
+end
+
+function intel.tick()
+  local saved = intel.saved()
+  local exact = intel.exactSaved()
+  local statics, blue
+  for _, site in ipairs(intel.sites()) do
+    local rec = saved[site.name]
+    if site.gone then
+      if drawn[site.name] then CTD.dcs.removeDrawing("intel-" .. site.name) end
+      if drawnExact[site.name] then CTD.dcs.removeDrawing("intel-exact-" .. site.name) end
+      drawn[site.name], saved[site.name] = nil, nil
+      drawnExact[site.name], exact[site.name] = nil, nil
+    elseif rec then
+      if not drawn[site.name] then
+        intel.draw(site, rec)
+        drawn[site.name] = true
+      end
+      if exact[site.name] and not drawnExact[site.name] then
+        intel.drawExact(site, exact[site.name])
+        drawnExact[site.name] = true
+      end
+    else
+      if not statics then
+        statics = {}
+        for _, s in ipairs(CTD.dcs.staticObjects()) do
+          if s.side == "red" then statics[#statics + 1] = s end
+        end
+        blue = CTD.dcs.groundUnitsInRadius("blue", nil, nil)
+      end
+      if intel.spotted(site, statics, blue) then intel.locate(site) end
+    end
+  end
+end
+
+function intel.report()
+  local sites, located = 0, 0
+  for _, site in ipairs(intel.sites()) do
+    sites = sites + 1
+    if intel.saved()[site.name] then located = located + 1 end
+  end
+  util.log("intel: watching %d factories, outposts, and roadblocks, %d already located", sites, located)
+end
+
+-- A failure here must not stop the rest of the campaign from starting.
+function intel.start()
+  drawn, drawnExact = {}, {}
+  local ok, err = pcall(function()
+    intel.tick()
+    intel.report()
+  end)
+  if not ok then util.log("intel: first check failed: %s", tostring(err)) end
+  CTD.every(cfg().interval, intel.tick, cfg().interval)
+end
+
+return intel
+
+end)
+if not __ok then
+  env.error("[CTD] failed while loading intel.lua: " .. tostring(__err))
+  trigger.action.outText("THUNDERDOME failed while loading intel.lua: " .. tostring(__err), 60)
+  return
+end end
+-- ===== prisoners.lua =====
+do local __ok, __err = pcall(function()
+CTD = CTD or {}
+
+local util = CTD.util
+
+-- Survivors of a destroyed red vehicle, and document cases from red columns. A blue player
+-- helicopter lands to take them aboard and lands again at a blue FARP or airfield to hand them
+-- over. Each prisoner and each case is one step of intel from intel.nextFromPrisoner. Nothing
+-- here is saved: survivors, cases, and what a helicopter carries are gone after a restart.
+local prisoners = { pickups = {}, cargo = {}, hitAt = {}, handled = {}, serial = 0 }
+CTD.prisoners = prisoners
+
+local function cfg() return CTD.config.prisoners end
+
+-- Only a factory column carries documents. This build names it "Column ". "Relief " is the other copy's name.
+local function inColumn(groupName)
+  if type(groupName) ~= "string" then return false end
+  return groupName:sub(1, 7) == "Relief " or groupName:sub(1, 7) == "Column "
+end
+
+-- Tanks carry a crew of 1 or 2, infantry carriers 2 to 4, a truck its driver.
+function prisoners.dismounts(typeName)
+  local a = CTD.dcs.unitAttributes and CTD.dcs.unitAttributes(typeName) or nil
+  if not a then return math.random(1, 2) end
+  if a.Infantry then return 0 end
+  if a.IFV or a.APC or a["Infantry carriers"] then return math.random(2, 4) end
+  if a.Tanks then return math.random(1, 2) end
+  if a.Trucks or a["Unarmed vehicles"] then return 1 end
+  return math.random(1, 2)
+end
+
+local function gridText(point)
+  local grid = CTD.dcs.mgrsGrid and CTD.dcs.mgrsGrid(point) or nil
+  if type(grid) == "string" and grid ~= "" then return " near " .. grid end
+  return ""
+end
+
+local function offset(point, distance)
+  local a = math.random() * 2 * math.pi
+  local p = util.toVec2(point)
+  return { x = p.x + math.cos(a) * distance, y = p.y + math.sin(a) * distance }, math.deg(a) % 360
+end
+
+function prisoners.addPickup(kind, name, point, count)
+  local life = kind == "documents" and cfg().documentLifetime or cfg().lifetime
+  local pickup = { kind = kind, name = name, point = point, count = count, expires = CTD.dcs.now() + life }
+  prisoners.pickups[#prisoners.pickups + 1] = pickup
+  local label = kind == "documents" and "Documents" or string.format("Prisoners x%d", count)
+  CTD.dcs.drawLabel("pickup-" .. name, "blue", point, label, 12, nil, { 1, 1, 1, 1 })
+  return pickup
+end
+
+function prisoners.spawnSurvivors(typeName, wreck)
+  local n = prisoners.dismounts(typeName)
+  if n <= 0 then return nil end
+  prisoners.serial = prisoners.serial + 1
+  local name = string.format("CTD Prisoner %d", prisoners.serial)
+  local spot, heading = offset(wreck, cfg().runDistance + math.random() * 5)
+  if not CTD.dcs.spawnPrisoners(name, cfg().infantryType, spot, n, heading) then return nil end
+  prisoners.addPickup("prisoners", name, spot, n)
+  CTD.dcs.message("blue", string.format("%d survivor%s bailed out of a destroyed %s%s. Land within %d m to take them aboard.",
+    n, n == 1 and "" or "s", typeName or "vehicle", gridText(spot), cfg().pickupRadius), 15)
+  util.log("prisoners: %s, %d from %s", name, n, tostring(typeName))
+  return name
+end
+
+function prisoners.dropDocuments(wreck)
+  prisoners.serial = prisoners.serial + 1
+  local name = string.format("CTD Documents %d", prisoners.serial)
+  local spot = offset(wreck, 8)
+  if not CTD.dcs.spawnDocuments(name, spot) then return nil end
+  prisoners.addPickup("documents", name, spot, 1)
+  CTD.dcs.message("blue", string.format("A document case fell from a destroyed column vehicle%s. Land within %d m to pick it up.",
+    gridText(spot), cfg().documentPickupRadius), 15)
+  util.log("prisoners: %s dropped", name)
+  return name
+end
+
+-- What the vehicle was while it still existed. A dead unit often reports no side, type, group,
+-- or position, so the death is judged from the last hit or kill.
+function prisoners.onHit(event)
+  local name = event.targetName
+  if type(name) ~= "string" then return end
+  local rec = prisoners.hitAt[name] or {}
+  rec.t = CTD.dcs.now()
+  rec.type = event.targetType or rec.type
+  rec.coalition = event.targetCoalition or rec.coalition
+  rec.category = event.targetCategory or rec.category
+  rec.groupName = event.targetGroupName or rec.groupName
+  rec.pos = event.targetPos or rec.pos
+  prisoners.hitAt[name] = rec
+end
+
+local function recentHit(name)
+  local rec = prisoners.hitAt[name]
+  if rec and CTD.dcs.now() - rec.t <= 300 then return rec end
+  return nil
+end
+
+-- DCS sends kill, dead, and unit lost for the same vehicle, so each name is handled once. A vehicle the
+-- script removed was never hit, so a reroll does not leave survivors.
+function prisoners.destroyed(name, info)
+  if type(name) ~= "string" or prisoners.handled[name] then return false end
+  if CTD.dcs.isPrisoner and CTD.dcs.isPrisoner(name) then return false end
+  local rec = recentHit(name)
+  if not rec then return false end
+  local side = info.coalition or rec.coalition
+  local category = info.category or rec.category
+  local pos = info.pos or rec.pos
+  if side ~= "red" or category ~= "ground" or not pos then return false end
+  prisoners.handled[name] = true
+  prisoners.hitAt[name] = nil
+  local typeName = info.type or rec.type
+  local groupName = info.groupName or rec.groupName
+  local survivors = math.random() < cfg().chance
+  local column = inColumn(groupName) or inColumn(name)
+  local documents = column and math.random() < cfg().documentChance
+  util.log("prisoners: %s (%s) destroyed, survivors %s, %s", name, tostring(typeName),
+    survivors and "yes" or "no", column and (documents and "document case" or "no document case") or "not a column")
+  if survivors then
+    local delay = cfg().spawnDelay or 0
+    if delay > 0 then
+      CTD.after(delay, function() prisoners.spawnSurvivors(typeName, pos) end)
+    else
+      prisoners.spawnSurvivors(typeName, pos)
+    end
+  end
+  if documents then prisoners.dropDocuments(pos) end
+  return true
+end
+
+function prisoners.onKill(event)
+  prisoners.onHit(event)
+  prisoners.destroyed(event.targetName, {
+    coalition = event.targetCoalition, category = event.targetCategory, pos = event.targetPos,
+    type = event.targetType, groupName = event.targetGroupName,
+  })
+end
+
+-- The kill event can land after the death, so a death with no hit yet is checked again a second later.
+function prisoners.onDead(event, retried)
+  local name = event.initiatorName
+  if type(name) ~= "string" or prisoners.handled[name] then return end
+  local info = {
+    coalition = event.initiatorCoalition, category = event.initiatorCategory, pos = event.pos,
+    type = event.initiatorType, groupName = event.groupName,
+  }
+  if not recentHit(name) then
+    if not retried then CTD.after(1, function() prisoners.onDead(event, true) end) end
+    return
+  end
+  prisoners.destroyed(name, info)
+end
+
+function prisoners.onAircraftLost(event)
+  local name = event.initiatorName
+  if name and prisoners.cargo[name] then prisoners.cargo[name] = nil end
+  for _, p in ipairs(prisoners.pickups) do
+    if p.boarding and p.boarding.unit == name then p.boarding = nil end
+  end
+end
+
+local function removePickup(i)
+  local p = table.remove(prisoners.pickups, i)
+  CTD.dcs.removeDrawing("pickup-" .. p.name)
+  if CTD.state.routes then CTD.state.routes[p.name] = nil end
+  return p
+end
+
+local function clearPickup(p)
+  if p.kind == "documents" then CTD.dcs.destroyStatic(p.name) else CTD.dcs.destroyGroup(p.name) end
+end
+
+local function load(unitName, kind, n)
+  local c = prisoners.cargo[unitName] or { prisoners = 0, documents = 0 }
+  c[kind] = c[kind] + n
+  prisoners.cargo[unitName] = c
+  return c
+end
+
+function prisoners.atBlueBase(pos)
+  local farp = CTD.logistics and CTD.logistics.farpAt and CTD.logistics.farpAt(pos, cfg().farpRadius)
+  if farp then return farp.label or farp.name or "the FARP" end
+  for _, ab in ipairs(CTD.dcs.airbases and CTD.dcs.airbases() or {}) do
+    if ab.coalition == "blue" and ab.kind == "airdrome" and util.distance(ab.point, pos) <= cfg().airfieldRadius then
+      return ab.name
+    end
+  end
+  return nil
+end
+
+function prisoners.deliver(heli, base)
+  local c = prisoners.cargo[heli.unitName]
+  prisoners.cargo[heli.unitName] = nil
+  local parts = {}
+  if c.prisoners > 0 then parts[#parts + 1] = string.format("%d prisoner%s", c.prisoners, c.prisoners == 1 and "" or "s") end
+  if c.documents > 0 then parts[#parts + 1] = string.format("%d document case%s", c.documents, c.documents == 1 and "" or "s") end
+  CTD.dcs.messageToUnit(heli.unitName, string.format("Handed over %s at %s.", table.concat(parts, " and "), base), 10)
+  util.log("prisoners: %s delivered %d prisoners, %d documents at %s", heli.unitName, c.prisoners, c.documents, base)
+  for i = 1, c.prisoners + c.documents do
+    local source = i <= c.prisoners and "Prisoner intel" or "Captured documents"
+    if not CTD.intel.nextFromPrisoner(source) then break end
+  end
+end
+
+local function landedNear(helis, point, radius)
+  local best, bestDist
+  for _, h in ipairs(helis) do
+    if h.onGround then
+      local d = util.distance(h.pos, point)
+      if d <= radius and (not bestDist or d < bestDist) then best, bestDist = h, d end
+    end
+  end
+  return best, bestDist
+end
+
+function prisoners.tick()
+  local now = CTD.dcs.now()
+  local helis, byUnit = {}, {}
+  for _, p in ipairs(CTD.dcs.players()) do
+    if p.coalition == "blue" and p.category == "helicopter" and p.unitName then
+      helis[#helis + 1] = p
+      byUnit[p.unitName] = p
+    end
+  end
+  for unitName in pairs(prisoners.cargo) do
+    if not byUnit[unitName] then prisoners.cargo[unitName] = nil end
+  end
+
+  for i = #prisoners.pickups, 1, -1 do
+    local p = prisoners.pickups[i]
+    local alive = p.kind == "documents" and CTD.dcs.isStaticAlive(p.name) or
+      (p.kind == "prisoners" and CTD.dcs.groupAliveCount(p.name) > 0)
+    if not alive then
+      removePickup(i)
+      if p.kind == "prisoners" then
+        CTD.dcs.message("blue", string.format("The survivors%s are gone.", gridText(p.point)), 10)
+        util.log("prisoners: %s died before pickup", p.name)
+      end
+    elseif now >= p.expires and not p.boarding then
+      clearPickup(p)
+      removePickup(i)
+    elseif p.kind == "documents" then
+      local heli = landedNear(helis, p.point, cfg().documentPickupRadius)
+      if heli then
+        clearPickup(p)
+        removePickup(i)
+        load(heli.unitName, "documents", 1)
+        CTD.dcs.messageToUnit(heli.unitName, "Document case aboard. Land at a blue FARP or airfield to hand it over.", 10)
+      end
+    elseif p.boarding then
+      local heli = byUnit[p.boarding.unit]
+      if not heli or not heli.onGround or util.distance(heli.pos, p.point) > cfg().pickupRadius + 30 then
+        if heli then CTD.dcs.messageToUnit(heli.unitName, "The prisoners stopped. Land again within " .. cfg().pickupRadius .. " m.", 8) end
+        p.boarding = nil
+      elseif now >= p.boarding.at then
+        local n = CTD.dcs.groupAliveCount(p.name)
+        clearPickup(p)
+        removePickup(i)
+        local c = load(heli.unitName, "prisoners", n)
+        CTD.dcs.messageToUnit(heli.unitName, string.format("%d prisoner%s aboard, %d in total. Land at a blue FARP or airfield to hand them over.",
+          n, n == 1 and "" or "s", c.prisoners), 10)
+      end
+    else
+      local heli, d = landedNear(helis, p.point, cfg().pickupRadius)
+      if heli then
+        local seconds = math.max(5, math.floor(d / cfg().walkSpeed + 0.5))
+        p.boarding = { unit = heli.unitName, at = now + seconds }
+        if CTD.dcs.routeGroup then CTD.dcs.routeGroup(p.name, heli.pos, false, 7) end
+        CTD.dcs.messageToUnit(heli.unitName, string.format("%d prisoner%s walking to the helicopter. Stay on the ground, boarding in %d seconds.",
+          p.count, p.count == 1 and "" or "s", seconds), 8)
+      end
+    end
+  end
+
+  for _, heli in ipairs(helis) do
+    if heli.onGround and prisoners.cargo[heli.unitName] then
+      local base = prisoners.atBlueBase(heli.pos)
+      if base then prisoners.deliver(heli, base) end
+    end
+  end
+end
+
+function prisoners.start()
+  prisoners.pickups, prisoners.cargo, prisoners.hitAt, prisoners.handled = {}, {}, {}, {}
+  CTD.events.on("hit", prisoners.onHit)
+  CTD.events.on("kill", prisoners.onKill)
+  CTD.events.on("dead", function(event) prisoners.onDead(event) end)
+  for _, id in ipairs({ "crash", "ejection", "pilotDead", "playerLeave" }) do
+    CTD.events.on(id, prisoners.onAircraftLost)
+  end
+  CTD.every(cfg().interval, prisoners.tick, cfg().interval)
+end
+
+return prisoners
+
+end)
+if not __ok then
+  env.error("[CTD] failed while loading prisoners.lua: " .. tostring(__err))
+  trigger.action.outText("THUNDERDOME failed while loading prisoners.lua: " .. tostring(__err), 60)
+  return
+end end
 -- ===== redair.lua =====
 do local __ok, __err = pcall(function()
 CTD = CTD or {}
@@ -4029,9 +5194,13 @@ local util = CTD.util
 
 -- Pilot lives. Utility helicopters are unlimited, everything else gets three.
 -- A life is lost when the pilot dies, ejects, crashes, or leaves the aircraft anywhere other than a base.
+-- Reslot, disconnect, and a landing in the water do not cost a life and do not leave a CSAR.
 -- Lives come back after 24 hours or when the pilot's CSAR is delivered to a MASH / base.
-local lives = { sorties = {}, weaponsLocked = {} }
+local lives = { sorties = {}, weaponsLocked = {}, excused = {} }
 CTD.lives = lives
+
+-- Crash and disconnect events can arrive in either order. Hold the life for this long.
+local SLOT_GRACE = 2
 
 local function cfg() return CTD.config.lives end
 
@@ -4122,16 +5291,78 @@ function lives.onBirth(e)
   end
 end
 
+-- The hook calls this when the player reslots or disconnects. A life already taken in the last half minute is put back.
+function lives.excuse(player, reason)
+  if type(player) ~= "string" or player == "" then return end
+  lives.excused[player] = { untilTime = CTD.dcs.now() + SLOT_GRACE + 15, reason = reason or "reslot" }
+  lives.refundRecent(player, 30)
+  if CTD.csar and CTD.csar.dropRecent then CTD.csar.dropRecent(player) end
+end
+
+function lives.excusedNow(player)
+  local mark = player and lives.excused[player]
+  if not mark then return false end
+  if CTD.dcs.now() > mark.untilTime then
+    lives.excused[player] = nil
+    return false
+  end
+  return true
+end
+
+function lives.refundRecent(player, seconds)
+  if type(player) ~= "string" then return 0 end
+  local rec = CTD.state.lives and CTD.state.lives[player]
+  if not rec or not rec.lost then return 0 end
+  local now = CTD.dcs.wallclock()
+  seconds = seconds or 30
+  local idx
+  for i, t in ipairs(rec.lost) do
+    if now - t <= seconds and (not idx or t > rec.lost[idx]) then idx = i end
+  end
+  if not idx then return 0 end
+  table.remove(rec.lost, idx)
+  return 1
+end
+
+local function inWater(pos)
+  return pos and CTD.csar and CTD.csar.onWater and CTD.csar.onWater(pos) or false
+end
+
+local function voidSortie(unitName, player)
+  local s = unitName and lives.sorties[unitName]
+  if s then s.ended = true end
+  if player and CTD.csar and CTD.csar.dropRecent then CTD.csar.dropRecent(player) end
+end
+
 function lives.onLost(e)
   if not e.initiatorName then return end
+  local s = lives.sorties[e.initiatorName]
+  local player = (s and s.player) or e.playerName
+  if lives.excusedNow(player) or inWater(e.pos) then
+    voidSortie(e.initiatorName, player)
+    return
+  end
   local reason = e.id == "ejection" and "ejected" or (e.id == "crash" and "crashed" or "killed")
-  lives.endSortie(e.initiatorName, reason)
+  local unitName = e.initiatorName
+  local pos = e.pos
+  CTD.after(SLOT_GRACE, function()
+    if lives.excusedNow(player) or inWater(pos) then
+      voidSortie(unitName, player)
+      return
+    end
+    lives.endSortie(unitName, reason)
+  end)
 end
 
 -- Leaving the aircraft away from a FARP, airfield or ship strands the crew: a life is lost and a CSAR is created.
+-- Reslot and disconnect are marked by the hook and do not strand anyone.
 function lives.onPlayerLeave(e)
   local s = lives.sorties[e.initiatorName]
   if not s or s.ended then return end
+  if lives.excusedNow(s.player) or inWater(e.pos) then
+    s.ended = true
+    return
+  end
   local atBase = e.pos and e.onGround and CTD.dcs.nearBase(e.pos, cfg().baseRadius)
   if atBase then
     s.ended = true
@@ -5425,11 +6656,15 @@ function csar.installHooks(inst)
     local player = event and event.IniPlayerName
     local point = csar.eventPoint(event)
     local where = point and csar.blocked(point)
-    if csar.isSpawnEvent(event) and csar.eventIsAircraft(event) and where then
-      local who = player or "A pilot"
-      local place = where == "airfield" and "an airfield" or "a FARP"
-      CTD.dcs.message("blue", string.format("No CSAR. %s went down at %s.", who, place), 12)
-      csar.clearBlocked()
+    local water = point and csar.onWater(point)
+    local excused = player and CTD.lives and CTD.lives.excusedNow and CTD.lives.excusedNow(player)
+    if csar.isSpawnEvent(event) and csar.eventIsAircraft(event) and (where or water or excused) then
+      if where then
+        local who = player or "A pilot"
+        local place = where == "airfield" and "an airfield" or "a FARP"
+        CTD.dcs.message("blue", string.format("No CSAR. %s went down at %s.", who, place), 12)
+        csar.clearBlocked()
+      end
       return
     end
     local crash = event and EVENTS and (event.id == EVENTS.PilotDead or event.id == EVENTS.Ejection)
@@ -5454,10 +6689,20 @@ function csar.installHooks(inst)
   -- Crash, ejection, zone spawn, and disembark all come through here.
   if inst._AddCsar then
     local stockAdd = inst._AddCsar
-    function inst:_AddCsar(coalitionSide, country, point, ...)
+    function inst:_AddCsar(coalitionSide, country, point, typeName, unitName, playerName, ...)
       local pos = csar.coordPoint(point)
-      if pos and csar.blocked(pos) then return end
-      return stockAdd(self, coalitionSide, country, point, ...)
+      if pos and (csar.blocked(pos) or csar.onWater(pos)) then return end
+      if playerName and CTD.lives and CTD.lives.excusedNow and CTD.lives.excusedNow(playerName) then return end
+      local before = {}
+      for _, pilot in pairs(self.downedPilots or {}) do
+        if pilot.name then before[pilot.name] = true end
+      end
+      local result = stockAdd(self, coalitionSide, country, point, typeName, unitName, playerName, ...)
+      local now = CTD.dcs.now()
+      for _, pilot in pairs(self.downedPilots or {}) do
+        if pilot.name and not before[pilot.name] then pilot.rhSpawned = now end
+      end
+      return result
     end
   end
   if inst.SpawnCSARAtZone then
@@ -5531,8 +6776,12 @@ function csar.installHooks(inst)
   inst:ScheduleOnce(2, csar.watch, inst)
   local function sweepPads()
     local n = csar.clearBlocked()
+    local wet = csar.clearWater()
     if n > 0 then
       CTD.dcs.message("blue", string.format("Removed %d downed pilot%s from FARP pads and airfields.", n, n == 1 and "" or "s"), 15)
+    end
+    if wet > 0 then
+      CTD.dcs.message("blue", string.format("Removed %d downed pilot%s from the water.", wet, wet == 1 and "" or "s"), 15)
     end
     CTD.after(30, sweepPads)
   end
@@ -5680,8 +6929,71 @@ function csar.clearBlocked()
   return removed
 end
 
+-- Shallow water and open water. land.SurfaceType is 2 and 3 in the Hoggit getSurfaceType page.
+function csar.onWater(point)
+  if type(point) ~= "table" or not land or not land.getSurfaceType then return false end
+  local ok, pos = pcall(util.toVec2, point)
+  if not ok or type(pos) ~= "table" or pos.x == nil then return false end
+  local got, kind = pcall(land.getSurfaceType, { x = pos.x, y = pos.y })
+  if not got or kind == nil then return false end
+  local water = land.SurfaceType and land.SurfaceType.WATER or 3
+  local shallow = land.SurfaceType and land.SurfaceType.SHALLOW_WATER or 2
+  return kind == water or kind == shallow
+end
+
+function csar.dropRecent(player, seconds)
+  local inst = csar.instance
+  if not inst or type(player) ~= "string" then return 0 end
+  seconds = seconds or 30
+  local now = CTD.dcs.now()
+  local removed = 0
+  for _, pilot in pairs(inst.downedPilots or {}) do
+    if pilot.alive ~= false and pilot.rhSpawned and now - pilot.rhSpawned <= seconds and (pilot.player == player or pilot.desc == player) then
+      csar.removeDowned(inst, pilot)
+      removed = removed + 1
+    end
+  end
+  return removed
+end
+
+-- A pilot already in the water is removed, and one recent life for that player is returned.
+function csar.clearWater()
+  local inst = csar.instance
+  local removed = 0
+  local players = {}
+  local seen = {}
+  if inst then
+    for _, pilot in pairs(inst.downedPilots or {}) do
+      if pilot.alive ~= false then
+        local pos = csar.positionOf(pilot)
+        if pos and csar.onWater(pos) then
+          local who = pilot.player
+          if pilot.name then seen[pilot.name] = true end
+          csar.removeDowned(inst, pilot)
+          removed = removed + 1
+          if who then players[who] = true end
+        end
+      end
+    end
+  end
+  if CTD.dcs.groundRoster then
+    for _, obj in ipairs(CTD.dcs.groundRoster()) do
+      if obj.name and not seen[obj.name] and csar.isPilotGroupName(obj.name) and csar.onWater(obj) then
+        seen[obj.name] = true
+        CTD.dcs.destroyGroup(obj.name)
+        removed = removed + 1
+      end
+    end
+  end
+  if CTD.lives and CTD.lives.refundRecent then
+    for who in pairs(players) do CTD.lives.refundRecent(who, 24 * 3600) end
+  end
+  return removed
+end
+
 function csar.spawnStranded(pos, player, typeName)
-  if not csar.instance or csar.blocked(pos) then return end
+  if not csar.instance or csar.blocked(pos) or csar.onWater(pos) then return end
+  if player and CTD.lives and CTD.lives.excusedNow and CTD.lives.excusedNow(player) then return end
   local zone = ZONE_RADIUS:New("CTD_STRANDED_" .. math.random(1, 1e6), util.toVec2(pos), 30, true)
   csar.instance:SpawnCSARAtZone(zone, coalition.side.BLUE, player, false, false, player, typeName, true)
 end
@@ -6214,6 +7526,9 @@ function CTD.start()
   CTD.logistics.start()
   CTD.outposts.start()
   CTD.factories.start()
+  if CTD.airfields then CTD.airfields.start() end
+  if CTD.intel then CTD.intel.start() end
+  if CTD.prisoners then CTD.prisoners.start() end
   CTD.redair.start()
   CTD.paratroopers.spawn()
   CTD.lives.start()

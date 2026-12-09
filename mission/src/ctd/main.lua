@@ -61,6 +61,9 @@ function CTD.start()
   CTD.logistics.start()
   CTD.outposts.start()
   CTD.factories.start()
+  if CTD.airfields then CTD.airfields.start() end
+  if CTD.intel then CTD.intel.start() end
+  if CTD.prisoners then CTD.prisoners.start() end
   CTD.redair.start()
   CTD.paratroopers.spawn()
   CTD.lives.start()

@@ -110,11 +110,15 @@ function csar.installHooks(inst)
     local player = event and event.IniPlayerName
     local point = csar.eventPoint(event)
     local where = point and csar.blocked(point)
-    if csar.isSpawnEvent(event) and csar.eventIsAircraft(event) and where then
-      local who = player or "A pilot"
-      local place = where == "airfield" and "an airfield" or "a FARP"
-      CTD.dcs.message("blue", string.format("No CSAR. %s went down at %s.", who, place), 12)
-      csar.clearBlocked()
+    local water = point and csar.onWater(point)
+    local excused = player and CTD.lives and CTD.lives.excusedNow and CTD.lives.excusedNow(player)
+    if csar.isSpawnEvent(event) and csar.eventIsAircraft(event) and (where or water or excused) then
+      if where then
+        local who = player or "A pilot"
+        local place = where == "airfield" and "an airfield" or "a FARP"
+        CTD.dcs.message("blue", string.format("No CSAR. %s went down at %s.", who, place), 12)
+        csar.clearBlocked()
+      end
       return
     end
     local crash = event and EVENTS and (event.id == EVENTS.PilotDead or event.id == EVENTS.Ejection)
@@ -139,10 +143,20 @@ function csar.installHooks(inst)
   -- Crash, ejection, zone spawn, and disembark all come through here.
   if inst._AddCsar then
     local stockAdd = inst._AddCsar
-    function inst:_AddCsar(coalitionSide, country, point, ...)
+    function inst:_AddCsar(coalitionSide, country, point, typeName, unitName, playerName, ...)
       local pos = csar.coordPoint(point)
-      if pos and csar.blocked(pos) then return end
-      return stockAdd(self, coalitionSide, country, point, ...)
+      if pos and (csar.blocked(pos) or csar.onWater(pos)) then return end
+      if playerName and CTD.lives and CTD.lives.excusedNow and CTD.lives.excusedNow(playerName) then return end
+      local before = {}
+      for _, pilot in pairs(self.downedPilots or {}) do
+        if pilot.name then before[pilot.name] = true end
+      end
+      local result = stockAdd(self, coalitionSide, country, point, typeName, unitName, playerName, ...)
+      local now = CTD.dcs.now()
+      for _, pilot in pairs(self.downedPilots or {}) do
+        if pilot.name and not before[pilot.name] then pilot.rhSpawned = now end
+      end
+      return result
     end
   end
   if inst.SpawnCSARAtZone then
@@ -216,8 +230,12 @@ function csar.installHooks(inst)
   inst:ScheduleOnce(2, csar.watch, inst)
   local function sweepPads()
     local n = csar.clearBlocked()
+    local wet = csar.clearWater()
     if n > 0 then
       CTD.dcs.message("blue", string.format("Removed %d downed pilot%s from FARP pads and airfields.", n, n == 1 and "" or "s"), 15)
+    end
+    if wet > 0 then
+      CTD.dcs.message("blue", string.format("Removed %d downed pilot%s from the water.", wet, wet == 1 and "" or "s"), 15)
     end
     CTD.after(30, sweepPads)
   end
@@ -365,8 +383,71 @@ function csar.clearBlocked()
   return removed
 end
 
+-- Shallow water and open water. land.SurfaceType is 2 and 3 in the Hoggit getSurfaceType page.
+function csar.onWater(point)
+  if type(point) ~= "table" or not land or not land.getSurfaceType then return false end
+  local ok, pos = pcall(util.toVec2, point)
+  if not ok or type(pos) ~= "table" or pos.x == nil then return false end
+  local got, kind = pcall(land.getSurfaceType, { x = pos.x, y = pos.y })
+  if not got or kind == nil then return false end
+  local water = land.SurfaceType and land.SurfaceType.WATER or 3
+  local shallow = land.SurfaceType and land.SurfaceType.SHALLOW_WATER or 2
+  return kind == water or kind == shallow
+end
+
+function csar.dropRecent(player, seconds)
+  local inst = csar.instance
+  if not inst or type(player) ~= "string" then return 0 end
+  seconds = seconds or 30
+  local now = CTD.dcs.now()
+  local removed = 0
+  for _, pilot in pairs(inst.downedPilots or {}) do
+    if pilot.alive ~= false and pilot.rhSpawned and now - pilot.rhSpawned <= seconds and (pilot.player == player or pilot.desc == player) then
+      csar.removeDowned(inst, pilot)
+      removed = removed + 1
+    end
+  end
+  return removed
+end
+
+-- A pilot already in the water is removed, and one recent life for that player is returned.
+function csar.clearWater()
+  local inst = csar.instance
+  local removed = 0
+  local players = {}
+  local seen = {}
+  if inst then
+    for _, pilot in pairs(inst.downedPilots or {}) do
+      if pilot.alive ~= false then
+        local pos = csar.positionOf(pilot)
+        if pos and csar.onWater(pos) then
+          local who = pilot.player
+          if pilot.name then seen[pilot.name] = true end
+          csar.removeDowned(inst, pilot)
+          removed = removed + 1
+          if who then players[who] = true end
+        end
+      end
+    end
+  end
+  if CTD.dcs.groundRoster then
+    for _, obj in ipairs(CTD.dcs.groundRoster()) do
+      if obj.name and not seen[obj.name] and csar.isPilotGroupName(obj.name) and csar.onWater(obj) then
+        seen[obj.name] = true
+        CTD.dcs.destroyGroup(obj.name)
+        removed = removed + 1
+      end
+    end
+  end
+  if CTD.lives and CTD.lives.refundRecent then
+    for who in pairs(players) do CTD.lives.refundRecent(who, 24 * 3600) end
+  end
+  return removed
+end
+
 function csar.spawnStranded(pos, player, typeName)
-  if not csar.instance or csar.blocked(pos) then return end
+  if not csar.instance or csar.blocked(pos) or csar.onWater(pos) then return end
+  if player and CTD.lives and CTD.lives.excusedNow and CTD.lives.excusedNow(player) then return end
   local zone = ZONE_RADIUS:New("CTD_STRANDED_" .. math.random(1, 1e6), util.toVec2(pos), 30, true)
   csar.instance:SpawnCSARAtZone(zone, coalition.side.BLUE, player, false, false, player, typeName, true)
 end

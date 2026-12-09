@@ -41,6 +41,28 @@ function util.mgrsSquare(mgrs)
   return mgrs.MGRSDigraph .. east .. north
 end
 
+function util.mgrsText(m)
+  if type(m) ~= "table" or type(m.MGRSDigraph) ~= "string" then return nil end
+  local function five(v) return string.format("%05d", math.floor(tonumber(v) or 0) % 100000) end
+  return string.format("%s %s %s %s", m.UTMZone or "", m.MGRSDigraph, five(m.Easting), five(m.Northing))
+end
+
+function util.mixTemplates(pool, n)
+  local bag = {}
+  for i, name in ipairs(pool) do bag[i] = name end
+  for i = #bag, 2, -1 do
+    local j = math.random(i)
+    bag[i], bag[j] = bag[j], bag[i]
+  end
+  local out = {}
+  for i = 1, n do
+    local pick = bag[((i - 1) % #bag) + 1]
+    if pick == out[#out] and #bag > 1 then pick = bag[(i % #bag) + 1] end
+    out[i] = pick
+  end
+  return out
+end
+
 function util.distance(a, b)
   local p, q = util.toVec2(a), util.toVec2(b)
   local dx, dy = p.x - q.x, p.y - q.y

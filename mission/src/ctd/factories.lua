@@ -54,6 +54,16 @@ function factories.status(f)
   return factoryState(f.name).status
 end
 
+-- The factory that feeds an outpost: the nearest one still in the war. Intel uses this to keep
+-- a factory and its outposts as one set, so prisoner intel marks that set before the next.
+function factories.forOutpost(name)
+  if not CTD.outposts or not CTD.outposts.list or not CTD.outposts.nearestFactory then return nil end
+  for _, o in ipairs(CTD.outposts.list) do
+    if o.name == name then return CTD.outposts.nearestFactory(o.point) end
+  end
+  return nil
+end
+
 -- Applied once after loading the save: destroyed factories are rebuilt on restart, captured ones stay gone.
 function factories.applySavedState()
   for _, f in ipairs(factories.list) do

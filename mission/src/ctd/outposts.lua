@@ -303,6 +303,7 @@ end
 function outposts.onLoss(event)
   local name, side, category, pos = outposts.lossFrom(event)
   if not name or side ~= "red" or category ~= "ground" or not pos or outposts.counted[name] then return end
+  if CTD.dcs.isPrisoner and CTD.dcs.isPrisoner(name) then return end
   local point = util.toVec2(pos)
   for _, o in ipairs(outposts.list) do
     if outposts.status(o) ~= "captured" and o.zoneRadius > 0 and util.distance(point, o.point) <= o.zoneRadius then

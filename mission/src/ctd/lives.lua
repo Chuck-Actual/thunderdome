@@ -4,9 +4,13 @@ local util = CTD.util
 
 -- Pilot lives. Utility helicopters are unlimited, everything else gets three.
 -- A life is lost when the pilot dies, ejects, crashes, or leaves the aircraft anywhere other than a base.
+-- Reslot, disconnect, and a landing in the water do not cost a life and do not leave a CSAR.
 -- Lives come back after 24 hours or when the pilot's CSAR is delivered to a MASH / base.
-local lives = { sorties = {}, weaponsLocked = {} }
+local lives = { sorties = {}, weaponsLocked = {}, excused = {} }
 CTD.lives = lives
+
+-- Crash and disconnect events can arrive in either order. Hold the life for this long.
+local SLOT_GRACE = 2
 
 local function cfg() return CTD.config.lives end
 
@@ -97,16 +101,78 @@ function lives.onBirth(e)
   end
 end
 
+-- The hook calls this when the player reslots or disconnects. A life already taken in the last half minute is put back.
+function lives.excuse(player, reason)
+  if type(player) ~= "string" or player == "" then return end
+  lives.excused[player] = { untilTime = CTD.dcs.now() + SLOT_GRACE + 15, reason = reason or "reslot" }
+  lives.refundRecent(player, 30)
+  if CTD.csar and CTD.csar.dropRecent then CTD.csar.dropRecent(player) end
+end
+
+function lives.excusedNow(player)
+  local mark = player and lives.excused[player]
+  if not mark then return false end
+  if CTD.dcs.now() > mark.untilTime then
+    lives.excused[player] = nil
+    return false
+  end
+  return true
+end
+
+function lives.refundRecent(player, seconds)
+  if type(player) ~= "string" then return 0 end
+  local rec = CTD.state.lives and CTD.state.lives[player]
+  if not rec or not rec.lost then return 0 end
+  local now = CTD.dcs.wallclock()
+  seconds = seconds or 30
+  local idx
+  for i, t in ipairs(rec.lost) do
+    if now - t <= seconds and (not idx or t > rec.lost[idx]) then idx = i end
+  end
+  if not idx then return 0 end
+  table.remove(rec.lost, idx)
+  return 1
+end
+
+local function inWater(pos)
+  return pos and CTD.csar and CTD.csar.onWater and CTD.csar.onWater(pos) or false
+end
+
+local function voidSortie(unitName, player)
+  local s = unitName and lives.sorties[unitName]
+  if s then s.ended = true end
+  if player and CTD.csar and CTD.csar.dropRecent then CTD.csar.dropRecent(player) end
+end
+
 function lives.onLost(e)
   if not e.initiatorName then return end
+  local s = lives.sorties[e.initiatorName]
+  local player = (s and s.player) or e.playerName
+  if lives.excusedNow(player) or inWater(e.pos) then
+    voidSortie(e.initiatorName, player)
+    return
+  end
   local reason = e.id == "ejection" and "ejected" or (e.id == "crash" and "crashed" or "killed")
-  lives.endSortie(e.initiatorName, reason)
+  local unitName = e.initiatorName
+  local pos = e.pos
+  CTD.after(SLOT_GRACE, function()
+    if lives.excusedNow(player) or inWater(pos) then
+      voidSortie(unitName, player)
+      return
+    end
+    lives.endSortie(unitName, reason)
+  end)
 end
 
 -- Leaving the aircraft away from a FARP, airfield or ship strands the crew: a life is lost and a CSAR is created.
+-- Reslot and disconnect are marked by the hook and do not strand anyone.
 function lives.onPlayerLeave(e)
   local s = lives.sorties[e.initiatorName]
   if not s or s.ended then return end
+  if lives.excusedNow(s.player) or inWater(e.pos) then
+    s.ended = true
+    return
+  end
   local atBase = e.pos and e.onGround and CTD.dcs.nearBase(e.pos, cfg().baseRadius)
   if atBase then
     s.ended = true

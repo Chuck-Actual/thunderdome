@@ -7,6 +7,8 @@ alwaysApply: true
 
 Read `docs/FRAMEWORK.md` before editing. It is how this server is built and what each mechanic does now. Before you finish, update the section of that file for the mechanic you changed. That update is how the next agent learns. Do not leave the lesson only in the chat.
 
+New work starts from `main`. That is the copy the game runs. A branch is a separate copy, and an open pull request is not in the running mission. Land finished work onto `main` in small pieces. Do not replace `outposts.lua` or `factories.lua`. This copy keeps the drive-time outpost hold and the Mi-26 that lands beside the factory.
+
 The owner hosts LAN tests from the DCS client on a personal PC. The dedicated server is a different computer and is not in use yet. The project moves there later. One DCS install cannot host and edit at the same time. Stop the mission before opening the Mission Editor.
 
 The server, missions, scripts, and docs are named Chuck's Thunderdome. Do not bring back the old name or the `RH` tag in a file, folder, message, log line, or editor name. The tag is `CTD`. Only `tools/migrate/ctd_migrate.lua` names the old files, because it converts them. Naming is in `docs/FRAMEWORK.md` under Names.

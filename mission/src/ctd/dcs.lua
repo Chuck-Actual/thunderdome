@@ -122,7 +122,7 @@ function dcs.normalize(event)
   init = ok and init or nil
   if init then
     e.initiatorName, e.initiatorType, e.initiatorCoalition = init.name, init.typeName, init.coalition
-    e.initiatorCategory, e.playerName, e.groupId = init.category, init.playerName, init.groupId
+    e.initiatorCategory, e.playerName, e.groupId, e.groupName = init.category, init.playerName, init.groupId, init.groupName
     e.pos, e.initiatorPos, e.onGround = init.pos, init.pos, init.inAir == false
   elseif event.initiator and event.initiator.getName then
     local okName, name = pcall(event.initiator.getName, event.initiator)
@@ -136,7 +136,7 @@ function dcs.normalize(event)
     local okT, target = pcall(describe, event.target)
     if okT and target then
       e.targetName, e.targetType, e.targetCoalition, e.targetCategory = target.name, target.typeName, target.coalition, target.category
-      e.targetPos = target.pos
+      e.targetPos, e.targetGroupName = target.pos, target.groupName
       e.targetIsCsarPilot = CTD.csar and CTD.csar.isDownedPilot and CTD.csar.isDownedPilot(target.groupName) or false
     end
   elseif id == "shot" then
@@ -274,6 +274,10 @@ local function unitInfo(u)
   }
 end
 
+function dcs.isPrisoner(name)
+  return type(name) == "string" and name:sub(1, 13) == "CTD Prisoner "
+end
+
 local function collect(side, point, radius, groundOnly)
   local out = {}
   local sideId = SIDE_IDS[side]
@@ -282,7 +286,7 @@ local function collect(side, point, radius, groundOnly)
     for _, cat in ipairs(cats) do
       for _, g in ipairs(coalition.getGroups(sideId, cat)) do
         for _, u in ipairs(g:getUnits()) do
-          if u:isExist() and u:getLife() > 0 then table.insert(out, unitInfo(u)) end
+          if u:isExist() and u:getLife() > 0 and not dcs.isPrisoner(u:getName()) then table.insert(out, unitInfo(u)) end
         end
       end
     end
@@ -290,7 +294,7 @@ local function collect(side, point, radius, groundOnly)
   end
   local volume = { id = world.VolumeType.SPHERE, params = { point = vec3(point), radius = radius } }
   world.searchObjects(Object.Category.UNIT, volume, function(u)
-    if u:getCoalition() == sideId and u:getLife() > 0 then
+    if u:getCoalition() == sideId and u:getLife() > 0 and not dcs.isPrisoner(u:getName()) then
       local cat = u:getDesc().category
       if not groundOnly or cat == Unit.Category.GROUND_UNIT then table.insert(out, unitInfo(u)) end
     end
@@ -1054,6 +1058,253 @@ function dcs.captureFarpStock(farp)
   farp.liquids = { [0] = live.fuelKg }
   farp.ammoItems = live.missiles
   return true
+end
+
+function dcs.spawnGround(name, typeName, point, side, headingDeg)
+  if type(name) ~= "string" or name == "" or not coalition or not coalition.addGroup then return nil end
+  if dcs.unitExists(name) then return name end
+  if dcs.groupAliveCount and dcs.groupAliveCount(name) > 0 then return name end
+  local vec = util.toVec2(point)
+  local countryId = country and country.id and (side == "blue" and country.id.USA or country.id.RUSSIA) or 0
+  local groupData = {
+    visible = true, hidden = false, task = "Ground Nothing", name = name,
+    x = vec.x, y = vec.y, start_time = 0,
+    route = { points = { { x = vec.x, y = vec.y, type = "Off Road", action = "Off Road", speed = 0 } } },
+    units = {
+      {
+        type = typeName, name = name, skill = "Average", x = vec.x, y = vec.y,
+        heading = math.rad(headingDeg or 0), playerCanDrive = false,
+        transportable = { randomTransportable = false },
+      },
+    },
+  }
+  local ok, err = pcall(coalition.addGroup, countryId, Group.Category.GROUND, groupData)
+  if not ok then util.log("ground %s failed: %s", name, tostring(err)); return nil end
+  if dcs.unitExists(name) or (dcs.groupAliveCount and dcs.groupAliveCount(name) > 0) then return name end
+  return nil
+end
+
+function dcs.unitAttributes(typeName)
+  if type(typeName) ~= "string" or not Unit or not Unit.getDescByName then return nil end
+  local ok, desc = pcall(Unit.getDescByName, typeName)
+  if ok and type(desc) == "table" and type(desc.attributes) == "table" then return desc.attributes end
+  return nil
+end
+
+function dcs.spawnPrisoners(name, typeName, point, count, headingDeg)
+  if type(name) ~= "string" or name == "" or not coalition or not coalition.addGroup then return nil end
+  local vec = util.toVec2(point)
+  local heading = math.rad(headingDeg or 0)
+  local units = {}
+  for i = 1, count do
+    local a = heading + (i - 1) * 2 * math.pi / count
+    units[i] = {
+      type = typeName, name = string.format("%s-%d", name, i), skill = "Average",
+      x = vec.x + math.cos(a) * 2, y = vec.y + math.sin(a) * 2, heading = heading, playerCanDrive = false,
+    }
+  end
+  local groupData = {
+    visible = false, hidden = false, task = "Ground Nothing", name = name,
+    x = vec.x, y = vec.y, start_time = 0,
+    route = { points = { { x = vec.x, y = vec.y, type = "Off Road", action = "Off Road", speed = 0 } } },
+    units = units,
+  }
+  local countryId = country and country.id and country.id.RUSSIA or 0
+  local ok, err = pcall(coalition.addGroup, countryId, Group.Category.GROUND, groupData)
+  if not ok then util.log("prisoners %s failed: %s", name, tostring(err)); return nil end
+  local function calm()
+    local g = Group.getByName(name)
+    if not g or not g:isExist() then return end
+    local c = g:getController()
+    if not c then return end
+    if AI and AI.Option and AI.Option.Ground then
+      pcall(c.setOption, c, AI.Option.Ground.id.ROE, AI.Option.Ground.val.ROE.WEAPON_HOLD)
+      pcall(c.setOption, c, AI.Option.Ground.id.ALARM_STATE, AI.Option.Ground.val.ALARM_STATE.GREEN)
+    end
+    pcall(c.setCommand, c, { id = "SetInvisible", params = { value = true } })
+    pcall(c.setCommand, c, { id = "SetImmortal", params = { value = true } })
+  end
+  calm()
+  CTD.after(1, calm)
+  return name
+end
+
+function dcs.spawnDocuments(name, point)
+  if not coalition or not coalition.addStaticObject then return nil end
+  local vec = util.toVec2(point)
+  local countryId = country and country.id and country.id.RUSSIA or 0
+  local data = {
+    name = name, type = "ammo_cargo", category = "Cargos", shape_name = "ammo_box_cargo",
+    canCargo = false, mass = 50, x = vec.x, y = vec.y, heading = 0, dead = false,
+  }
+  local ok, err = pcall(coalition.addStaticObject, countryId, data)
+  if not ok then util.log("documents %s failed: %s", name, tostring(err)); return nil end
+  return name
+end
+
+function dcs.terrainHeight(point)
+  if not land or not land.getHeight then return 0 end
+  local v = util.toVec2(point)
+  local h = land.getHeight({ x = v.x, y = v.y, z = v.y })
+  if type(h) ~= "number" or h < 0 then return 0 end
+  return h
+end
+
+function dcs.groupNamesWithPrefix(prefix)
+  local out = {}
+  if type(prefix) ~= "string" or prefix == "" or not coalition or not coalition.getGroups then return out end
+  for _, sideId in ipairs({ 0, 1, 2 }) do
+    for _, g in ipairs(coalition.getGroups(sideId, Group.Category.GROUND) or {}) do
+      local ok, name = pcall(function()
+        if not g:isExist() then return nil end
+        return g:getName()
+      end)
+      if ok and type(name) == "string" and name:sub(1, #prefix) == prefix then out[#out + 1] = name end
+    end
+  end
+  return out
+end
+
+function dcs.unitExists(unitName)
+  if type(unitName) ~= "string" or unitName == "" or not Unit or not Unit.getByName then return false end
+  local ok, u = pcall(Unit.getByName, unitName)
+  return ok and u ~= nil and u.isExist ~= nil and u:isExist()
+end
+
+function dcs.isPaved(point)
+  if not land or not land.getSurfaceType or not land.SurfaceType or not point then return false end
+  local p = util.toVec2(point)
+  local ok, kind = pcall(land.getSurfaceType, { x = p.x, y = p.y })
+  return ok and kind == land.SurfaceType.RUNWAY
+end
+
+local function runwayAxis(cx, cy, course, length)
+  local best, bestHits
+  for _, h in ipairs({ -course, course }) do
+    local ux, uy = math.cos(h), math.sin(h)
+    local hits = 0
+    for _, f in ipairs({ -0.4, -0.25, 0.25, 0.4 }) do
+      if dcs.isPaved({ x = cx + ux * length * f, y = cy + uy * length * f }) then hits = hits + 1 end
+    end
+    if not bestHits or hits > bestHits then best, bestHits = { ux, uy }, hits end
+  end
+  return best
+end
+
+function dcs.airfieldLayout(point, reach)
+  local out = { bases = {}, runways = {}, parking = {} }
+  if not world or not world.getAirbases or not point then return out end
+  local origin = util.toVec2(point)
+  local okList, list = pcall(world.getAirbases)
+  if not okList or type(list) ~= "table" then return out end
+  for _, ab in ipairs(list) do
+    pcall(function()
+      local desc = ab:getDesc()
+      if type(desc) ~= "table" or desc.category ~= 0 then return end
+      local p = ab:getPoint()
+      local center = { x = p.x, y = p.z }
+      if util.distance(center, origin) > reach then return end
+      out.bases[#out.bases + 1] = { name = ab:getName(), point = center, side = SIDES[ab:getCoalition()] or "neutral" }
+      local okR, runways = pcall(function() return ab:getRunways() end)
+      for _, rw in ipairs(okR and type(runways) == "table" and runways or {}) do
+        local pos = rw.position or {}
+        local length = rw.length or rw.Length or 0
+        if type(pos.x) == "number" and type(pos.z) == "number" and type(rw.course) == "number" and length > 0 then
+          local axis = runwayAxis(pos.x, pos.z, rw.course, length)
+          out.runways[#out.runways + 1] = {
+            x = pos.x, y = pos.z, ux = axis[1], uy = axis[2],
+            length = length, width = rw.width or rw.Width or 60, base = ab:getName(),
+          }
+        end
+      end
+      local okP, spots = pcall(function() return ab:getParking() end)
+      for _, spot in ipairs(okP and type(spots) == "table" and spots or {}) do
+        local v = spot.vTerminalPos
+        if v and type(v.x) == "number" and type(v.z) == "number" then out.parking[#out.parking + 1] = { x = v.x, y = v.z } end
+      end
+    end)
+  end
+  return out
+end
+
+function dcs.objectNear(point, radius)
+  if not world or not world.searchObjects or not Object or not Object.Category then return false end
+  local found = false
+  local volume = { id = world.VolumeType.SPHERE, params = { point = vec3(point), radius = radius } }
+  pcall(world.searchObjects, { Object.Category.SCENERY, Object.Category.STATIC, Object.Category.UNIT }, volume, function()
+    found = true
+    return false
+  end)
+  return found
+end
+
+function dcs.groundRise(point, step)
+  if not land or not land.getHeight or not point then return 0 end
+  local p = util.toVec2(point)
+  local ok, h0 = pcall(land.getHeight, { x = p.x, y = p.y })
+  if not ok then return 0 end
+  local rise = 0
+  for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+    local okH, h = pcall(land.getHeight, { x = p.x + d[1] * step, y = p.y + d[2] * step })
+    if okH and math.abs(h - h0) > rise then rise = math.abs(h - h0) end
+  end
+  return rise
+end
+
+function dcs.helipads()
+  local out = {}
+  if not world or not world.getAirbases then return out end
+  local ok, list = pcall(world.getAirbases)
+  if not ok or type(list) ~= "table" then return out end
+  for _, ab in ipairs(list) do
+    local okRow, row = pcall(function()
+      local desc = ab:getDesc()
+      if not desc or desc.category ~= 1 then return nil end
+      local p = ab:getPoint()
+      return { name = ab:getName(), x = p.x, y = p.z, side = SIDES[ab:getCoalition()] or "neutral", typeName = "FARP" }
+    end)
+    if okRow and row and type(row.name) == "string" then out[#out + 1] = row end
+  end
+  return out
+end
+
+function dcs.mgrsFull(point)
+  if not coord or not coord.LOtoLL or not coord.LLtoMGRS or not point then return nil end
+  local ok, lat, lon = pcall(coord.LOtoLL, vec3(point, 0))
+  if not ok or not lat then return nil end
+  local converted, m = pcall(coord.LLtoMGRS, lat, lon)
+  if not converted or type(m) ~= "table" then return nil end
+  return util.mgrsText(m)
+end
+
+function dcs.drawIntelRing(id, side, point, radius, text)
+  dcs.removeDrawing(id)
+  local sideId = SIDE_IDS[side] or -1
+  local circleId, textId = dcs.nextDrawId, dcs.nextDrawId + 1
+  dcs.nextDrawId = dcs.nextDrawId + 2
+  trigger.action.circleToAll(sideId, circleId, vec3(point), radius, { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 3, true, "")
+  trigger.action.textToAll(sideId, textId, vec3(point), { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 14, true, text)
+  dcs.drawIds[id] = { circleId, textId }
+end
+
+function dcs.drawIntelSquare(id, side, point, half, text)
+  dcs.removeDrawing(id)
+  local sideId = SIDE_IDS[side] or -1
+  local p = util.toVec2(point)
+  local rectId, textId = dcs.nextDrawId, dcs.nextDrawId + 1
+  dcs.nextDrawId = dcs.nextDrawId + 2
+  trigger.action.rectToAll(sideId, rectId, vec3({ x = p.x - half, y = p.y - half }), vec3({ x = p.x + half, y = p.y + half }),
+    { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 1, true, "")
+  trigger.action.textToAll(sideId, textId, vec3({ x = p.x, y = p.y + half * 1.5 }), { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 12, true, text)
+  dcs.drawIds[id] = { rectId, textId }
+end
+
+function dcs.inWater(point)
+  if not land or not land.getSurfaceType or not land.SurfaceType or not point then return false end
+  local p = util.toVec2(point)
+  local ok, kind = pcall(land.getSurfaceType, { x = p.x, y = p.y })
+  if not ok or type(kind) ~= "number" then return false end
+  return kind == land.SurfaceType.WATER or kind == land.SurfaceType.SHALLOW_WATER
 end
 
 function dcs.spawnMash(name, point)

@@ -4,7 +4,8 @@ Agents read this before editing. When you change a mechanic, update that mechani
 
 ## How an agent works here
 
-- Open new agents on this same project. `.cursor/rules/dcs-host.mdc` is always applied and points here.
+- Open new agents on this same project, on `main`. `main` is the copy the game runs. A branch is a separate copy, and an open pull request is not in the running mission. `.cursor/rules/dcs-host.mdc` is always applied and points here.
+- Land finished work onto `main` in small pieces and keep `lua5.1 tests/run.lua` green. Do not merge a branch that replaces `outposts.lua` or `factories.lua`. The other red-side copy uses a 2 minute hold and a different repair flight. This copy keeps the drive-time hold and the Mi-26 that lands beside the factory.
 - Stay inside the mechanic you were asked about. FARP warehouse and pad stock are not part of a CTLD task.
 - Edit `mission/src/ctd/*.lua`. From `mission/`, run `lua5.1 tests/run.lua` and then `lua5.1 tools/build.lua`. Commit `mission/dist/thunderdome.lua` with the source change.
 - The owner replaces `C:\Users\Hill\Saved Games\DCS\Missions\Thunderdome\thunderdome.lua`, quits the mission to the main menu, and hosts the newest `td_syria_a.miz` or `td_syria_b.miz` (see Campaign files). Replacing the script does not reload a mission that is already running.
@@ -64,9 +65,9 @@ It never overwrites a new-name file or folder that already exists, and it leaves
 
 `ctd_loader.lua` loads MOOSE, then `thunderdome.lua`. `tools/build.lua` concatenates the modules in this order, each inside its own `pcall`:
 
-`util`, `config`, `core`, `dcs`, `world`, `logistics`, `outposts`, `factories`, `redair`, `lives`, `markers`, `convoy`, `livemap`, `ctld`, `csar`, `main`
+`util`, `config`, `core`, `dcs`, `world`, `logistics`, `outposts`, `factories`, `airfields`, `intel`, `prisoners`, `redair`, `lives`, `markers`, `convoy`, `livemap`, `ctld`, `csar`, `main`
 
-`CTD.start` in `main.lua` loads the save, restores the world, then starts logistics, outposts, factories, red air, paratroopers, lives, markers, convoy, CTLD, CSAR, and the live map. `CTD.persistence.save` writes `Saved Games\DCS\thunderdome\campaign.lua`. Everything under `CTD.state` is that file.
+`CTD.start` in `main.lua` loads the save, restores the world, then starts logistics, outposts, factories, red airfields, intel, prisoners, red air, paratroopers, lives, markers, convoy, CTLD, CSAR, and the live map. `CTD.persistence.save` writes `Saved Games\DCS\thunderdome\campaign.lua`. Everything under `CTD.state` is that file.
 
 `server/Hooks/ctd_hooks.lua` is the server hook. It cannot see mission globals through `net.dostring_in`. Mission calls go through `a_do_script`.
 
@@ -88,6 +89,8 @@ It never overwrites a new-name file or folder that already exists, and it leaves
 ## Campaign files
 
 `server/Hooks/ctd_hooks.lua` writes the war into a mission about every 30 seconds and when the mission stops. It uses `mission/src/ctd/miz.lua`, installed beside the hook as `ctd_miz.lua`. The hosted file is locked, so it writes the other one of `td_syria_a.miz` and `td_syria_b.miz` (from `td_syria_start.miz` it writes the older slot). The scheduled restart hosts the file it just wrote. On the first frame, before the campaign script loads, a hosted slot that is older than the other slot is swapped for the newer one. Paths come from `lfs.writedir()`, so the same hook works in `Saved Games\DCS` and in `Saved Games\DCS.dcs_serverrelease` on another PC.
+
+The hook writes a campaign file only when Thunderdome is the mission running on this PC. A client on someone else's server (`DCS.isMultiplayer()` and not `DCS.isServer()`) gets no write and no slot swap. Any other mission, hosted or single player, is skipped when `thunderdome\world.lua` is older than `CTDHook.worldFreshSeconds` (180) after the hook asks for a save. The mission rewrites that file every 30 seconds, so an old file means the campaign script is not running. `dcs.log` gets one `campaign files left alone` line with the reason. Before 2026-12-08a, joining another server rebuilt both slots from `td_syria_start.miz` every 30 seconds, and that wiped every factory, outpost, red FARP, and red airfield zone from both files.
 
 `miz.patch` works from `world.lua`. A group already in the file is moved in place and keeps its ids and warehouse. A name in `baseline` or `seen` that is no longer alive leaves the file, with its warehouse entry. A FARP in `world.farps` with no pad yet, including one marked this session, is written as a `Heliports` static (`FARP`, `FARPS`, dynamic spawn, hot start allowed) plus its `config.farp.services` pieces. Each new pad gets a `warehouses` entry: limited fuel, munitions, and aircraft, 999 of each helicopter, no planes, and `jet_fuel.InitFuel` set from the saved kilograms in tons. A logistics center pad gets the unlimited entry. Pads already in the file only have `InitFuel` updated. `persistence/` is dropped from the copy. The trigger zone `CTD_SAVE_COPY` marks the file as a save, with property `savedAt` set to the world save time.
 
@@ -135,9 +138,11 @@ CSAR uses `CTD_TPL_DOWNED_PILOT` and the MOOSE CSAR module. Drop-off is that ten
 
 A crash, ejection, stranded crew, or disembark inside the block does not leave a downed pilot. The block is 400 m around every FARP pad and load point (`config.csar.blockFarp`), 400 m around a friendly ship or small pad, and 2500 m around a friendly airfield beacon (`config.csar.blockAirfield`). The pilot hears "No CSAR" and the life rules are unchanged. Pilots already standing in that block, including ones reloaded from the CSAR save, are deleted on launch and about every 30 seconds. `world` does not write `CTD Pilot` or `Downed Pilot` groups into the next mission file.
 
+Reslot and disconnect do not cost a life and do not leave a pilot. The server hook marks the player in `onPlayerTryChangeSlot` when they already hold a slot, and in `onPlayerDisconnect`. A crash or leave in the next few seconds ends the sortie with the life still there, and a pilot spawned in that moment is removed. A crash, ejection, or stranded crew over shallow water or open water (`land.getSurfaceType` 2 or 3) is the same: no CSAR and no life. A pilot already in the water is removed on the same pass as the pad cleanup, and one life lost in the last day for that player is returned.
+
 ### The rest
 
-Outposts, factories, red air, paratroopers, lives, map markers, convoys, and the live map each have their own module and start from `CTD.start`. Red ground units in this build spawn from templates again. They are not saved and restored as live groups. That persistence was removed with the MASH rollback.
+Outposts, factories, red airfields, intel, prisoners, red air, paratroopers, lives, map markers, convoys, and the live map each have their own module and start from `CTD.start`. Red ground units in this build spawn from templates again. They are not saved and restored as live groups. That persistence was removed with the MASH rollback.
 
 ### Outposts, roadblocks, and factories
 
@@ -155,6 +160,26 @@ A `CTD_REDFARP_` zone spawns a red FARP pad. It is not a player slot. The repair
 
 A `CTD_AO_` zone seeds clusters of 2 to 6 vehicles, spread across the zone. One cluster per 30 square kilometres, and no more than 16 clusters. Nothing replaces them. When every vehicle in that zone is dead, the save marks it cleared and later starts do not seed it. A restart while some are still alive seeds a new set, because those vehicles are not in the save. A captured outpost within 20 km keeps that area from being seeded.
 
+Every other red ground loss inside an outpost zone is counted. A `CTD Prisoner` group is not a red unit for that count, and its death does not spawn a replacement. The same exclusion is in `dcs.collect`, so a prisoner standing in the 5-mile circle does not paint it red.
+
+### Intel
+
+A blue ground unit within 10 statute miles, with line of sight to the building or the roadblock vehicles, locates a factory, an outpost, or a roadblock. Planes and helicopters do not. The mark is a dotted black ring, 5 statute miles across, drawn for blue only. Its centre is offset from the site, up to 0.6 of the ring radius, so the ring gives the area and not the spot. The text is `Factory Located` plus the MGRS square, and the same shape for an outpost or a roadblock. The offset is saved on `CTD.state.intel` and the ring is drawn again on the next launch. Destroying the site, or clearing the roadblock, takes the ring down and forgets it. A factory is gone when its status is not `active`. An outpost is gone when its status is not `intact`.
+
+A factory and the outposts fed by the nearest factory are one set (`factories.forOutpost`). Prisoner intel marks that whole set before it moves to the next set.
+
+### Prisoners and document cases
+
+A red ground vehicle that was hit and then destroyed has a 25 percent chance to leave survivors. Infantry leaves none. An IFV or APC leaves 2 to 4. A tank leaves 1 or 2. They spawn 8 seconds later, 40 m from the wreck, as `CTD Prisoner` groups of `Infantry AK`. A factory column can also drop a document case, at 25 percent. This build names that column `Column `. The prefix `Relief ` is accepted too. Other red groups do not drop a case.
+
+A blue helicopter on the ground within 150 m boards them. They walk to it. Lifting off cancels the walk. Another landing at a blue FARP (within 500 m) or a blue airfield (within 3000 m) hands them over. Each prisoner and each case is one step of intel: a ring for a site in the closest set that has none, then the exact square on each outpost in that set, then the exact square on its factory, then the next set. Survivors, cases, and whatever a helicopter is carrying are not saved.
+
+### Red airfields
+
+A `CTD_REDAIRFIELD` zone, with or without a number, gets a garrison of 6 to 12 single-vehicle groups. Two come from `CTD_TPL_RED_TOR`, two from `CTD_TPL_RED_ARMOR`, and two from `CTD_TPL_RED_IFV`. The rest are drawn from the red pool, including SA-8 and MANPADS. They are spread across the zone on random headings, off the runway, taxiway, apron, and parking, and clear of pads. A zone whose airfield is blue gets no garrison. `CTD_REDAIR_` fighter zones are not airfield garrisons.
+
+These vehicles are not written into the campaign file. A launch that finds none places a garrison. A launch that still has them does not add a second set. Raising `config.redAirfield.roll` removes the old set and places a new one. The saved coalition of a captured airfield, and the red FARP guard roll from the other copy, are not in this build.
+
 ## Do not repeat
 
 - Do not rebuild a FARP with `coalition.addGroup`. The dynamic-spawn list uses `coalition.addStaticObject` with `dynamicSpawn = true`, or the pad already saved in the mission.
@@ -162,3 +187,6 @@ A `CTD_AO_` zone seeds clusters of 2 to 6 vehicles, spread across the zone. One 
 - Do not respawn units from `persistence/Thunderdome.json` inside a `.miz`.
 - Do not export over the mission that is being hosted. Write the other campaign slot.
 - Do not compute the zip checksum bit by bit. The hook runs on the host's main thread every 30 seconds.
+- Do not let the hook write campaign files from a mission that is not Thunderdome, including another server's mission when this PC joins as a client.
+- Do not replace the outpost clock, the column mix, the circle colors, the 5 km factory reveal, or the Mi-26 that lands beside the factory. The other red-side copy is a different fight, and its hold is 2 minutes.
+- Do not count a `CTD Prisoner` group as red inside an outpost, and do not spawn a replacement when one of them dies.

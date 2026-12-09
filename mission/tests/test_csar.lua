@@ -83,3 +83,26 @@ T.test("a crash on the pad does not call the MOOSE spawn", function()
   inst:_AddCsar(2, 2, { x = 4000, y = 0, z = 4000 })
   T.eq(added, 1, "add in the field is kept")
 end)
+
+T.test("a pilot in the water is removed and the life comes back", function()
+  place()
+  land = {
+    SurfaceType = { LAND = 1, SHALLOW_WATER = 2, WATER = 3 },
+    getSurfaceType = function() return 3 end,
+  }
+  T.eq(CTD.csar.onWater({ x = 5, y = 5 }), true, "open water")
+  CTD.lives.lose("Hill", "crashed")
+  T.eq(CTD.lives.remaining("Hill"), 2)
+  CTD.csar.instance = {
+    downedPilots = {
+      { name = "CTD Pilot 9", alive = true, player = "Hill", rhPos = { x = 5, y = 5 }, rhSpawned = CTD.dcs.now() },
+    },
+  }
+  CTD.dcs.groundRoster = function() return {} end
+  T.eq(CTD.csar.clearWater(), 1)
+  T.eq(CTD.csar.instance.downedPilots[1].alive, false)
+  T.eq(CTD.lives.remaining("Hill"), 3)
+  land.getSurfaceType = function() return 1 end
+  T.eq(CTD.csar.onWater({ x = 5, y = 5 }), false, "dry ground")
+  land = nil
+end)

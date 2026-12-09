@@ -20,6 +20,8 @@ CTD.config = {
     roadblock = "CTD_ROADBLOCK_",
     area = "CTD_AO_",
     redFarp = "CTD_REDFARP_",
+    -- CTD_REDAIRFIELD, CTD_REDAIRFIELD-1, CTD_REDAIRFIELD_2. Not the CTD_REDAIR_ fighter zones.
+    redAirfield = "CTD_REDAIRFIELD",
     redHeliBase = "CTD_REDHELI_",
     redAirBase = "CTD_REDAIR_",
     blueZone = "CTD_BLUEZONE_",
@@ -53,6 +55,7 @@ CTD.config = {
     captureRadius = 500,
     captureUnitsRequired = 4,
     smokeInterval = 290,
+    hallType = "Shelter",
   },
 
   area = {
@@ -94,6 +97,60 @@ CTD.config = {
     defenderMax = 12,
     staticType = "outpost_road",
     staticCategory = "Fortifications",
+    structureType = "outpost_road",
+  },
+
+  intel = {
+    -- A blue ground unit this close, with line of sight, locates a factory, outpost, or roadblock.
+    -- Planes and helicopters do not. 10 statute miles.
+    spotRange = 10 * 1609.344,
+    buildingHeight = 6,
+    interval = 10,
+    ringRadius = 2.5 * 1609.344,
+    offset = 0.6,
+    squareHalf = 100,
+  },
+
+  prisoners = {
+    chance = 0.25,
+    spawnDelay = 8,
+    runDistance = 40,
+    infantryType = "Infantry AK",
+    pickupRadius = 150,
+    walkSpeed = 2,
+    lifetime = 1800,
+    documentChance = 0.25,
+    documentPickupRadius = 150,
+    documentLifetime = 600,
+    farpRadius = 500,
+    airfieldRadius = 3000,
+    interval = 2,
+  },
+
+  redAirfield = {
+    roll = 1,
+    min = 6,
+    max = 12,
+    required = {
+      { template = "CTD_TPL_RED_TOR", count = 2 },
+      { template = "CTD_TPL_RED_ARMOR", count = 2 },
+      { template = "CTD_TPL_RED_IFV", count = 2 },
+    },
+    pool = {
+      "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY",
+      "CTD_TPL_RED_SAM", "CTD_TPL_RED_SA8", "CTD_TPL_RED_MANPADS", "CTD_TPL_RED_INF",
+    },
+    pavedBuffer = 60,
+    runwayBuffer = 150,
+    parkingBuffer = 80,
+    padKeepout = 120,
+    spacing = 200,
+    objectBuffer = 30,
+    maxRise = 4,
+    edgeFraction = 0.97,
+    attempts = 80,
+    candidates = 10,
+    captureRadius = 2000,
   },
 
   redAir = {

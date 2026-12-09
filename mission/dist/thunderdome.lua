@@ -1061,6 +1061,7 @@ function dcs.normalize(event)
     local okT, target = pcall(describe, event.target)
     if okT and target then
       e.targetName, e.targetType, e.targetCoalition, e.targetCategory = target.name, target.typeName, target.coalition, target.category
+      e.targetPos, e.targetGroupName = target.pos, target.groupName
     end
     if type(event.weapon_name) == "string" and event.weapon_name ~= "" then
       e.weaponName = event.weapon_name
@@ -8157,31 +8158,73 @@ function prisoners.dropDocuments(wreck)
   return name
 end
 
+-- What the vehicle was while it still existed. A dead unit often reports no side, type, group,
+-- or position, so the death is judged from the last hit or kill.
 function prisoners.onHit(event)
-  if event.targetName then prisoners.hitAt[event.targetName] = CTD.dcs.now() end
+  local name = event.targetName
+  if type(name) ~= "string" then return end
+  local rec = prisoners.hitAt[name] or {}
+  rec.t = CTD.dcs.now()
+  rec.type = event.targetType or rec.type
+  rec.coalition = event.targetCoalition or rec.coalition
+  rec.category = event.targetCategory or rec.category
+  rec.groupName = event.targetGroupName or rec.groupName
+  rec.pos = event.targetPos or rec.pos
+  prisoners.hitAt[name] = rec
 end
 
-local function recentlyHit(name)
-  local hit = prisoners.hitAt[name]
-  return hit ~= nil and CTD.dcs.now() - hit <= 300
+local function recentHit(name)
+  local rec = prisoners.hitAt[name]
+  if rec and CTD.dcs.now() - rec.t <= 300 then return rec end
+  return nil
 end
 
--- DCS sends dead and unit lost for the same vehicle, so each name is handled once. A vehicle the
--- script removed was never hit, so a reroll does not leave survivors. The kill event can land
--- after the death, so a death with no hit yet is checked again a second later.
+-- DCS sends kill, dead, and unit lost for the same vehicle, so each name is handled once. A vehicle the
+-- script removed was never hit, so a reroll does not leave survivors.
+function prisoners.destroyed(name, info)
+  if type(name) ~= "string" or prisoners.handled[name] then return false end
+  if CTD.dcs.isPrisoner and CTD.dcs.isPrisoner(name) then return false end
+  local rec = recentHit(name)
+  if not rec then return false end
+  local side = info.coalition or rec.coalition
+  local category = info.category or rec.category
+  local pos = info.pos or rec.pos
+  if side ~= "red" or category ~= "ground" or not pos then return false end
+  prisoners.handled[name] = true
+  prisoners.hitAt[name] = nil
+  local typeName = info.type or rec.type
+  local groupName = info.groupName or rec.groupName
+  local survivors = math.random() < cfg().chance
+  local column = inColumn(groupName) or inColumn(name)
+  local documents = column and math.random() < cfg().documentChance
+  util.log("prisoners: %s (%s) destroyed, survivors %s, %s", name, tostring(typeName),
+    survivors and "yes" or "no", column and (documents and "document case" or "no document case") or "not a column")
+  if survivors then prisoners.spawnSurvivors(typeName, pos) end
+  if documents then prisoners.dropDocuments(pos) end
+  return true
+end
+
+function prisoners.onKill(event)
+  prisoners.onHit(event)
+  prisoners.destroyed(event.targetName, {
+    coalition = event.targetCoalition, category = event.targetCategory, pos = event.targetPos,
+    type = event.targetType, groupName = event.targetGroupName,
+  })
+end
+
+-- The kill event can land after the death, so a death with no hit yet is checked again a second later.
 function prisoners.onDead(event, retried)
   local name = event.initiatorName
   if type(name) ~= "string" or prisoners.handled[name] then return end
-  if CTD.dcs.isPrisoner and CTD.dcs.isPrisoner(name) then return end
-  if event.initiatorCoalition ~= "red" or event.initiatorCategory ~= "ground" or not event.pos then return end
-  if not recentlyHit(name) then
+  local info = {
+    coalition = event.initiatorCoalition, category = event.initiatorCategory, pos = event.pos,
+    type = event.initiatorType, groupName = event.groupName,
+  }
+  if not recentHit(name) then
     if not retried then CTD.after(1, function() prisoners.onDead(event, true) end) end
     return
   end
-  prisoners.handled[name] = true
-  prisoners.hitAt[name] = nil
-  if math.random() < cfg().chance then prisoners.spawnSurvivors(event.initiatorType, event.pos) end
-  if inColumn(event.groupName) and math.random() < cfg().documentChance then prisoners.dropDocuments(event.pos) end
+  prisoners.destroyed(name, info)
 end
 
 function prisoners.onAircraftLost(event)
@@ -8440,7 +8483,7 @@ end
 function prisoners.start()
   prisoners.pickups, prisoners.cargo, prisoners.hitAt, prisoners.handled = {}, {}, {}, {}
   CTD.events.on("hit", prisoners.onHit)
-  CTD.events.on("kill", prisoners.onHit)
+  CTD.events.on("kill", prisoners.onKill)
   CTD.events.on("dead", function(event) prisoners.onDead(event) end)
   for _, id in ipairs({ "crash", "ejection", "pilotDead", "playerLeave" }) do
     CTD.events.on(id, prisoners.onAircraftLost)

@@ -93,6 +93,33 @@ T.test("a kill event that lands after the death still counts as a hit", function
   T.eq(#w.prisonersSpawned, 1)
 end)
 
+T.test("a dead column vehicle that reports only its name still rolls, from what the hit saw", function()
+  local w = setup({ chance = 1, documentChance = 1 })
+  w.attributes["BMP-2"] = { IFV = true }
+  local name = "Relief Test 3#003-01"
+  CTD.events.dispatch({ id = "hit", targetName = name, targetType = "BMP-2", targetCoalition = "red",
+    targetCategory = "ground", targetGroupName = "Relief Test 3#003", targetPos = { x = 7000, y = 0, z = 500 } })
+  CTD.events.dispatch({ id = "dead", initiatorName = name })
+  CTD.events.dispatch({ id = "kill", targetName = name })
+  CTD.events.dispatch({ id = "dead", initiatorName = name })
+  w.advance(3)
+  T.eq(#w.prisonersSpawned, 1)
+  local cases = 0
+  for n, s in pairs(w.statics) do if n:sub(1, 14) == "CTD Documents " and s.alive then cases = cases + 1 end end
+  T.eq(cases, 1)
+  T.ok(w.anyMessage("survivor"))
+  T.ok(w.anyMessage("document case"))
+end)
+
+T.test("a kill event alone is enough when DCS sends no hit", function()
+  local w = setup({ chance = 1, documentChance = 1 })
+  CTD.events.dispatch({ id = "kill", targetName = "Relief Test 5#005-01", targetType = "T-72B", targetCoalition = "red",
+    targetCategory = "ground", targetGroupName = "Relief Test 5#005", targetPos = { x = 7000, y = 0, z = 900 } })
+  CTD.events.dispatch({ id = "dead", initiatorName = "Relief Test 5#005-01" })
+  w.advance(3)
+  T.eq(#w.prisonersSpawned, 1)
+end)
+
 T.test("prisoners do not count as red units and their deaths call no relief column", function()
   local w = setup()
   local red = #CTD.dcs.groundUnitsInRadius("red", { x = 10050, y = 0 }, 500)

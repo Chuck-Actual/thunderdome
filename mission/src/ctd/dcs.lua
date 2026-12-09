@@ -155,6 +155,7 @@ function dcs.normalize(event)
     local okT, target = pcall(describe, event.target)
     if okT and target then
       e.targetName, e.targetType, e.targetCoalition, e.targetCategory = target.name, target.typeName, target.coalition, target.category
+      e.targetPos, e.targetGroupName = target.pos, target.groupName
     end
     if type(event.weapon_name) == "string" and event.weapon_name ~= "" then
       e.weaponName = event.weapon_name

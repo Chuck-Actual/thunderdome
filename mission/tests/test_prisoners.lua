@@ -1,3 +1,5 @@
+local MILE = 1609.344
+
 local function setup(opts)
   opts = opts or {}
   local w = T.fresh()
@@ -18,6 +20,7 @@ local function setup(opts)
   CTD.intel.start()
   CTD.config.prisoners.chance = opts.chance or 1
   CTD.config.prisoners.documentChance = opts.documentChance or 0
+  CTD.config.prisoners.testColumn = false
   CTD.prisoners.start()
   return w
 end
@@ -224,6 +227,36 @@ T.test("cargo is lost when the helicopter crashes", function()
   heli(w, { x = 0, y = 0 }, true)
   w.advance(3)
   T.eq(rings(w), 0)
+end)
+
+T.test("a test column parks 8 column vehicles on the road 2 miles from Paphos and does not shoot", function()
+  local w = setup()
+  w.airbases = { { name = "Paphos", point = { x = 0, y = 0 }, kind = "airdrome", coalition = "blue" } }
+  w.roadPoint = function(p)
+    if p.x < 0 then return { x = 80, y = 0 } end
+    return { x = p.x, y = p.y }
+  end
+  CTD.config.prisoners.testColumn = true
+  T.eq(CTD.prisoners.placeTestColumn(), 8)
+  local parked = {}
+  for name, g in pairs(w.groups) do
+    if name:sub(1, 12) == "Relief Test " then parked[#parked + 1] = g end
+  end
+  T.eq(#parked, 8)
+  table.sort(parked, function(a, b) return a.pos.x < b.pos.x end)
+  T.ok(parked[1].pos.x > 1.5 * MILE, "not the airfield road")
+  T.ok(CTD.util.distance(parked[1].pos, { x = 2 * MILE, y = 0 }) < 50, "head of the column is 2 miles out")
+  T.ok(math.abs(parked[2].pos.x - parked[1].pos.x - 120) < 1, "spaced along the road")
+  local held = 0
+  for name in pairs(w.held) do if name:sub(1, 12) == "Relief Test " then held = held + 1 end end
+  T.eq(held, 8)
+  T.eq(w.drawings["test-column"].text, "Test column")
+  T.eq(#w.smokes, 1)
+  T.ok(w.anyMessage("will not shoot"))
+  T.ok(w.anyMessage("25%%"))
+  T.eq(CTD.config.prisoners.chance, 1)
+  T.eq(CTD.config.prisoners.documentChance, 0)
+  T.eq(CTD.world.excluded("Relief Test 1#001"), true)
 end)
 
 T.test("survivors left on the ground are removed after the lifetime", function()

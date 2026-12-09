@@ -521,6 +521,46 @@ function dcs.roadPoint(point)
   return nil
 end
 
+-- Points along a road from one spot to another. DCS returns the shape of the road, not a straight line.
+function dcs.roadPath(from, to)
+  if not land or not land.findPathOnRoads or not from or not to then return nil end
+  local a, b = util.toVec2(from), util.toVec2(to)
+  local ok, path = pcall(land.findPathOnRoads, "roads", a.x, a.y, b.x, b.y)
+  if not ok or type(path) ~= "table" then return nil end
+  local out = {}
+  for _, p in ipairs(path) do
+    if type(p) == "table" and type(p.x) == "number" then
+      local y = p.y
+      if type(y) ~= "number" then y = p.z end
+      if type(y) == "number" then out[#out + 1] = { x = p.x, y = y } end
+    end
+  end
+  if #out < 2 then return nil end
+  return out
+end
+
+-- Parked so it does not shoot, and invisible to AI so the airfield does not kill it first.
+-- A player still sees the vehicle.
+function dcs.holdFire(groupName)
+  local function calm()
+    if not Group or not Group.getByName then return end
+    local ok, g = pcall(Group.getByName, groupName)
+    if not ok or not g or not g.isExist or not g:isExist() then return end
+    local c = g.getController and g:getController()
+    if not c then return end
+    if AI and AI.Option and AI.Option.Ground and AI.Option.Ground.id and AI.Option.Ground.val then
+      local ground = AI.Option.Ground
+      if ground.id.ROE and ground.val.ROE then pcall(c.setOption, c, ground.id.ROE, ground.val.ROE.WEAPON_HOLD) end
+      if ground.id.ALARM_STATE and ground.val.ALARM_STATE then
+        pcall(c.setOption, c, ground.id.ALARM_STATE, ground.val.ALARM_STATE.GREEN)
+      end
+    end
+    pcall(c.setCommand, c, { id = "SetInvisible", params = { value = true } })
+  end
+  calm()
+  if CTD.after then CTD.after(1, calm) end
+end
+
 local function routeSpeed(speedKmh)
   local kmh = speedKmh or 80
   if kmh > 80 then kmh = 80 end

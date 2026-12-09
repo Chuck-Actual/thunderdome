@@ -231,6 +231,127 @@ function prisoners.tick()
   end
 end
 
+local MILE = 1609.344
+
+function prisoners.paphos()
+  for _, ab in ipairs(CTD.dcs.airbases and CTD.dcs.airbases() or {}) do
+    if type(ab.name) == "string" and ab.name:lower() == "paphos" and ab.point then return util.toVec2(ab.point) end
+  end
+  if CTD.dcs.zonesWithPrefix then
+    for _, z in ipairs(CTD.dcs.zonesWithPrefix("CTD_FARP_")) do
+      if z.name == "CTD_FARP_Paphos" and z.point then return util.toVec2(z.point) end
+    end
+  end
+  return nil
+end
+
+-- Spots this far apart along a road path. A short path gives fewer spots.
+function prisoners.spread(path, spacing, count)
+  if type(path) ~= "table" or #path == 0 or count < 1 then return {} end
+  local spots = { util.toVec2(path[1]) }
+  local acc = 0
+  for i = 2, #path do
+    local a, b = util.toVec2(path[i - 1]), util.toVec2(path[i])
+    local seg = util.distance(a, b)
+    local walked = 0
+    while walked < seg - 0.01 and #spots < count do
+      local need = spacing - acc
+      if walked + need <= seg + 0.01 then
+        local t = seg > 0 and (walked + need) / seg or 0
+        spots[#spots + 1] = { x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t }
+        walked = walked + need
+        acc = 0
+      else
+        acc = acc + (seg - walked)
+        walked = seg
+      end
+    end
+    if #spots >= count then break end
+  end
+  return spots
+end
+
+-- The road point nearest the 2 mile ring. A snap back to the airfield road is rejected.
+function prisoners.testRoad(base)
+  local want = (cfg().testMiles or 2) * MILE
+  local best
+  for i = 0, 23 do
+    local bearing = i * (math.pi / 12)
+    local aim = util.offset(base, bearing, want)
+    local road = CTD.dcs.roadPoint and CTD.dcs.roadPoint(aim) or nil
+    if road then
+      local fromBase = util.distance(road, base)
+      local snap = util.distance(road, aim)
+      if fromBase > want * 0.65 and fromBase < want * 1.4 and snap < 1500 then
+        local err = math.abs(fromBase - want) + snap * 0.25
+        if not best or err < best.err then best = { point = road, bearing = bearing, err = err } end
+      end
+    end
+  end
+  return best
+end
+
+-- Eight of the same vehicles a real column uses, parked on the road. The 25% rolls are the live ones.
+-- Removed on the install after this test: set config.prisoners.testColumn false.
+function prisoners.placeTestColumn()
+  if not cfg().testColumn then return 0 end
+  local base = prisoners.paphos()
+  if not base then
+    util.log("prisoners: test column skipped, Paphos was not found")
+    return 0
+  end
+  local picked = prisoners.testRoad(base)
+  if not picked then
+    util.log("prisoners: test column found no road about 2 miles from Paphos")
+    CTD.dcs.message("blue", "Test column found no road about 2 miles from Paphos.", 15)
+    return 0
+  end
+  local count = cfg().testCount or 8
+  local spacing = cfg().testSpacing or 120
+  local far = util.offset(picked.point, picked.bearing, spacing * (count - 1) + 400)
+  local path = CTD.dcs.roadPath and CTD.dcs.roadPath(picked.point, far) or nil
+  local spots = path and prisoners.spread(path, spacing, count) or {}
+  if #spots < 4 then
+    spots = { picked.point }
+    local prev = picked.point
+    for _ = 2, count do
+      local aim = util.offset(prev, picked.bearing, spacing)
+      local road = CTD.dcs.roadPoint and CTD.dcs.roadPoint(aim) or aim
+      if util.distance(road, prev) < 40 then road = aim end
+      spots[#spots + 1] = road
+      prev = road
+    end
+  end
+  local pool = CTD.config.outpost and CTD.config.outpost.columnPool or {}
+  if #pool == 0 then return 0 end
+  local picks = util.mixTemplates(pool, #spots)
+  local names = {}
+  local facing = math.floor((math.deg(picked.bearing) % 360) + 0.5) % 360
+  for i, spot in ipairs(spots) do
+    local name = CTD.dcs.spawnGroup(picks[i], spot, "Relief Test " .. i, facing)
+    if name then
+      names[#names + 1] = name
+      if CTD.dcs.holdFire then CTD.dcs.holdFire(name) end
+    end
+  end
+  if #names == 0 then
+    util.log("prisoners: test column spawned nothing")
+    return 0
+  end
+  local head = spots[1]
+  CTD.dcs.drawLabel("test-column", "blue", head, "Test column", 16, nil, { 1, 0.85, 0.2, 1 })
+  if CTD.dcs.smoke then
+    local color = trigger and trigger.smokeColor and trigger.smokeColor.Orange or 3
+    CTD.dcs.smoke(head, color)
+  end
+  local miles = cfg().testMiles or 2
+  CTD.dcs.message("blue", string.format(
+    "Test column parked on the road %d miles from Paphos%s. The yellow Test column mark is on the F10 map, and orange smoke is on the first vehicle. %d vehicles, weapons held. They will not shoot. Each one still rolls 25%% for prisoners and 25%% for a document case.",
+    miles, gridText(head), #names), 30)
+  util.log("prisoners: test column, %d vehicles, %.0f m from Paphos", #names, util.distance(head, base))
+  return #names
+end
+
 function prisoners.start()
   prisoners.pickups, prisoners.cargo, prisoners.hitAt, prisoners.handled = {}, {}, {}, {}
   CTD.events.on("hit", prisoners.onHit)
@@ -240,6 +361,8 @@ function prisoners.start()
     CTD.events.on(id, prisoners.onAircraftLost)
   end
   CTD.every(cfg().interval, prisoners.tick, cfg().interval)
+  local ok, err = pcall(prisoners.placeTestColumn)
+  if not ok then util.log("prisoners: test column failed: %s", tostring(err)) end
 end
 
 return prisoners

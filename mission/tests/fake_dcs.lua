@@ -234,6 +234,16 @@ function fake.new()
   function dcs.lineOfSight(a, b) return w.lineOfSight(a, b) end
   function w.lineOfSight() return true end
   function dcs.terrainHeight() return 0 end
+  function dcs.roadPoint(p)
+    if w.roadPoint then return w.roadPoint(p) end
+    return util.toVec2(p)
+  end
+  function dcs.roadPath(a, b)
+    if w.roadPath then return w.roadPath(a, b) end
+    return { util.toVec2(a), util.toVec2(b) }
+  end
+  w.held = {}
+  function dcs.holdFire(name) w.held[name] = true end
   function dcs.toLatLon(p) return 35 + p.x / 111000, 36 + p.y / 91000 end
   function dcs.marks() return {} end
 

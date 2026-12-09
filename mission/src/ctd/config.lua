@@ -147,6 +147,12 @@ CTD.config = {
     farpRadius = 500,
     airfieldRadius = 3000,
     interval = 2,
+    -- Temporary, for the host's test. Eight column vehicles parked on the road this many miles from Paphos.
+    -- The 25% rolls are unchanged. Set this false to stop spawning them. They are not saved.
+    testColumn = true,
+    testMiles = 2,
+    testCount = 8,
+    testSpacing = 120,
   },
 
   redAir = {

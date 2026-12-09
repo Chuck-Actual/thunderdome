@@ -12,7 +12,7 @@ function chat.handle(playerName, text)
     local left = CTD.lives.remaining(playerName)
     local msg = string.format("%s: %d of %d lives.", playerName, left, CTD.config.lives.max)
     if left < CTD.config.lives.max then
-      msg = msg .. " Next life returns in " .. util.formatDuration(CTD.lives.nextRestoreIn(playerName)) .. "."
+      msg = msg .. " Lives come back at the next mission restart, or when your pilot is rescued."
     end
     CTD.dcs.message("blue", msg, 15)
   elseif cmd == "-farps" then
@@ -37,10 +37,17 @@ end
 
 -- Called by the hook shortly before an automatic restart.
 function CTD.shutdown()
-  CTD.persistence.save()
-  if CTD.livemap then CTD.livemap.export() end
-  if CTD.ctld and CTD.ctld.instance then CTD.ctld.instance:__Save(1) end
-  if CTD.csar and CTD.csar.instance then CTD.csar.instance:__Save(1) end
+  -- Each save runs on its own, so a live map error cannot stop CTLD and CSAR from saving.
+  local steps = {
+    { "campaign", function() CTD.persistence.save() end },
+    { "live map", function() if CTD.livemap then CTD.livemap.export() end end },
+    { "CTLD", function() if CTD.ctld and CTD.ctld.instance then CTD.ctld.instance:__Save(1) end end },
+    { "CSAR", function() if CTD.csar and CTD.csar.instance then CTD.csar.instance:__Save(1) end end },
+  }
+  for _, step in ipairs(steps) do
+    local ok, err = pcall(step[2])
+    if not ok then util.log("shutdown %s save failed: %s", step[1], tostring(err)) end
+  end
 end
 
 function CTD.start()
@@ -61,9 +68,9 @@ function CTD.start()
   CTD.logistics.start()
   CTD.outposts.start()
   CTD.factories.start()
-  if CTD.airfields then CTD.airfields.start() end
-  if CTD.intel then CTD.intel.start() end
-  if CTD.prisoners then CTD.prisoners.start() end
+  CTD.intel.start()
+  CTD.prisoners.start()
+  CTD.airfields.start()
   CTD.redair.start()
   CTD.paratroopers.spawn()
   CTD.lives.start()

@@ -105,7 +105,7 @@ T.test("an airfield garrison stays through a restart and rolls when the counter 
   T.eq(#garrison(w, "1"), first, "no second garrison")
   for _, g in ipairs(garrison(w, "1")) do g.alive = 0 end
   CTD.airfields.start()
-  T.ok(#garrison(w, "1") >= 6, "a launch with no vehicles places them again")
+  T.eq(#garrison(w, "1"), 0, "a destroyed garrison stays destroyed")
   CTD.config.redAirfield.roll = CTD.config.redAirfield.roll + 1
   CTD.airfields.start()
   T.ok(#garrison(w, "1") >= 6, "the roll puts a fresh garrison down")
@@ -130,4 +130,80 @@ T.test("the bare CTD_REDAIRFIELD zone is airfield 0 and does not take the CTD_RE
   T.eq(CTD.airfields.label("CTD_REDAIRFIELD_4"), "4")
   T.eq(#CTD.airfields.list, 1)
   T.ok(#garrison(w, "0") >= 6)
+end)
+
+T.test("a red FARP gets its guards even with its truck already parked, and rolls with the counter", function()
+  local w = T.fresh()
+  w.zones = { { name = "CTD_REDFARP-1", point = { x = 0, y = 0 }, radius = 300 } }
+  w.groups["Red FARP 1 Truck"] = { template = "UAZ-469", alias = "Red FARP 1 Truck", pos = { x = 0, y = -45 }, alive = 1, side = "red", kind = "ground" }
+  CTD.factories.seedRedFarps()
+  local guards = CTD.factories.redFarpGuards("Red FARP 1")
+  T.ok(#guards >= 4 and #guards <= 8, "guards " .. #guards)
+  T.eq(w.groups["Red FARP 1 Truck"].alive, 1)
+  CTD.factories.seedRedFarps()
+  T.eq(#CTD.factories.redFarpGuards("Red FARP 1"), #guards, "no second set")
+  CTD.config.redFarp.roll = CTD.config.redFarp.roll + 1
+  CTD.factories.seedRedFarps()
+  for _, name in ipairs(guards) do T.eq(w.groups[name].alive, 0, "old guard removed") end
+  T.ok(#CTD.factories.redFarpGuards("Red FARP 1") >= 4, "fresh guards")
+end)
+
+T.test("pieces of a red FARP whose zone was deleted are removed", function()
+  local w = T.fresh()
+  w.zones = { { name = "CTD_REDFARP-1", point = { x = 0, y = 0 }, radius = 300 } }
+  w.groups["Red FARP 2 Humvee"] = { template = "UAZ-469", alias = "Red FARP 2 Humvee", pos = { x = 5000, y = 0 }, alive = 1, side = "red", kind = "ground" }
+  w.statics["Red FARP 2 Ammo"] = { side = "red", point = { x = 5040, y = 0 }, alive = true }
+  w.statics["Red FARP 2 Windsock"] = { side = "red", point = { x = 5050, y = 0 }, alive = true }
+  CTD.factories.seedRedFarps()
+  T.eq(w.groups["Red FARP 2 Humvee"].alive, 0)
+  T.eq(w.statics["Red FARP 2 Ammo"].alive, false)
+  T.eq(w.statics["Red FARP 2 Windsock"].alive, false)
+  T.ok(w.statics["Red FARP 1"] ~= nil, "the live red FARP stays")
+end)
+
+T.test("a captured airfield is saved blue and a contested one keeps its last owner", function()
+  local w = T.fresh()
+  w.airbases = {
+    { name = "Larnaca", id = 48, kind = "airdrome", coalition = "blue", point = { x = 0, y = 0 } },
+    { name = "Nicosia", id = 51, kind = "airdrome", coalition = "red", point = { x = 9000, y = 0 } },
+  }
+  local state = {}
+  CTD.world.describeAirfields(state)
+  T.eq(#state.airfields, 2)
+  w.airbases[2].coalition = nil
+  local again = {}
+  CTD.world.describeAirfields(again)
+  for _, f in ipairs(again.airfields) do
+    if f.name == "Nicosia" then T.eq(f.side, "red", "contested keeps red") end
+    if f.name == "Larnaca" then T.eq(f.side, "blue") end
+  end
+end)
+
+T.test("the next campaign file makes a captured airfield blue and leaves its editor slots alone", function()
+  T.fresh()
+  CTD_INFLATE = dofile("src/ctd/inflate.lua")
+  local miz = dofile("src/ctd/miz.lua")
+  local wh = {
+    warehouses = {},
+    airports = {
+      [48] = { coalition = "RED", dynamicSpawn = false, allowHotStart = false, size = 100 },
+      [51] = { coalition = "RED", dynamicSpawn = false, allowHotStart = false },
+      [46] = { coalition = "BLUE", dynamicSpawn = true, allowHotStart = false },
+      [44] = { coalition = "BLUE", dynamicSpawn = false, allowHotStart = false },
+    },
+  }
+  local world = { airfields = {
+    { name = "Larnaca", id = 48, side = "blue" }, { name = "Nicosia", id = 51, side = "red" },
+    { name = "Paphos", id = 46, side = "blue" }, { name = "Akrotiri", id = 44, side = "blue" },
+  } }
+  local out = miz.patchWarehouses(wh, { newPads = {}, padIds = {} }, world)
+  T.eq(out.airports[48].coalition, "BLUE")
+  T.eq(out.airports[48].dynamicSpawn, false, "a captured field keeps the editor's dynamic spawn")
+  T.eq(out.airports[48].allowHotStart, false, "a captured field keeps the editor's hot start")
+  T.eq(out.airports[48].size, 100, "the rest of the entry stays")
+  T.eq(out.airports[51].coalition, "RED")
+  T.eq(out.airports[51].dynamicSpawn, false)
+  T.eq(out.airports[46].dynamicSpawn, true, "the starting field keeps the dynamic spawn set in the editor")
+  T.eq(out.airports[46].allowHotStart, false)
+  T.eq(out.airports[44].dynamicSpawn, false, "a field already blue in the file keeps its editor slots")
 end)

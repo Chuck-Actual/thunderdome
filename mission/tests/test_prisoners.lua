@@ -123,13 +123,12 @@ end)
 
 T.test("only a factory relief column drops documents, and every red unit can leave survivors", function()
   local w = setup({ chance = 1, documentChance = 1 })
-  local names = { "Relief A-1 1#001", "Column A#001", "Convoy A#001", "Garrison A-1#001", "Roadblock 3#002",
+  local names = { "Relief A-1 1#001", "Convoy A#001", "Column A#001", "Garrison A-1#001", "Roadblock 3#002",
     "AO North#004", "Factory troops A#001", "Red SAM#001", "Editor group 7" }
   for i, g in ipairs(names) do kill("unit " .. i, "T-72B", { x = 5000 + i * 500, y = 0 }, g) end
   local cases = 0
   for n, s in pairs(w.statics) do if n:sub(1, 14) == "CTD Documents " and s.alive then cases = cases + 1 end end
-  -- This build's factory column is named Column. Relief is the other copy's name. Both can drop a case.
-  T.eq(cases, 2)
+  T.eq(cases, 1)
   T.eq(#w.prisonersSpawned, #names)
 end)
 

@@ -48,6 +48,7 @@ T.test("editor patch adds a Humvee, moves a tank, and deletes a dead one", funct
   }
   miz.patch(mission, {
     baseline = { ["Tank 1"] = true, ["Old Truck"] = true },
+    farps = { { name = "FARP 01", x = 8, y = 9, pending = true } },
     objects = {
       { name = "Tank 1", kind = "vehicle", origin = "baseline", x = 30, y = 40, units = { { name = "Tank 1", x = 30, y = 40, heading = 1.5 } } },
       { name = "CTD_TPL_BLUE_HMMWV_TOW#001", kind = "vehicle", origin = "runtime", coalition = "blue", country = 2, x = 100, y = 200,
@@ -222,19 +223,42 @@ T.test("a marked FARP goes into td_syria_start.miz as a real pad with a limited 
   T.eq(entry.unlimitedAircrafts, false)
   T.eq(entry.jet_fuel.InitFuel, 2.5, "the saved 2500 kg shows as 2.5 tons in the editor")
   T.eq(entry.aircrafts.helicopters["CH-47Fbl1"].initialAmount, 999)
-  T.eq(entry.aircrafts.planes["C-130J-30"], nil)
+  T.eq(entry.aircrafts.helicopters["CH-47Fbl1"].unlimited, false)
+  for name, a in pairs(entry.aircrafts.planes) do T.eq(a.initialAmount, 0, "no fixed wing at a FARP: " .. name) end
+  T.ok(next(entry.aircrafts.planes) ~= nil, "planes are listed at 0, so the editor does not fill them with 100")
+  local hellfire, rockets = 0, 0
+  for _, w in ipairs(entry.weapons) do
+    if miz.isAirToGround(w.wsType) then
+      T.eq(w.initialAmount, 0)
+      hellfire = hellfire + 1
+    else
+      T.eq(w.initialAmount, miz.FARP_STOCK)
+      rockets = rockets + 1
+    end
+  end
+  T.ok(hellfire > 50 and rockets > 500, "the whole weapon list is written")
   local srcDir = unpack(readFile("td_syria_start.miz"))
   local before = assert(miz.loadTable(readFile(srcDir .. "/warehouses"), "warehouses"))
-  local editorPadId = staticsNamed(assert(miz.loadMission(readFile(srcDir .. "/mission"))))["static1-4#group"].units[1].unitId
+  local oldFound = staticsNamed(assert(miz.loadMission(readFile(srcDir .. "/mission"))))
+  local editorGroup = found["static1-4#group"]
+  local editorPadId = editorGroup and editorGroup.units[1].unitId
+  local newIdFor = {}
+  for key, group in pairs(oldFound) do
+    if type(group) == "table" and found[key] then
+      for i, u in ipairs(group.units or {}) do newIdFor[u.unitId] = found[key].units[i] and found[key].units[i].unitId end
+    end
+  end
   for id, old in pairs(before.warehouses) do
-    local new = wh.warehouses[id]
-    T.ok(new, "editor warehouse " .. tostring(id) .. " is kept")
+    local new = wh.warehouses[newIdFor[id] or id]
+    T.ok(new, "editor warehouse " .. tostring(id) .. " is kept under the unit's new id")
     T.eq(new.dynamicSpawn, old.dynamicSpawn)
     T.eq(new.unlimitedFuel, old.unlimitedFuel)
   end
-  local editorEntry = wh.warehouses[editorPadId]
-  if editorEntry.unlimitedFuel == false then
-    T.eq(editorEntry.jet_fuel.InitFuel, 0.9, "the editor pad shows its saved fuel")
+  if editorPadId then
+    local editorEntry = wh.warehouses[editorPadId]
+    if editorEntry and editorEntry.unlimitedFuel == false then
+      T.eq(editorEntry.jet_fuel.InitFuel, 0.9, "the editor pad shows its saved fuel")
+    end
   end
   os.execute(string.format("rm -rf %q", srcDir))
   local zones = {}
@@ -279,6 +303,43 @@ T.test("exporting the save copy again keeps one pad, one id, and one warehouse e
   os.execute(string.format("rm -rf %q %q", dir1, dir2))
 end)
 
+T.test("no group or unit id in the campaign file is in the range DCS gives dynamic-slot aircraft", function()
+  local miz = loadMiz()
+  local bytes = readFile("td_syria_start.miz")
+  local dir0 = unpack(bytes)
+  local before = assert(miz.loadTable(readFile(dir0 .. "/warehouses"), "warehouses"))
+  local out = assert(miz.exportBytes(bytes, { baseline = {}, seen = {}, objects = {} }))
+  local dir = unpack(out)
+  local mission = assert(miz.loadMission(readFile(dir .. "/mission")))
+  local wh = assert(miz.loadTable(readFile(dir .. "/warehouses"), "warehouses"))
+  local groupIds, unitIds, high = {}, {}, 0
+  for _, side in pairs(mission.coalition) do
+    for _, country in pairs(side.country or {}) do
+      for _, bucket in ipairs({ "vehicle", "ship", "static", "plane", "helicopter" }) do
+        for _, group in pairs(country[bucket] and country[bucket].group or {}) do
+          if group.groupId >= miz.DYNAMIC_ID_START then high = high + 1 end
+          T.ok(not groupIds[group.groupId], "group id " .. group.groupId .. " is used once")
+          groupIds[group.groupId] = true
+          for _, unit in pairs(group.units or {}) do
+            if unit.unitId >= miz.DYNAMIC_ID_START then high = high + 1 end
+            T.ok(not unitIds[unit.unitId], "unit id " .. unit.unitId .. " is used once")
+            unitIds[unit.unitId] = true
+          end
+        end
+      end
+    end
+  end
+  T.eq(high, 0)
+  local nBefore, nAfter = 0, 0
+  for id in pairs(before.warehouses) do nBefore = nBefore + 1; T.ok(id >= miz.DYNAMIC_ID_START, "the start file has a high warehouse id") end
+  for id in pairs(wh.warehouses) do
+    nAfter = nAfter + 1
+    T.ok(unitIds[id], "warehouse " .. id .. " belongs to a unit in the file")
+  end
+  T.eq(nAfter, nBefore)
+  os.execute(string.format("rm -rf %q %q", dir0, dir))
+end)
+
 T.test("a saved unit that died leaves the file, and so does its warehouse entry", function()
   local miz = loadMiz()
   local mission = sampleMission()
@@ -298,6 +359,115 @@ T.test("a saved unit that died leaves the file, and so does its warehouse entry"
   T.eq(wh.warehouses[77], nil)
 end)
 
+T.test("a decommissioned FARP pad leaves the file even while the live snapshot still has it", function()
+  local miz = loadMiz()
+  local mission = sampleMission()
+  mission.coalition.blue.country[1].static = { group = {
+    { name = "static1-4", x = 1, y = 1, units = { { name = "static1-4", type = "FARP", category = "Heliports", unitId = 77, x = 1, y = 1 } } },
+    { name = "FARP SWITCHBLADE", x = 1, y = 2, units = { { name = "FARP SWITCHBLADE", type = "FARP", category = "Heliports", unitId = 78, x = 1, y = 2 } } },
+  } }
+  mission.coalition.red = { country = { { id = 0, static = { group = {
+    { name = "Red Pad", x = 9, y = 9, units = { { name = "Red Pad", type = "FARP", category = "Heliports", unitId = 79, x = 9, y = 9 } } },
+  } } } } }
+  miz.patch(mission, {
+    baseline = {},
+    seen = {},
+    retired = { "static1-4", "FARP SWITCHBLADE" },
+    objects = {
+      { name = "static1-4", kind = "static", type = "FARP", category = "Heliports", x = 1, y = 1, coalition = "blue", country = 2, farp = true },
+      { name = "FARP SWITCHBLADE", kind = "static", type = "FARP", category = "Heliports", x = 1, y = 2, coalition = "blue", country = 2, farp = true },
+    },
+    farps = { { name = "FARP MUSTANG", x = 80000, y = 0, pending = true } },
+    farpServices = {},
+  })
+  local found = staticsNamed(mission)
+  T.eq(found["static1-4"], nil)
+  T.eq(found["FARP SWITCHBLADE"], nil)
+  T.eq(found["Red Pad"], 1)
+  T.eq(found["FARP MUSTANG"], 1)
+  local moved = staticsNamed(mission)["FARP MUSTANG#group"]
+  T.eq(moved.x, 80000)
+end)
+
+T.test("a FARP that reuses a decommissioned name is written as a pad with its services and the file shelf", function()
+  local miz = loadMiz()
+  local mission = sampleMission()
+  local world = {
+    baseline = {},
+    -- The old FARP OUTLAW and its pieces were seen before decommission. The new one is not alive
+    -- in the snapshot, because DCS lists a pad as an airbase and the pieces are not built yet.
+    seen = {
+      ["FARP OUTLAW"] = true, ["FARP OUTLAW Tent"] = true, ["FARP OUTLAW Ammo"] = true,
+      ["static1-9"] = true,
+    },
+    objects = {},
+    farps = {
+      { name = "FARP OUTLAW", x = 60000, y = 5000, pending = true },
+      { name = "static1-9", x = 50000, y = 9510, editor = true },
+    },
+    farpServices = { { kind = "static", label = "Tent", typeName = "FARP Tent", shape = "PalatkaB", dist = 70, bearing = 270 } },
+    pads = {},
+    airframes = 999,
+    helicopters = { "UH-1H" },
+  }
+  mission.coalition.blue.country[1].static = { group = {
+    { name = "static1-9", x = 50000, y = 9510, units = { { name = "static1-9", type = "FARP Tent", shape_name = "PalatkaB", category = "Fortifications", unitId = 79, x = 50000, y = 9510 } } },
+  } }
+  local _, result = miz.patch(mission, world)
+  local found = staticsNamed(mission)
+  T.eq(found["FARP OUTLAW"], 1, "the pad is written")
+  T.eq(found["FARP OUTLAW Tent"], 1, "its tent is written")
+  T.eq(found["static1-9"], nil, "a dead editor tent still leaves the file")
+  local padId = found["FARP OUTLAW#group"].units[1].unitId
+  local wh = miz.patchWarehouses({ warehouses = {} }, result, world)
+  local entry = wh.warehouses[padId]
+  T.ok(entry, "the pad has a warehouse entry")
+  T.eq(entry.unlimitedMunitions, false)
+  T.eq(entry.jet_fuel.InitFuel, 0)
+  local shelf, a2g = 0, 0
+  for _, w in pairs(entry.weapons) do
+    if miz.isAirToGround(w.wsType) then
+      T.eq(w.initialAmount, 0)
+      a2g = a2g + 1
+    else
+      T.eq(w.initialAmount, miz.FARP_STOCK)
+      shelf = shelf + 1
+    end
+  end
+  T.ok(shelf > 0 and a2g > 0)
+  T.eq(entry.aircrafts.helicopters["UH-1H"].initialAmount, 999)
+end)
+
+T.test("a blue pad whose tent is gone leaves the file even when the live mission never listed it", function()
+  local miz = loadMiz()
+  local mission = sampleMission()
+  local function pad(name, x, y, id)
+    return { name = name, x = x, y = y, units = { { name = name, type = "FARP", category = "Heliports", unitId = id, x = x, y = y } } }
+  end
+  mission.coalition.blue.country[1].static = { group = {
+    pad("static1-4", 40763, 9580, 77),
+    pad("static1-5", 50000, 9580, 78),
+    { name = "static1-9", x = 50000, y = 9510, units = { { name = "static1-9", type = "FARP Tent", shape_name = "PalatkaB", category = "Fortifications", unitId = 79, x = 50000, y = 9510 } } },
+    pad("FARP Pinto", 41000, 12000, 80),
+    pad("FARP Shot", 60000, 9580, 81),
+    { name = "Shot Tent", x = 60000, y = 9510, units = { { name = "Shot Tent", type = "FARP Tent", category = "Fortifications", unitId = 82, x = 60000, y = 9510 } } },
+  } }
+  mission.coalition.red = { country = { { id = 0, static = { group = { pad("Static FARP-1-1", 9, 9, 83) } } } } }
+  T.eq(table.concat(miz.barePads(mission, {}, {}), ","), "FARP Pinto,static1-4")
+  miz.patch(mission, {
+    baseline = { ["Shot Tent"] = true }, seen = {}, objects = {},
+    farps = { { name = "FARP Pinto", x = 41000, y = 12000, pending = true } },
+    farpServices = {},
+  })
+  local found = staticsNamed(mission)
+  T.eq(found["static1-4"], nil)
+  T.eq(found["static1-5"], 1)
+  T.eq(found["FARP Pinto"], 1, "a marked FARP keeps its pad before its tent is built")
+  T.eq(found["Static FARP-1-1"], 1)
+  T.eq(found["Shot Tent"], nil)
+  T.eq(found["FARP Shot"], nil, "a pad whose tent left the file goes with it")
+end)
+
 T.test("a living group in the file keeps its id and loses only its dead unit", function()
   local miz = loadMiz()
   local mission = sampleMission()
@@ -313,6 +483,56 @@ T.test("a living group in the file keeps its id and loses only its dead unit", f
   T.eq(#group.units, 1)
   T.eq(group.units[1].unitId, 52)
   T.eq(group.units[1].x, 9)
+end)
+
+T.test("an editor save that put 100 of everything back is reset on the next export", function()
+  local miz = loadMiz()
+  local mission = sampleMission()
+  mission.coalition.blue.country[1].static = { group = {
+    { name = "FARP OUTLAW", units = { { name = "FARP OUTLAW", type = "FARP", category = "Heliports", unitId = 61 } } },
+    { name = "LC Pad", units = { { name = "LC Pad", type = "FARP", category = "Heliports", unitId = 62 } } },
+  } }
+  local world = { baseline = {}, seen = {}, pads = { ["FARP OUTLAW"] = 6559 }, airframes = 999, farps = {
+    { name = "FARP OUTLAW", x = 0, y = 0, built = true },
+    { name = "LC Pad", x = 0, y = 0, lc = true },
+  }, objects = {
+    { name = "FARP OUTLAW", kind = "static", farp = true, x = 0, y = 0 },
+    { name = "LC Pad", kind = "static", farp = true, x = 0, y = 0 },
+  } }
+  local _, result = miz.patch(mission, world)
+  local function editorEntry(unlimited)
+    return {
+      unlimitedMunitions = unlimited, unlimitedAircrafts = unlimited, unlimitedFuel = unlimited, dynamicSpawn = true,
+      jet_fuel = { InitFuel = 1 },
+      aircrafts = {
+        helicopters = { ["UH-1H"] = { initialAmount = 100, unlimited = false, linkDynTempl = 0, wsType = { 1, 2, 6, 166 } } },
+        planes = { ["F-16C bl.50"] = { initialAmount = 100, unlimited = false, linkDynTempl = 0, wsType = { 1, 1, 1, 7 } } },
+      },
+      weapons = {
+        { wsType = { 4, 4, 8, 59 }, initialAmount = 100 },
+        { wsType = { 4, 4, 7, 24 }, initialAmount = 100 },
+        { wsType = { 4, 7, 33, 147 }, initialAmount = 100 },
+        { wsType = { 4, 5, 9, 31 }, initialAmount = 100 },
+      },
+    }
+  end
+  local wh = miz.patchWarehouses({ warehouses = { [61] = editorEntry(false), [62] = editorEntry(true) } }, result, world)
+  local pad = wh.warehouses[61]
+  T.eq(pad.unlimitedMunitions, false)
+  T.eq(pad.unlimitedFuel, false)
+  T.eq(pad.jet_fuel.InitFuel, 6.559)
+  T.eq(pad.weapons[1].initialAmount, 0, "Hellfire starts at 0")
+  T.eq(pad.weapons[2].initialAmount, miz.FARP_STOCK, "air-to-air")
+  T.eq(pad.weapons[3].initialAmount, miz.FARP_STOCK, "rockets")
+  T.eq(pad.weapons[4].initialAmount, miz.FARP_STOCK, "bombs")
+  T.eq(#pad.weapons, 4, "the editor's list is the template, no duplicates")
+  T.eq(pad.aircrafts.helicopters["UH-1H"].unlimited, false)
+  T.eq(pad.aircrafts.planes["F-16C bl.50"].initialAmount, 0)
+  local lc = wh.warehouses[62]
+  T.eq(lc.unlimitedMunitions, true, "an unlimited pad is left alone")
+  T.eq(lc.weapons[1].initialAmount, 100)
+  local again = miz.patchWarehouses(wh, result, world)
+  T.eq(#again.warehouses[61].weapons, 4, "a second export changes nothing")
 end)
 
 T.test("a logistics center pad gets an unlimited warehouse", function()
@@ -359,7 +579,7 @@ end)
 
 -- The field lists below are what the Mission Editor writes in td_syria_start.miz. A group missing them keeps the editor on its loading screen.
 local EDITOR_FIELDS = {
-  vehicleGroup = { "groupId", "hidden", "name", "route", "start_time", "task", "taskSelected", "tasks", "uncontrollable", "units", "visible", "x", "y" },
+  vehicleGroup = { "groupId", "hidden", "name", "probability", "route", "start_time", "task", "taskSelected", "tasks", "uncontrollable", "units", "visible", "x", "y" },
   vehicleUnit = { "coldAtStart", "heading", "name", "playerCanDrive", "skill", "type", "unitId", "x", "y" },
   vehiclePoint = { "ETA", "ETA_locked", "action", "alt", "alt_type", "formation_template", "speed", "speed_locked", "task", "type", "x", "y" },
   staticGroup = { "dead", "groupId", "heading", "name", "route", "units", "x", "y" },
@@ -384,7 +604,7 @@ T.test("every group in the campaign file has the fields the Mission Editor needs
     { name = "CTLD crate 4", kind = "static", coalition = "neutral", country = 80, type = "container_cargo", category = "Fortifications", x = 41300, y = 9600 },
     { name = "Sandbags", kind = "static", coalition = "blue", country = 2, type = "Sandbox", category = "Fortifications", x = 41400, y = 9600 },
     { name = "Stolen Name", kind = "vehicle", coalition = "blue", country = 2, x = 41500, y = 9600,
-      units = { { name = "vehicle1-3", type = "Hummer", x = 41500, y = 9600 } } },
+      units = { { name = "CTD_TPL_BLUE_HMMWV_MG-1", type = "Hummer", x = 41500, y = 9600 } } },
     { name = "Carrier", kind = "ship", coalition = "blue", country = 2, x = 0, y = 0, units = { { name = "Carrier-1", type = "LHA_Tarawa", x = 0, y = 0 } } },
   }
   local out, err = miz.exportBytes(readFile("td_syria_start.miz"), world)
@@ -439,4 +659,157 @@ T.test("every group in the campaign file has the fields the Mission Editor needs
   for _, zone in pairs(mission.triggers.zones) do
     if zone.name == "CTD_SAVE_COPY" then T.eq(zone.heading, 0) end
   end
+end)
+
+T.test("a moving column is written with a road route to its waypoint", function()
+  local miz = loadMiz()
+  local mission = sampleMission()
+  local function column()
+    for _, group in ipairs(mission.coalition.blue.country[1].vehicle.group) do
+      if group.name == "Column 1#001" then return group end
+    end
+  end
+  local function tankRoute()
+    for _, group in ipairs(mission.coalition.blue.country[1].vehicle.group) do
+      if group.name == "Tank 1" then return group.route.points[1].action end
+    end
+  end
+  miz.patch(mission, {
+    baseline = { ["Tank 1"] = true },
+    seen = {},
+    objects = {
+      { name = "Tank 1", kind = "vehicle", x = 0, y = 0, units = { { name = "Tank 1", x = 0, y = 0 } } },
+      { name = "Column 1#001", kind = "vehicle", coalition = "blue", country = 2, x = 100, y = 40,
+        units = { { name = "Column 1#001-01", type = "T-72B", x = 100, y = 40, heading = 0 } },
+        route = { x = 8000, y = 40, onRoad = true, speed = 80 } },
+    },
+  })
+  local g = column()
+  T.ok(g, "the column is in the mission")
+  T.eq(#g.route.points, 2)
+  T.eq(g.route.points[1].x, 100)
+  T.eq(g.route.points[1].action, "On Road")
+  T.eq(g.route.points[1].type, "Turning Point")
+  T.eq(g.route.points[1].speed_locked, true)
+  T.eq(g.route.points[1].ETA_locked, true)
+  T.eq(g.route.points[2].ETA_locked, false)
+  T.eq(g.route.points[2].speed_locked, true)
+  T.eq(g.probability, 1)
+  T.eq(g.route.points[2].x, 8000)
+  T.eq(g.route.points[2].y, 40)
+  T.eq(missing(g.route.points[2], EDITOR_FIELDS.vehiclePoint), "")
+  T.eq(tankRoute(), "On Road", "a parked group keeps the route it already had")
+  miz.patch(mission, {
+    baseline = { ["Tank 1"] = true },
+    seen = { ["Column 1#001"] = true },
+    objects = {
+      { name = "Tank 1", kind = "vehicle", x = 0, y = 0, units = { { name = "Tank 1", x = 0, y = 0 } } },
+      { name = "Column 1#001", kind = "vehicle", coalition = "blue", country = 2, x = 500, y = 40,
+        units = { { name = "Column 1#001-01", type = "T-72B", x = 500, y = 40, heading = 0 } },
+        route = { x = 8000, y = 40, onRoad = true, speed = 80 } },
+    },
+  })
+  T.eq(g.route.points[1].x, 500)
+  T.eq(g.route.points[2].x, 8000)
+  T.eq(g.units[1].x, 500)
+  miz.patch(mission, {
+    baseline = { ["Tank 1"] = true },
+    seen = { ["Column 1#001"] = true },
+    objects = {
+      { name = "Tank 1", kind = "vehicle", x = 0, y = 0, units = { { name = "Tank 1", x = 0, y = 0 } } },
+      { name = "Column 1#001", kind = "vehicle", x = 7900, y = 40,
+        units = { { name = "Column 1#001-01", type = "T-72B", x = 7900, y = 40 } },
+        route = { hold = true } },
+    },
+  })
+  T.eq(#g.route.points, 1)
+  T.eq(g.route.points[1].action, "Off Road")
+  T.eq(g.route.points[1].speed, 0)
+  T.eq(g.route.points[1].speed_locked, true)
+end)
+
+T.test("a column route already in the file gets a locked speed on its last waypoint", function()
+  local miz = loadMiz()
+  local mission = sampleMission()
+  local groups = mission.coalition.blue.country[1].vehicle.group
+  groups[#groups + 1] = {
+    name = "Relief 1 1#053",
+    x = 100, y = 40,
+    probability = 1,
+    route = { points = {
+      { x = 100, y = 40, type = "On Road", action = "On Road", speed = 22.2, speed_locked = false, ETA_locked = true },
+      { x = 8000, y = 40, type = "On Road", action = "On Road", speed = 22.2, speed_locked = false, ETA_locked = false },
+    } },
+    units = { { name = "Relief 1 1#053", type = "T-72B", x = 100, y = 40, unitId = 90 } },
+  }
+  groups[#groups + 1] = {
+    name = "Relief old",
+    x = 1, y = 1,
+    route = { points = {
+      { x = 1, y = 1, speed_locked = false, ETA_locked = false },
+      { x = 2, y = 2, speed_locked = false, ETA_locked = false },
+    } },
+    units = { { name = "Relief old", type = "T-72B", x = 1, y = 1, unitId = 91 } },
+  }
+  miz.patch(mission, { baseline = {}, seen = {}, objects = {} })
+  local fixed, old
+  for _, g in ipairs(mission.coalition.blue.country[1].vehicle.group) do
+    if g.name == "Relief 1 1#053" then fixed = g end
+    if g.name == "Relief old" then old = g end
+  end
+  T.eq(fixed.route.points[1].type, "Turning Point")
+  T.eq(fixed.route.points[1].speed_locked, true)
+  T.eq(fixed.route.points[1].ETA_locked, true)
+  T.eq(fixed.route.points[2].type, "Turning Point")
+  T.eq(fixed.route.points[2].speed_locked, true)
+  T.eq(fixed.route.points[2].ETA_locked, false)
+  T.eq(old.route.points[1].ETA_locked, true)
+  T.eq(old.route.points[2].speed_locked, true)
+  T.eq(old.probability, 1)
+end)
+
+T.test("a logistics center is written as a tent on the zone center, not as a pad", function()
+  local miz = loadMiz()
+  local mission = sampleMission()
+  miz.patch(mission, {
+    baseline = {}, seen = {}, objects = {}, farpServices = {
+      { kind = "static", label = "Tent", typeName = "FARP Tent", dist = 70, bearing = 270 },
+    },
+    farps = {
+      { name = "CTD_FARP_Paphos", x = -18484, y = -313543, lc = true },
+      { name = "FARP COPPERHEAD", x = 40000, y = 0, pending = true },
+    },
+  })
+  local found = staticsNamed(mission)
+  T.eq(found["CTD_FARP_Paphos"], nil)
+  local tent = found["CTD_FARP_Paphos Tent#group"]
+  T.ok(tent)
+  T.eq(tent.x, -18484)
+  T.eq(tent.y, -313543)
+  T.eq(tent.units[1].type, "FARP Tent")
+  T.eq(found["FARP COPPERHEAD"], 1)
+  T.eq(found["FARP COPPERHEAD Tent"], 1)
+end)
+
+T.test("a Fat Cow left in the file is not written into the next campaign slot", function()
+  local miz = loadMiz()
+  local mission = sampleMission()
+  mission.coalition.blue.country[1].static = { group = {
+    { name = "TENT - Fat Cow 2259", x = 1, y = 1, units = { { name = "TENT - Fat Cow 2259", type = "FARP Tent", category = "Fortifications", unitId = 90, x = 1, y = 1 } } },
+    { name = "Fat Cow 2259", x = 1, y = 1, units = { { name = "Fat Cow 2259", type = "Invisible FARP", category = "Heliports", unitId = 91, x = 1, y = 1 } } },
+    { name = "CTD_FARP_Paphos Tent", x = 5, y = 5, units = { { name = "CTD_FARP_Paphos Tent", type = "FARP Tent", category = "Fortifications", unitId = 92, x = 5, y = 5 } } },
+  } }
+  mission.coalition.blue.country[1].vehicle = { group = {
+    { name = "Service", x = 2, y = 2, units = { { name = "TENT - Fat Cow 2259 Humvee", type = "Hummer", unitId = 93, x = 2, y = 2 } } },
+    { name = "FARP COPPERHEAD Humvee", x = 8, y = 8, units = { { name = "FARP COPPERHEAD Humvee", type = "Hummer", unitId = 94, x = 8, y = 8 } } },
+  } }
+  miz.patch(mission, { baseline = {}, seen = {}, objects = {}, farps = {} })
+  local found = staticsNamed(mission)
+  T.eq(found["TENT - Fat Cow 2259"], nil)
+  T.eq(found["Fat Cow 2259"], nil)
+  T.eq(found["CTD_FARP_Paphos Tent"], 1)
+  local vehicles = {}
+  for _, group in pairs(mission.coalition.blue.country[1].vehicle.group) do vehicles[group.name] = group end
+  T.eq(vehicles["Service"], nil)
+  T.eq(vehicles["FARP COPPERHEAD Humvee"].units[1].type, "Hummer")
 end)

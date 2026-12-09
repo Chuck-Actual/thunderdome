@@ -1,3 +1,14 @@
+T.test("a unit outside the drawn circle is outside even when it sits in the search square", function()
+  T.fresh()
+  local radius = 1.5 * 1852
+  local center = { x = 0, y = 0 }
+  local gap = 0.4 * 1609.344
+  local out = (radius + gap) / math.sqrt(2)
+  T.ok(out < radius, "still inside the square DCS searches")
+  T.ok(CTD.util.distance(center, { x = out, y = out }) > radius, "outside the circle on the map")
+  T.ok(CTD.util.distance(center, { x = radius, y = 0 }) <= radius)
+end)
+
 T.test("serialize round-trips nested tables", function()
   T.fresh()
   local u = CTD.util

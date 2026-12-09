@@ -112,6 +112,67 @@ T.test("a save that already kept the default 100s loses those counts once and ke
   T.eq(CTD.state.padStock["FARP OUTLAW"].missiles["weapons.missiles.AGM_114K"], 6)
 end)
 
+T.test("a delivery to a player FARP the static list does not return is saved and written back after a restart", function()
+  T.fresh()
+  CTD.state.warehouseReset = 1
+  CTD.state.a2gDefaultCleared = true
+  CTD.state.farps["FARP WARHORSE"] = { name = "FARP WARHORSE", x = 1000, y = 2000, built = true, crates = 0 }
+  CTD.state.farps["LC Bassel"] = { name = "LC Bassel", x = 0, y = 0, lc = true, built = true }
+  CTD.state.farps["static1-5 tent"] = { name = "static1-5 tent", x = 5000, y = 0, editor = true }
+  -- In DCS a FARP pad is an airbase. coalition.getStaticObjects leaves it out.
+  CTD.dcs.farpPads = function() return {} end
+  local writes = {}
+  CTD.dcs.writePadStock = function(name, stock) writes[#writes + 1] = { name = name, stock = stock } return true end
+  CTD.dcs.restockPad = function() end
+  local live = { fuelKg = 0, missiles = {} }
+  CTD.dcs.readPadStock = function(name) if name == "FARP WARHORSE" then return live end end
+
+  T.eq(table.concat(CTD.logistics.limitedPads(), ","), "FARP WARHORSE", "player pad found by its record, not the LC or the editor tent")
+  CTD.logistics.syncPads()
+  T.eq(writes[1].name, "FARP WARHORSE")
+  T.eq(writes[1].stock.fuelKg, 0, "a fresh FARP starts empty")
+  T.ok(CTD.logistics.padHold["FARP WARHORSE"], "the launch write starts the read-back hold")
+
+  live = { fuelKg = 4000, missiles = {
+    ["weapons.missiles.AGM_114K"] = 32, ["weapons.missiles.AGM_114L"] = 32, ["weapons.missiles.Vikhr_M"] = 24,
+  } }
+  CTD.logistics.padHold["FARP WARHORSE"] = -1
+  CTD.logistics.captureStocks()
+  local saved = CTD.state.padStock["FARP WARHORSE"]
+  T.eq(saved.fuelKg, 4000)
+  T.eq(saved.missiles["weapons.missiles.AGM_114K"], 32)
+  T.eq(saved.missiles["weapons.missiles.Vikhr_M"], 24)
+  T.eq(CTD.state.farps["FARP WARHORSE"].liquids[0], 4000)
+
+  local state = {}
+  CTD.world.describeFarps(state)
+  T.eq(state.pads["FARP WARHORSE"], 4000, "the campaign file gets the delivered fuel")
+
+  -- Next launch: the same save, a fresh session.
+  local campaign = CTD.util.deserialize(CTD.util.serialize(CTD.state))
+  T.fresh()
+  for k, v in pairs(campaign) do CTD.state[k] = v end
+  CTD.dcs.farpPads = function() return {} end
+  writes = {}
+  CTD.dcs.writePadStock = function(name, stock) writes[#writes + 1] = { name = name, stock = stock } return true end
+  CTD.dcs.restockPad = function() end
+  CTD.logistics.clearCarriedStock()
+  CTD.logistics.syncPads()
+  T.eq(writes[1].name, "FARP WARHORSE")
+  T.eq(writes[1].stock.fuelKg, 4000)
+  T.eq(writes[1].stock.missiles["weapons.missiles.AGM_114K"], 32)
+  T.eq(writes[1].stock.missiles["weapons.missiles.AGM_114L"], 32)
+  T.eq(writes[1].stock.missiles["weapons.missiles.Vikhr_M"], 24)
+end)
+
+T.test("a retired pad name is not written or read", function()
+  T.fresh()
+  CTD.state.farps["FARP GHOST"] = { name = "FARP GHOST", built = true }
+  CTD.state.retiredPads = { ["FARP GHOST"] = true, ["FARP OLD"] = true }
+  CTD.dcs.farpPads = function() return { "FARP OLD" } end
+  T.eq(#CTD.logistics.limitedPads(), 0)
+end)
+
 T.test("a pad that has not been written yet is not read back, so the default 100 is not saved", function()
   T.fresh()
   CTD.state.padStock["FARP OUTLAW"] = { fuelKg = 0, missiles = {}, granted = true }
@@ -126,7 +187,31 @@ T.test("a pad that has not been written yet is not read back, so the default 100
   T.eq(CTD.state.padStock["FARP OUTLAW"].missiles["weapons.missiles.AGM_114K"], 100)
 end)
 
-T.test("seeding a pad fills the shelf and sets air-to-ground weapons to the saved amount or zero", function()
+T.test("seeding a pad from the mission file writes only air-to-ground missiles", function()
+  T.fresh()
+  local saved = CTD.dcs
+  local savedWorld = world
+  world = { event = setmetatable({}, { __index = function() return 0 end }) }
+  dofile("src/ctd/dcs.lua")
+  world = savedWorld
+  local seed = CTD.dcs.seedFarpSupplies
+  CTD.dcs = saved
+  ENUMS = { Storage = { weapons = {
+    missiles = { AGM_114K = "weapons.missiles.AGM_114K", AGR_20A = "weapons.missiles.AGR_20A", AIM_9X = "weapons.missiles.AIM_9X" },
+    bombs = { MK82 = "weapons.bombs.Mk_82" },
+    nurs = { HYDRA = "weapons.nurs.HYDRA_70_M151" },
+  } } }
+  local written = {}
+  seed({ setItem = function(_, item, count) written[item] = count end }, { missiles = { ["weapons.missiles.AGM_114K"] = 4 } })
+  ENUMS = nil
+  T.eq(written["weapons.missiles.AGM_114K"], 4)
+  T.eq(written["weapons.missiles.AGR_20A"], 0, "APKWS is limited")
+  T.eq(written["weapons.missiles.AIM_9X"], nil)
+  T.eq(written["weapons.bombs.Mk_82"], nil)
+  T.eq(written["weapons.nurs.HYDRA_70_M151"], nil)
+end)
+
+T.test("seeding a pad built this session fills the shelf and sets air-to-ground missiles to the saved amount or zero", function()
   T.fresh()
   local saved = CTD.dcs
   local savedWorld = world
@@ -141,12 +226,12 @@ T.test("seeding a pad fills the shelf and sets air-to-ground weapons to the save
     nurs = { HYDRA = "weapons.nurs.HYDRA_70_M151" },
   } } }
   local written = {}
-  seed({ setItem = function(_, item, count) written[item] = count end }, { missiles = { ["weapons.missiles.AGM_114K"] = 4 } })
+  seed({ setItem = function(_, item, count) written[item] = count end }, { missiles = { ["weapons.missiles.AGM_114K"] = 4 } }, true)
   ENUMS = nil
   T.eq(written["weapons.missiles.AGM_114K"], 4)
-  T.eq(written["weapons.missiles.AIM_9X"], 99)
-  T.eq(written["weapons.bombs.Mk_82"], 0)
-  T.eq(written["weapons.nurs.HYDRA_70_M151"], 999)
+  T.eq(written["weapons.missiles.AIM_9X"], 10000)
+  T.eq(written["weapons.bombs.Mk_82"], 10000)
+  T.eq(written["weapons.nurs.HYDRA_70_M151"], 10000)
 end)
 
 T.test("FARP Mustang keeps the Humvee east of the tent and deletes the extra", function()
@@ -220,7 +305,9 @@ T.test("editor pads take two different bank names and keep a crate count", funct
   local random = math.random
   math.random = function() return 1 end
   w.statics["static1-4"] = { alive = true, point = { x = 40763, y = 9580 }, typeName = "FARP" }
+  w.statics["static1-4 tent"] = { alive = true, point = { x = 40763, y = 9510 }, typeName = "FARP Tent" }
   w.statics["static1-5"] = { alive = true, point = { x = 46469, y = 6473 }, typeName = "FARP" }
+  w.statics["static1-5 tent"] = { alive = true, point = { x = 46469, y = 6403 }, typeName = "FARP Tent" }
   CTD.logistics.discoverEditorPads()
   math.random = random
   local first = CTD.state.farps["static1-4"]
@@ -245,6 +332,31 @@ T.test("editor pads take two different bank names and keep a crate count", funct
   math.random = random
   CTD.logistics.spawnBuilt()
   for _, name in ipairs(w.farpsSpawned) do T.ok(name ~= "static1-4" and name ~= "static1-5") end
+end)
+
+T.test("the repair kit tent is not labeled as a FARP and leaves the map", function()
+  local w = setup()
+  w.statics["CTD_TPL_BLUE_UHREPAIR_KIT-1"] = { alive = true, point = { x = 1, y = 2 }, typeName = "FARP Tent" }
+  w.drawings["farp-stock-CTD_TPL_BLUE_UHREPAIR_KIT-1"] = { text = "FARP MUSTANG" }
+  CTD.state.farps["CTD_TPL_BLUE_UHREPAIR_KIT-1"] = {
+    name = "CTD_TPL_BLUE_UHREPAIR_KIT-1", label = "FARP MUSTANG", editor = true, x = 1, y = 2,
+  }
+  CTD.state.farps["FARP MUSTANG"] = { name = "FARP MUSTANG", label = "FARP MUSTANG", x = 90000, y = 0, built = true }
+  CTD.state.world = {
+    objects = { { name = "CTD_TPL_BLUE_UHREPAIR_KIT-1" }, { name = "FARP MUSTANG" } },
+    baseline = { ["CTD_TPL_BLUE_UHREPAIR_KIT-1"] = true },
+    seen = {},
+  }
+  CTD.logistics.hideRepairKit()
+  CTD.logistics.discoverEditorPads()
+  T.eq(CTD.state.farps["CTD_TPL_BLUE_UHREPAIR_KIT-1"], nil)
+  T.eq(CTD.state.farps["FARP MUSTANG"].label, "FARP MUSTANG")
+  T.ok(not w.statics["CTD_TPL_BLUE_UHREPAIR_KIT-1"].alive)
+  T.eq(w.drawings["farp-stock-CTD_TPL_BLUE_UHREPAIR_KIT-1"], nil)
+  T.ok(CTD.state.world.seen["CTD_TPL_BLUE_UHREPAIR_KIT-1"])
+  T.ok(CTD.world.excluded("CTD_TPL_BLUE_UHREPAIR_KIT-1"))
+  T.ok(not CTD.world.excluded("CTD_TPL_BLUE_UHREPAIR_KIT#001"))
+  T.ok(not CTD.logistics.isTent({ name = "CTD_TPL_BLUE_UHREPAIR_KIT-1", typeName = "FARP Tent" }))
 end)
 
 T.test("an editor tent shows crates at startup, limits pulls, and gets one Humvee", function()
@@ -311,6 +423,36 @@ T.test("the load circle sits on the FARP tent, not the pad", function()
   T.eq(points[1].y, farp.y - 70)
 end)
 
+T.test("a repair kit tent cannot take the load circle from a real FARP tent", function()
+  local w = setup()
+  dofile("src/ctd/ctld.lua")
+  local farp = CTD.state.farps.CTD_FARP_ALPHA
+  w.statics["FARP MUSTANG Tent"] = { alive = true, point = { x = farp.x, y = farp.y - 70 }, typeName = "FARP Tent" }
+  w.statics["CTD_TPL_BLUE_UHREPAIR_KIT-1"] = { alive = true, point = { x = farp.x + 40, y = farp.y }, typeName = "FARP Tent" }
+  w.statics["MASH 01 tent"] = { alive = true, point = { x = farp.x, y = farp.y + 30 }, typeName = "Tent04", display = "M92_Tent04" }
+  w.statics.fuel = { alive = true, point = { x = farp.x + 75, y = farp.y }, typeName = "FARP Fuel Depot" }
+  local points, atTent = CTD.ctld.tentPoints(farp)
+  T.eq(atTent, true)
+  T.eq(#points, 1)
+  T.eq(points[1].y, farp.y - 70)
+  T.eq(CTD.ctld.zoneRadius(farp), 150)
+  T.eq(CTD.ctld.zoneRadius(CTD.state.farps["LC Bassel"]), 500)
+  w.statics["FARP MUSTANG Tent"].alive = false
+  points, atTent = CTD.ctld.tentPoints(farp)
+  T.eq(atTent, false)
+  T.eq(points[1].x, farp.x)
+  T.eq(points[1].y, farp.y)
+  w.statics["FARP MUSTANG Tent"].alive = true
+  CTD.state.farps["FARP MUSTANG"] = { name = "FARP MUSTANG", label = "FARP MUSTANG", x = 90000, y = 0, built = true }
+  CTD.logistics.hideRepairKit()
+  T.ok(w.statics["FARP MUSTANG Tent"].alive)
+  T.ok(w.statics["MASH 01 tent"].alive)
+  T.ok(w.statics.fuel.alive)
+  T.ok(not w.statics["CTD_TPL_BLUE_UHREPAIR_KIT-1"].alive)
+  T.eq(CTD.state.farps["FARP MUSTANG"].label, "FARP MUSTANG")
+  T.ok(not CTD.world.excluded("CTD_TPL_BLUE_UHREPAIR_KIT#001"))
+end)
+
 T.test("Return crates to tent is on the CTLD menu", function()
   T.fresh()
   dofile("src/ctd/ctld.lua")
@@ -336,12 +478,14 @@ T.test("Return crates to tent is on the CTLD menu", function()
   CTD.ctld.installMenus(inst)
   inst:_RefreshF10Menus()
   inst:_RefreshF10Menus()
-  T.eq(#added, 4)
+  T.eq(#added, 6)
   T.eq(added[1].label, "Show logistics zones")
   T.eq(added[1].parent.name, "top")
   T.eq(added[2].label, "Return crates to tent")
-  T.eq(added[3].parent.name, "crates")
-  T.eq(added[4].label, "Return crates to tent")
+  T.eq(added[3].label, "Decommission FARP")
+  T.eq(added[4].parent.name, "crates")
+  T.eq(added[5].label, "Return crates to tent")
+  T.eq(added[6].label, "Decommission FARP")
   CTD.ctld.instance = { _SendMessage = function() end }
   CTD.ctld.returnCratesToTent(inst, group, unit)
   T.eq(removed, 0)
@@ -427,10 +571,22 @@ T.test("the Chinook does not load or drop crates through CTLD", function()
   T.eq(inst:_UnloadCrates({}, chinook), inst)
   T.eq(calls.get, nil)
   T.ok(string.find(calls.msg, "cargo menu", 1, true) ~= nil)
+  chinook.GetName = function() return "Hook" end
+  chinook.InAir = function() return false end
+  chinook.GetVec2 = function() return { x = 0, y = 0 } end
+  chinook.GetHeading = function() return 0 end
+  inst.Loaded_Cargo = { Hook = { Cratesloaded = 1, Cargo = {
+    { GetName = function() return "Fatcow Crate" end },
+  } } }
+  CTD.ctld.instance = inst
+  T.eq(inst:_UnloadCrates({}, chinook), inst)
+  T.eq(inst.Loaded_Cargo.Hook.Cratesloaded, 0)
+  T.eq(calls.drop, nil)
   inst:_GetAndLoad({}, uh)
   inst:_UnloadCrates({}, uh)
   T.eq(calls.get, true)
   T.eq(calls.drop, true)
+  CTD.ctld.instance = nil
 end)
 
 T.test("Chinook ground crew crates are not CTLD boarded cargo", function()
@@ -471,6 +627,107 @@ T.test("return crates at the tent finds a FARP whose pad is more than 500 m away
   T.eq(removed, 1)
   T.eq(inst.CrateDistance, 50)
   CTD.ctld.instance = nil
+end)
+
+T.test("a built vehicle stays on the crate", function()
+  T.fresh()
+  dofile("src/ctd/ctld.lua")
+  local inst = {}
+  CTD.ctld.installHooks(inst)
+  local moved = false
+  inst:OnAfterCratesBuild(nil, nil, nil, {}, { GetPlayerName = function() return "Hill" end }, {
+    GetName = function() return "CTD_TPL_BLUE_HMMWV_TOW#001" end,
+    Respawn = function() moved = true end,
+    GetVec2 = function() return { x = 5, y = 6 } end,
+  })
+  T.eq(moved, false)
+end)
+
+T.test("a player entering gets the CTLD menu cleared before it is built again", function()
+  T.fresh()
+  dofile("src/ctd/ctld.lua")
+  local reset = {}
+  CTD.dcs.resetGroupMenu = function(group, root) reset[#reset + 1] = group.name .. ":" .. root end
+  local function heli(name, unitName)
+    local unit = { GetName = function() return unitName end, IsPlayer = function() return true end }
+    return { name = name, CTLDTopmenu = { stale = true }, GetFirstUnitAlive = function() return unit end }
+  end
+  local entering, flying = heli("UH-1", "UH-1-1"), heli("UH-2", "UH-2-1")
+  local inst = {
+    MenusDone = { ["UH-2-1"] = true },
+    PilotGroups = { GetSetObjects = function() return { entering, flying } end },
+  }
+  CTD.ctld.resetEnteringMenus(inst)
+  T.eq(#reset, 1)
+  T.eq(reset[1], "UH-1:CTLD")
+  T.eq(entering.CTLDTopmenu, nil)
+  T.ok(flying.CTLDTopmenu ~= nil, "a pilot already flying keeps the menu")
+end)
+
+T.test("clicking a troop entry loads one squad without a quantity submenu", function()
+  T.fresh()
+  dofile("src/ctd/ctld.lua")
+  local added, removed = {}, 0
+  MENU_GROUP_COMMAND = { New = function(_, group, text, parent, fn, inst, g, u, cargo)
+    added[#added + 1] = { text = text, parent = parent, fn = fn, cargo = cargo }
+    return {}
+  end }
+  local subcat = { name = "Anti-Air" }
+  local group = { CTLD_TroopMenus = {
+    ["Anti-Air (12)"] = { MenuText = "Anti-Air (12)", ParentMenu = subcat, Remove = function() removed = removed + 1 end },
+  } }
+  local loader = function() end
+  local inst = { _LoadTroops = loader, _FindTroopsCargoObject = function(_, item) return { name = item } end }
+  CTD.ctld.flattenTroopMenus(inst, group, {})
+  T.eq(removed, 1)
+  T.eq(#added, 1)
+  T.eq(added[1].text, "Anti-Air (12)")
+  T.eq(added[1].parent, subcat)
+  T.eq(added[1].fn, loader)
+  T.eq(added[1].cargo.name, "Anti-Air (12)")
+  T.eq(next(group.CTLD_TroopMenus), nil, "MOOSE has no quantity menu left to refill")
+  MENU_GROUP_COMMAND = nil
+end)
+
+T.test("a crate restored from the campaign file can be built again", function()
+  T.fresh()
+  dofile("src/ctd/ctld.lua")
+  local function cargoType(name)
+    return {
+      GetName = function() return name end,
+      GetTemplates = function() return { "CTD_TPL_BLUE_STRYKER" } end,
+      GetType = function() return "vehicle" end,
+      GetCratesNeeded = function() return 1 end,
+      GetStaticTypeAndShape = function() return "Cargos", "container_cargo", nil end,
+      PerCrateMass = 500,
+    }
+  end
+  local made = {}
+  CTLD_CARGO = { New = function(_, id, name, templates, sorte, moved, direct, need, positionable, dropped)
+    local c = { id = id, name = name, positionable = positionable, dropped = dropped, need = need }
+    function c:SetStaticTypeAndShape() end
+    function c:GetPositionable() return self.positionable end
+    made[#made + 1] = c
+    return c
+  end }
+  STATIC = { FindByName = function(_, name) return { GetName = function() return name end } end }
+  CTD.dcs.snapshotGround = function()
+    return {
+      { kind = "static", name = "M1126 Stryker ICV-76718" },
+      { kind = "static", name = "NASAMS LN C-Container-11" },
+      { kind = "static", name = "FARP OUTLAW Humvee-1" },
+      { kind = "vehicle", name = "M1126 Stryker ICV-5" },
+    }
+  end
+  local inst = { Cargo_Crates = { cargoType("M1126 Stryker ICV"), cargoType("NASAMS LN C") }, Spawned_Cargo = {} }
+  T.eq(CTD.ctld.adoptCrates(inst), 2)
+  T.eq(made[1].name, "M1126 Stryker ICV")
+  T.eq(made[1].dropped, true, "Build only takes dropped crates")
+  T.eq(made[1].positionable:GetName(), "M1126 Stryker ICV-76718")
+  T.eq(made[2].name, "NASAMS LN C")
+  T.eq(#inst.Spawned_Cargo, 2)
+  T.eq(CTD.ctld.adoptCrates(inst), 0, "a crate CTLD already knows is not entered twice")
+  CTLD_CARGO, STATIC = nil, nil
 end)
 
 T.test("general supply cannot be built into a FARP", function()
@@ -539,24 +796,361 @@ T.test("building within 1 NM of a friendly airfield makes an LC", function()
   T.ok(farp.lc)
   T.eq(farp.pending, true)
   T.eq(#w.farpsSpawned, 0)
+  T.eq(w.statics["LC Hama Tent"].point.x, 0)
+  T.eq(w.statics["LC Hama Tent"].point.y, 150000 + 0.5 * NM)
   CTD.logistics.start()
   T.eq(farp.built, true)
   T.eq(farp.pending, false)
-  T.eq(w.farpsSpawned[1], "LC Hama")
+  T.eq(#w.farpsSpawned, 0, "an LC does not spawn a pad")
+  local hama = 0
+  for _, name in ipairs(w.tentsSpawned or {}) do if name == "LC Hama Tent" then hama = hama + 1 end end
+  T.eq(hama, 1, "the center tent is not spawned twice")
   local again, why = CTD.logistics.validateFarpSite({ x = 100, y = 150000 })
   T.eq(again, false)
   T.ok(why:find("1 mile"), why)
 end)
 
+T.test("a Fat Cow tent is not a FARP and its leftover M1025 is removed", function()
+  local w = setup()
+  w.statics["TENT - Fat Cow 2259"] = { alive = true, typeName = "FARP Tent", point = { x = -20933, y = -310248 }, side = "blue" }
+  w.statics["Fat Cow 2259"] = { alive = true, typeName = "Invisible FARP", point = { x = -20933, y = -310248 }, side = "blue" }
+  w.drawings["farp-stock-TENT - Fat Cow 2259"] = { text = "FARP GHOST" }
+  table.insert(w.units, {
+    name = "TENT - Fat Cow 2259 Humvee", typeName = "Hummer", side = "blue", ground = true, alive = true,
+    pos = { x = -20900, y = -310220 },
+  })
+  CTD.dcs.snapshotGround = function()
+    return { { name = "TENT - Fat Cow 2259 Humvee", units = { { name = "TENT - Fat Cow 2259 Humvee", type = "Hummer" } } } }
+  end
+  CTD.state.world = {
+    objects = { { name = "TENT - Fat Cow 2259 Humvee", units = { { name = "TENT - Fat Cow 2259 Humvee" } } } },
+    baseline = {},
+    seen = {},
+  }
+  CTD.state.farps["TENT - Fat Cow 2259"] = {
+    name = "TENT - Fat Cow 2259", label = "FARP GHOST", editor = true, x = -20933, y = -310248, crates = 0,
+  }
+  local dropped = CTD.logistics.dropFatCowSites()
+  T.eq(dropped[1], "Fat Cow 2259")
+  T.eq(CTD.state.farps["TENT - Fat Cow 2259"], nil)
+  T.eq(w.drawings["farp-stock-TENT - Fat Cow 2259"], nil)
+  T.eq(w.statics["TENT - Fat Cow 2259"].alive, false)
+  T.eq(w.statics["Fat Cow 2259"].alive, false)
+  T.eq(w.units[1].alive, false)
+  T.eq(#CTD.state.world.objects, 0)
+  T.ok(CTD.state.world.seen["TENT - Fat Cow 2259 Humvee"])
+  T.ok(not CTD.logistics.isServiceHumvee({ name = "TENT - Fat Cow 2259 Humvee", typeName = "Hummer" }))
+  CTD.logistics.discoverEditorPads()
+  T.eq(CTD.state.farps["TENT - Fat Cow 2259"], nil)
+  T.eq(CTD.state.farps["Fat Cow 2259"], nil)
+  T.ok(not CTD.logistics.isTent({ name = "TENT - Fat Cow 2259", typeName = "FARP Tent" }))
+  T.ok(CTD.world.excluded("TENT - Fat Cow 2259"))
+  T.ok(CTD.world.excluded("TENT - Fat Cow 2259 Humvee"))
+  T.ok(CTD.world.excluded("Chuck_Actual|08:03|PKG01"))
+  T.ok(not CTD.world.excluded("CTD_FARP_Bassel Tent"))
+end)
+
+T.test("Fatcow crates load one at a time and the pad sits under the aircraft", function()
+  local w = setup()
+  dofile("src/ctd/ctld.lua")
+  local drops = {}
+  local seenTime
+  local inst = {
+    CrateDistance = 50,
+    buildtime = 5,
+    Loaded_Cargo = {},
+    Spawned_Cargo = {},
+    _GetUnitCapabilities = function() return { crates = true, cratelimit = 1, cargomaxweight = 1200 } end,
+    IsUnitInZone = function() return true end,
+    CanGetCrates = function(_, _, _, number) return CTD.logistics.takeCrates(CTD.state.farps["LC Bassel"], number) end,
+    _GetCrates = function(_, _, _, cargo, number, drop)
+      drops[#drops + 1] = { name = cargo:GetName(), number = number, drop = drop }
+      return true
+    end,
+    _BuildCrates = function(self)
+      seenTime = self.buildtime
+      return self
+    end,
+  }
+  CTD.ctld.installFatcow(inst)
+  local unit = {
+    name = "Huey",
+    GetName = function(self) return self.name end,
+    GetTypeName = function() return "UH-1H" end,
+    GetVec2 = function() return { x = 100, y = 0 } end,
+    GetHeading = function() return 0 end,
+    InAir = function() return false end,
+  }
+  local group = {}
+  local template = { GetName = function() return "Fatcow Crate" end, GetCratesNeeded = function() return 1 end }
+  T.eq(inst:_GetCrates(group, unit, template, 3, false, false), true)
+  T.eq(inst.Loaded_Cargo.Huey.Cratesloaded, 1, "one selection loads one crate")
+  T.eq(inst:_GetCrates(group, unit, template, 1, false, false), true)
+  T.eq(inst:_GetCrates(group, unit, template, 1, false, false), true)
+  T.eq(inst.Loaded_Cargo.Huey.Cratesloaded, 3)
+  T.eq(inst:_GetCrates(group, unit, template, 1, false, false), false)
+  T.eq(inst.Loaded_Cargo.Huey.Cratesloaded, 3)
+  T.eq(#drops, 0, "the crates stay aboard")
+  T.eq(CTD.state.farps["LC Bassel"].crates, -1)
+  T.eq(CTD.ctld.unloadFatcowCrate(inst, group, unit), true)
+  T.eq(inst.Loaded_Cargo.Huey.Cratesloaded, 2)
+  T.eq(drops[1].drop, true)
+  T.eq(drops[1].number, 1)
+  local behind = CTD.ctld.behindPoint(unit)
+  T.ok(math.abs(behind.x - (100 - (15 / 2 + 10))) < 0.001)
+  T.ok(math.abs(behind.y) < 0.001)
+  local ahead = CTD.ctld.pointAhead(unit:GetVec2(), 0, 25)
+  T.eq(ahead.x, 125)
+  T.eq(ahead.y, 0)
+  inst.Spawned_Cargo[1] = {
+    GetName = function() return "Fatcow Crate" end,
+    WasDropped = function() return true end,
+    GetPositionable = function() return { x = 100, y = 0 } end,
+  }
+  inst:_BuildCrates(group, unit)
+  T.eq(seenTime, 20, "one crate starts the 20 second build")
+  T.eq(inst.buildtime, 5, "other builds keep the 5 second countdown")
+  inst.Spawned_Cargo = {}
+  inst:_BuildCrates(group, unit)
+  T.eq(seenTime, 5)
+  local spawned
+  CTD.dcs.spawnFatcow = function(name, point, heading, freq)
+    spawned = { name = name, point = point, heading = heading, freq = freq }
+    return { name, name .. " Tent", name .. " Fuel", name .. " Ammo", name .. " Windsock" }
+  end
+  local cow = CTD.ctld.finishFatcow(group, unit)
+  T.ok(cow)
+  T.eq(spawned.point.x, 100, "the tent and the other pieces are placed from the aircraft")
+  T.eq(spawned.point.y, 0)
+  T.eq(cow.x, 100)
+  T.eq(cow.y, 10, "the pad is 10 m to the side of the player marker")
+  T.eq(spawned.heading, 0)
+  T.eq(CTD.ctld.finishFatcow(group, unit), nil, "the next crate waits until this Fat Cow ends")
+  T.ok(CTD.ctld.fatCows[cow.name])
+  CTD.ctld.installHooks(inst)
+  T.eq(inst:OnBeforeCratesBuild(nil, nil, nil, group, unit, "Fatcow Crate"), false)
+  T.eq(CTD.state.farps[cow.name], nil)
+  T.ok(CTD.logistics.isFatCow(cow.name))
+  local wh = {
+    fuel = 0, items = {},
+    getLiquidAmount = function(self) return self.fuel end,
+    setLiquidAmount = function(self, _, amount) self.fuel = amount end,
+    getItemCount = function(self, item) return self.items[item] or 0 end,
+    setItem = function(self, item, amount) self.items[item] = amount end,
+  }
+  CTD.dcs.farpWarehouse = function(name) if name == cow.name then return wh end end
+  local cargo = {
+    GetName = function() return "pallet" end,
+    GetVec2 = function() return { x = spawned.point.x, y = spawned.point.y } end,
+    GetStorageObject = function()
+      return { GetInventory = function() return {}, { [0] = 400 }, { ["weapons.missiles.AGM_114K"] = 4 } end }
+    end,
+    Destroy = function(self) self.gone = true end,
+  }
+  T.eq(CTD.ctld.giveCargoToFatcow(cargo), cow.name)
+  T.eq(wh.fuel, 400)
+  T.eq(wh.items["weapons.missiles.AGM_114K"], 4)
+  T.eq(cargo.gone, true)
+  local empty = {
+    GetName = function() return "Fatcow Crate" end,
+    GetVec2 = function() return { x = spawned.point.x, y = 0 } end,
+    GetStorageObject = function() return { GetInventory = function() return {}, {}, {} end } end,
+    Destroy = function(self) self.gone = true end,
+  }
+  T.eq(CTD.ctld.giveCargoToFatcow(empty), nil)
+  T.eq(empty.gone, nil)
+  UNIT = { FindByName = function() return unit end }
+  CTD.dcs.now = function() return 1000 end
+  cow.expiresAt = 1000 + 1800
+  cow.shownMinute = nil
+  local notes = {}
+  CTD.dcs.messageToUnit = function(_, text, duration, clear) notes[#notes + 1] = { text = text, duration = duration, clear = clear } end
+  CTD.ctld.watchFatcows()
+  T.eq(notes[1].text, "Fat Cow: 30 min left.")
+  T.eq(notes[1].duration, 15)
+  T.eq(notes[1].clear, true)
+  cow.bornAt = 1000
+  unit.InAir = function() return true end
+  CTD.ctld.watchFatcows()
+  T.ok(CTD.ctld.fatCows[cow.name], "a pad that just appeared stays up while the wheels settle")
+  cow.bornAt = 0
+  cow.airTicks = 0
+  local removed = {}
+  CTD.dcs.destroyNamed = function(name) removed[name] = true end
+  CTD.dcs.destroyFatcowPad = function(name) removed[name] = true end
+  CTD.ctld.watchFatcows()
+  CTD.ctld.watchFatcows()
+  T.ok(CTD.ctld.fatCows[cow.name])
+  CTD.ctld.watchFatcows()
+  T.eq(CTD.ctld.fatCows[cow.name], nil)
+  T.ok(removed[cow.name])
+  T.ok(removed[cow.name .. " Tent"])
+  local labels = {}
+  MENU_GROUP_COMMAND = { New = function(_, _, label) labels[#labels + 1] = label end }
+  local cleared = false
+  inst._RefreshDropCratesMenu = function(self)
+    T.eq(#(self.Loaded_Cargo.Huey.Cargo or {}), 0, "the Fatcow crate is not listed as a set")
+  end
+  group.MyTopCratesMenu = { DropCratesMenu = { RemoveSubMenus = function() cleared = true end } }
+  CTD.ctld.installFatcowDropMenu(inst)
+  inst:_RefreshDropCratesMenu(group, unit)
+  T.eq(labels[1], "Fatcow")
+  T.eq(cleared, true)
+  T.eq(inst.Loaded_Cargo.Huey.Cratesloaded, 2, "the crate is still aboard after the menu is built")
+  MENU_GROUP_COMMAND = nil
+  UNIT = nil
+end)
+
+T.test("a Fat Cow pad is under the aircraft, the tent is 25 m ahead, and the warehouse stays empty", function()
+  T.fresh()
+  dofile("src/ctd/ctld.lua")
+  local saved = CTD.dcs
+  world = { event = setmetatable({}, { __index = function() return 0 end }) }
+  dofile("src/ctd/dcs.lua")
+  local real = CTD.dcs
+  CTD.dcs = saved
+  local spawned = {}
+  local liquids = {}
+  local items = {}
+  local restocked = false
+  local function static()
+    return {
+      InitShape = function() end,
+      InitCargoMass = function() end,
+      InitCargo = function() end,
+      InitFARP = function(self, callsign, freq, modulation, dynamicSpawn, dynamicHot)
+        self.farp = { callsign = callsign, freq = freq, modulation = modulation, dynamicSpawn = dynamicSpawn, dynamicHot = dynamicHot }
+      end,
+      SpawnFromCoordinate = function(self, coord, heading, name)
+        spawned[#spawned + 1] = { name = name, x = coord.x, y = coord.y, heading = heading, farp = self.farp, typeName = self.typeName }
+      end,
+    }
+  end
+  SPAWNSTATIC = {
+    NewFromType = function(_, typeName, category, side)
+      local obj = static()
+      obj.typeName = typeName
+      obj.category = category
+      obj.side = side
+      return obj
+    end,
+  }
+  COORDINATE = { NewFromVec2 = function(_, vec) return { x = vec.x, y = vec.y } end }
+  country = { id = { USA = 2 } }
+  CALLSIGN = { FARP = { Berlin = 3 } }
+  radio = { modulation = { AM = 0 } }
+  local deferred
+  CTD.after = function(_, fn) deferred = fn end
+  real.objectExists = function() return false end
+  real.restockPad = function() restocked = true end
+  real.farpWarehouse = function()
+    return {
+      setLiquidAmount = function(_, id, amount) liquids[id] = amount end,
+      setItem = function(_, item, amount) items[item] = amount end,
+    }
+  end
+  local pieces = real.spawnFatcow("Fat Cow 100", { x = 100, y = 0 }, 0, 132.5)
+  T.eq(pieces[1], "Fat Cow 100")
+  T.eq(spawned[1].typeName, "Invisible FARP")
+  T.eq(spawned[1].x, 100)
+  T.eq(spawned[1].y, 10, "the pad is 10 m to the side of the aircraft")
+  T.eq(spawned[1].farp.dynamicSpawn, false)
+  T.eq(spawned[1].farp.callsign, 3)
+  local tent, fuel, ammo, sock
+  for i = 2, #spawned do
+    if spawned[i].name == "Fat Cow 100 Tent" then tent = spawned[i]
+    elseif spawned[i].name == "Fat Cow 100 Fuel" then fuel = spawned[i]
+    elseif spawned[i].name == "Fat Cow 100 Ammo" then ammo = spawned[i]
+    elseif spawned[i].name == "Fat Cow 100 Windsock" then sock = spawned[i]
+    end
+  end
+  T.ok(math.abs(tent.x - 130) < 0.001, "the tent is 30 m ahead of the aircraft")
+  T.ok(math.abs(tent.y) < 0.001)
+  T.eq(tent.heading, 90)
+  T.ok(fuel.x > 100 and math.abs(fuel.y) > 1)
+  T.eq(fuel.heading, 180)
+  T.ok(ammo.x > 100 and ammo.y < 0)
+  T.eq(ammo.heading, 180)
+  T.ok(math.abs(sock.x - 60) < 0.001)
+  T.ok(math.abs(sock.y) < 0.001)
+  T.eq(liquids[0], 0)
+  T.eq(next(items), nil)
+  T.eq(restocked, false)
+  deferred()
+  T.eq(liquids[0], 0)
+  T.eq(restocked, false)
+  SPAWNSTATIC, COORDINATE, country, CALLSIGN, radio, CTD.after, world = nil, nil, nil, nil, nil, nil, nil
+end)
+
+T.test("a delivered warehouse pack is removed and one that still holds stock is not", function()
+  T.fresh()
+  dofile("src/ctd/ctld.lua")
+  CTD.state.farps = { Mustang = { x = 0, y = 0, name = "Mustang" } }
+  local gone = {}
+  CTD.dcs.destroyStatic = function(name) gone[name] = true end
+  CTD.dcs.staticObjects = function()
+    return { { name = "Chuck_Actual|08:03|PKG01" }, { name = "CTD_FARP_Bassel Tent" } }
+  end
+  T.eq(CTD.ctld.removeSavedWarehouseCargo(), 1)
+  T.eq(gone["Chuck_Actual|08:03|PKG01"], true)
+  T.eq(gone["CTD_FARP_Bassel Tent"], nil)
+  local shell = {
+    name = "Chuck_Actual|08:04|PKG04",
+    GetName = function(self) return self.name end,
+    GetVec2 = function() return { x = 10, y = 0 } end,
+    GetStorageObject = function()
+      return { GetInventory = function() error("inventory") end }
+    end,
+    Destroy = function(self) self.gone = true end,
+  }
+  local later
+  CTD.after = function(_, fn) later = fn end
+  T.eq(CTD.ctld.settleUnloadedCargo(shell), nil)
+  T.eq(shell.gone, nil)
+  later()
+  T.eq(shell.gone, true)
+  local held = {
+    name = "Chuck_Actual|08:04|PKG05",
+    GetName = function(self) return self.name end,
+    GetVec2 = function() return { x = 5000, y = 0 } end,
+    GetStorageObject = function()
+      return { GetInventory = function() return {}, { [0] = 200 }, {} end }
+    end,
+    Destroy = function(self) self.gone = true end,
+  }
+  T.eq(CTD.ctld.settleUnloadedCargo(held), nil)
+  T.eq(held.gone, nil)
+end)
+
+T.test("the Paphos logistics zone gets a tent on its center and no pad", function()
+  local w = setup()
+  local zone = { x = -18484, y = -313543 }
+  table.insert(w.airbases, { name = "Paphos", point = { x = -18484, y = -313000 }, kind = "airdrome", coalition = "blue" })
+  w.zones = { { name = "CTD_FARP_Paphos", point = zone, radius = 250 } }
+  w.statics["TENT - Fat Cow 2259"] = { alive = true, typeName = "FARP Tent", point = { x = -20933, y = -310248 }, side = "blue" }
+  CTD.logistics.start()
+  local farp = CTD.state.farps["CTD_FARP_Paphos"]
+  T.ok(farp and farp.lc)
+  T.eq(farp.crates, -1)
+  local tent = w.statics["CTD_FARP_Paphos Tent"]
+  T.ok(tent)
+  T.eq(tent.point.x, zone.x)
+  T.eq(tent.point.y, zone.y)
+  T.eq(tent.typeName, "FARP Tent")
+  T.eq(#w.farpsSpawned, 0)
+  local again = CTD.logistics.ensureLcTents()
+  T.eq(#again, 0)
+end)
+
 T.test("FARP stocks guns, rockets, and air-to-air missiles, not air-to-ground", function()
   T.fresh()
-  T.eq(CTD.logistics.farpSupplyCount("shells", "weapons.shells.M230_HEDP M789"), 5000)
-  T.eq(CTD.logistics.farpSupplyCount("nurs", "weapons.nurs.HYDRA_70_M151"), 999)
+  T.eq(CTD.logistics.farpSupplyCount("shells", "weapons.shells.M230_HEDP M789"), 10000)
+  T.eq(CTD.logistics.farpSupplyCount("nurs", "weapons.nurs.HYDRA_70_M151"), 10000)
   T.eq(CTD.logistics.farpSupplyCount("containers", "weapons.containers.APK-9"), nil)
-  T.eq(CTD.logistics.farpSupplyCount("gunmounts", "weapons.gunmounts.{CH47_AFT_M134D}"), 99)
-  T.eq(CTD.logistics.farpSupplyCount("missiles", "weapons.missiles.AIM_9X"), 99)
-  T.eq(CTD.logistics.farpSupplyCount("missiles", "weapons.missiles.FIM_92C"), 99)
-  T.eq(CTD.logistics.farpSupplyCount("missiles", "weapons.missiles.Mistral"), 99)
+  T.eq(CTD.logistics.farpSupplyCount("gunmounts", "weapons.gunmounts.{CH47_AFT_M134D}"), 10000)
+  T.eq(CTD.logistics.farpSupplyCount("missiles", "weapons.missiles.AIM_9X"), 10000)
+  T.eq(CTD.logistics.farpSupplyCount("missiles", "weapons.missiles.FIM_92C"), 10000)
+  T.eq(CTD.logistics.farpSupplyCount("missiles", "weapons.missiles.Mistral"), 10000)
   local keptOff = {
     "AGM_114K", "AGM_114", "Vikhr_M", "SA9M311", "ADM_141A", "ADM_141B", "AM39",
     "CM-400AKG", "M30", "M31", "HY-2", "Kh25MP_PRGS1VP", "Kh-66_Grom", "X_28",
@@ -571,6 +1165,8 @@ T.test("FARP stocks guns, rockets, and air-to-air missiles, not air-to-ground", 
   T.ok(not CTD.logistics.keepHauledWeapon("weapons.missiles.AIM_9X"))
   T.ok(not CTD.logistics.keepHauledWeapon("weapons.nurs.HYDRA_70_M151"))
   T.ok(not CTD.logistics.keepHauledWeapon("weapons.containers.APK-9"))
+  T.ok(not CTD.logistics.keepHauledWeapon("weapons.bombs.Mk_82"))
+  T.ok(not CTD.logistics.keepHauledWeapon("weapons.torpedoes.mk46torp_name"))
   T.eq(CTD.logistics.farpAirframeCount("UH-1H"), 999)
   T.eq(CTD.logistics.farpAirframeCount("AH-64D_BLK_II"), 999)
   T.eq(CTD.logistics.farpAirframeCount("C-130J-30"), 0)
@@ -693,6 +1289,137 @@ T.test("an editor MASH zone is not spawned and its tent is removed", function()
   T.ok(not CTD.world.excluded("CTD_FARP_Bassel Tent"))
 end)
 
+T.test("a pad with no tent is not adopted and leaves the campaign", function()
+  local w = setup()
+  w.statics["old pad"] = { alive = true, point = { x = 90000, y = 0 }, typeName = "FARP", side = "blue" }
+  w.statics["kept pad"] = { alive = true, point = { x = 120000, y = 0 }, typeName = "FARP", side = "blue" }
+  w.statics["kept tent"] = { alive = true, point = { x = 120000, y = -70 }, typeName = "FARP Tent", side = "blue" }
+  CTD.logistics.register("old pad", { x = 90000, y = 0 }, { editor = true, built = true, label = "FARP GHOST" })
+  local dropped = CTD.logistics.dropBarePads()
+  T.eq(dropped[1], "old pad")
+  T.eq(CTD.state.farps["old pad"], nil)
+  T.eq(CTD.state.retiredPads["old pad"], true)
+  CTD.logistics.discoverEditorPads()
+  T.eq(CTD.state.farps["old pad"], nil)
+  T.ok(CTD.state.farps["kept pad"])
+  T.eq(CTD.logistics.farpNameInUse("FARP GHOST"), false)
+end)
+
+T.test("decommissioning a FARP removes the pad and places one crate", function()
+  local w = setup()
+  dofile("src/ctd/ctld.lua")
+  CTD.logistics.register("FARP OUTLAW", { x = 80000, y = 0 }, { built = true, label = "FARP OUTLAW" })
+  CTD.state.padStock["FARP OUTLAW"] = { fuelKg = 2500, missiles = {}, granted = true }
+  w.statics["FARP OUTLAW"] = { alive = true, typeName = "FARP", point = { x = 80000, y = 0 }, side = "blue" }
+  w.statics["static1-4"] = { alive = true, typeName = "FARP", point = { x = 80010, y = 0 }, side = "blue" }
+  w.statics["FARP OUTLAW Tent"] = { alive = true, typeName = "FARP Tent", point = { x = 80000, y = -70 }, side = "blue" }
+  w.statics["editor tent"] = { alive = true, typeName = "FARP Tent", point = { x = 80020, y = 0 }, side = "blue" }
+  w.statics["Far crate"] = { alive = true, typeName = "container_cargo", point = { x = 90000, y = 0 }, side = "blue" }
+  table.insert(w.units, { name = "vehicle1-3", typeName = "Hummer", side = "blue", ground = true, alive = true, pos = { x = 80040, y = 10 } })
+  table.insert(w.units, { name = "CTD_TPL_BLUE_HMMWV_TOW#001-01", typeName = "Hummer", side = "blue", ground = true, alive = true, pos = { x = 80030, y = 10 } })
+  table.insert(w.units, { name = "Far Humvee", typeName = "Hummer", side = "blue", ground = true, alive = true, pos = { x = 90000, y = 0 } })
+  CTD.state.world = {
+    objects = {
+      { name = "FARP OUTLAW", x = 80000, y = 0 },
+      { name = "FARP OUTLAW Tent", x = 80000, y = -70 },
+      { name = "Keep Me", x = 1, y = 1 },
+    },
+    baseline = { ["FARP OUTLAW"] = true },
+    seen = {},
+  }
+  w.drawings["farp-stock-FARP OUTLAW"] = true
+  local calls = {}
+  local cargo = { Name = "FARP Crate", GetName = function() return "FARP Crate" end }
+  local inst = {
+    Cargo_Crates = { cargo },
+    _GetCrates = function(_, _, _, _, number, drop, pack, quiet)
+      calls[#calls + 1] = { number = number, drop = drop, pack = pack, quiet = quiet }
+      return true
+    end,
+    _SendMessage = function() end,
+  }
+  local unit = { GetVec2 = function() return { x = 80040, y = -70 } end }
+  T.eq(CTD.logistics.farpCrateCount(), 1)
+  T.eq(CTD.ctld.decommissionFarpNearby(inst, {}, unit), true)
+  T.eq(calls[1].number, 1)
+  T.eq(calls[1].pack, true)
+  T.eq(calls[1].drop, false)
+  T.eq(CTD.state.farps["FARP OUTLAW"], nil)
+  T.eq(CTD.state.padStock["FARP OUTLAW"], nil)
+  T.eq(CTD.logistics.farpNameInUse("FARP OUTLAW"), true)
+  T.eq(CTD.state.retiredPads["FARP OUTLAW"], true)
+  T.eq(CTD.state.retiredPads["static1-4"], true)
+  T.eq(w.statics["static1-4"].alive, false)
+  T.eq(w.statics["FARP OUTLAW"].alive, false)
+  T.eq(w.statics["FARP OUTLAW Tent"].alive, false)
+  T.eq(w.statics["editor tent"].alive, false)
+  T.eq(w.statics["Far crate"].alive, true)
+  T.eq(w.units[1].alive, false, "the editor M1025 beside the FARP is removed")
+  T.eq(w.units[2].alive, true, "a crate Humvee the player unpacked stays")
+  T.eq(w.units[3].alive, true)
+  w.statics["FARP OUTLAW Tent"].alive = false
+  T.eq(CTD.logistics.dropOrphanHumvees()[1], "Far Humvee")
+  T.eq(w.units[3].alive, false)
+  T.eq(w.units[2].alive, true)
+  T.eq(CTD.state.world.seen["FARP OUTLAW"], true)
+  T.eq(CTD.state.world.seen["editor tent"], true)
+  T.eq(CTD.state.world.baseline["FARP OUTLAW"], nil)
+  local names = {}
+  for _, obj in ipairs(CTD.state.world.objects) do names[obj.name] = true end
+  T.eq(names["FARP OUTLAW"], nil)
+  T.eq(names["Keep Me"], true)
+  T.eq(w.drawings["farp-stock-FARP OUTLAW"], nil)
+
+  CTD.logistics.register("FARP MUSTANG", { x = 120000, y = 0 }, { built = true, label = "FARP MUSTANG" })
+  T.eq(CTD.ctld.decommissionFarpNearby(inst, {}, unit), false)
+  T.ok(CTD.state.farps["FARP MUSTANG"])
+  inst._GetCrates = function() return false end
+  T.eq(CTD.ctld.decommissionFarpNearby(inst, {}, { GetVec2 = function() return { x = 120010, y = 0 } end }), false)
+  T.ok(CTD.state.farps["FARP MUSTANG"])
+  T.eq(CTD.ctld.decommissionFarpNearby(inst, {}, { GetVec2 = function() return { x = 500, y = 0 } end }), false)
+  T.ok(CTD.state.farps["LC Bassel"].lc)
+end)
+
+T.test("decommission retires an editor pad that DCS lists only as an airbase", function()
+  local w = setup()
+  dofile("src/ctd/ctld.lua")
+  w.statics["static1-7"] = { alive = true, typeName = "FARP Tent", point = { x = 80000, y = -70 }, side = "blue" }
+  w.airbasePads["static1-4"] = { point = { x = 80000, y = 0 } }
+  CTD.logistics.discoverEditorPads()
+  T.ok(CTD.state.farps["static1-7"], "the editor FARP is found through its tent")
+  T.eq(CTD.logistics.retireOrphanPads()[1], nil, "a pad beside a tracked tent is not an orphan")
+  CTD.state.world = { objects = {}, baseline = {}, seen = {} }
+  local inst = {
+    Cargo_Crates = { { Name = "FARP Crate", GetName = function() return "FARP Crate" end } },
+    _GetCrates = function() return true end,
+    _SendMessage = function() end,
+  }
+  T.eq(CTD.ctld.decommissionFarpNearby(inst, {}, { GetVec2 = function() return { x = 80030, y = -40 } end }), true)
+  T.eq(CTD.state.farps["static1-7"], nil)
+  T.eq(w.statics["static1-7"].alive, false)
+  T.eq(CTD.state.retiredPads["static1-4"], true)
+  T.eq(w.silenced["static1-4"], true)
+  T.eq(w.airbasePads["static1-4"].side, "neutral")
+
+  CTD.state.retiredPads = {}
+  w.airbasePads["static1-4"].side = "blue"
+  w.airbasePads["Fat Cow 1"] = { point = { x = 60000, y = 0 } }
+  w.airbasePads["Static FARP-1-1"] = { point = { x = 70000, y = 0 }, side = "red" }
+  w.airbasePads["Bassel helipad"] = { point = { x = 300, y = 300 } }
+  w.statics["MUSTANG tent"] = { alive = true, typeName = "FARP Tent", point = { x = 100000, y = -70 }, side = "blue" }
+  w.airbasePads["static1-5"] = { point = { x = 100000, y = 0 } }
+  CTD.logistics.discoverEditorPads()
+  local retired = CTD.logistics.retireOrphanPads()
+  T.eq(#retired, 1)
+  T.eq(retired[1], "static1-4")
+  T.eq(CTD.state.retiredPads["static1-5"], nil)
+  CTD.logistics.releaseRetiredPads()
+  T.eq(CTD.state.retiredPads["static1-4"], true, "the name stays reserved while DCS still has the pad")
+  w.airbasePads["static1-4"] = nil
+  CTD.logistics.releaseRetiredPads()
+  T.eq(CTD.state.retiredPads["static1-4"], nil)
+end)
+
 T.test("packing a MASH removes the tent and places the six build crates", function()
   local w = setup()
   dofile("src/ctd/ctld.lua")
@@ -789,6 +1516,7 @@ T.test("FARP crate template is copied from the Humvee so Get crates can list it"
   } } }
   T.ok(CTD.ctld.ensureKitTemplate("CTD_TPL_BLUE_FARP_KIT"))
   T.ok(CTD.ctld.ensureKitTemplate("CTD_TPL_BLUE_MASH_KIT"))
+  T.ok(CTD.ctld.ensureKitTemplate("CTD_TPL_BLUE_UHREPAIR_KIT"))
   T.eq(_DATABASE.Templates.Groups.CTD_TPL_BLUE_MASH_KIT.Template.name, "CTD_TPL_BLUE_MASH_KIT")
   local kit = _DATABASE.Templates.Groups.CTD_TPL_BLUE_FARP_KIT
   T.eq(kit.Template.name, "CTD_TPL_BLUE_FARP_KIT")
@@ -857,6 +1585,64 @@ T.test("a save copy retires a built FARP whose pad was deleted in the editor", f
   T.ok(CTD.state.farps["FARP Pinto"], "a marked FARP with no pad yet still spawns")
 end)
 
+T.test("a built logistics center survives every restart into a save copy and goes only when its tent is deleted", function()
+  local w = T.fresh()
+  CTD.world.hostingSaveCopy = true
+  CTD.state.farps["LC Akrotiri"] = { name = "LC Akrotiri", x = 0, y = 0, lc = true, built = true, pending = false, crates = -1, airbase = "Akrotiri" }
+  w.statics["LC Akrotiri Tent"] = { alive = true, typeName = "FARP Tent", side = "blue", point = { x = 0, y = 0 } }
+  w.dcs.objectExists = function(name) return w.statics[name] ~= nil and w.statics[name].alive end
+  w.dcs.destroyNamed = function() end
+  for _ = 1, 3 do
+    T.eq(#CTD.logistics.dropDeletedFarps(), 0, "a warehouse or slot change in the editor keeps the tent and the center")
+  end
+  T.ok(CTD.state.farps["LC Akrotiri"], "still a logistics center")
+  T.eq(CTD.state.farps["LC Akrotiri"].crates, -1)
+  w.statics["LC Akrotiri Tent"] = nil
+  T.eq(CTD.logistics.dropDeletedFarps()[1], "LC Akrotiri", "deleting the tent in the editor retires it")
+end)
+
+T.test("a removed FARP's tent that DCS still lists is not adopted as an editor FARP", function()
+  local w = T.fresh()
+  CTD.world.hostingSaveCopy = true
+  CTD.state.farps["FARP OUTLAW"] = { name = "FARP OUTLAW", label = "FARP OUTLAW", x = 60000, y = 5000, built = true, crates = 0 }
+  -- The destroy has not taken effect yet, as in dcs.log on 2026-12-04.
+  w.statics["FARP OUTLAW Tent"] = { alive = true, typeName = "FARP Tent", side = "blue", point = { x = 60000, y = 4930 } }
+  w.dcs.objectExists = function(name) return w.statics[name] ~= nil and w.statics[name].alive end
+  w.dcs.destroyNamed = function() end
+  T.eq(CTD.logistics.dropDeletedFarps()[1], "FARP OUTLAW")
+  CTD.logistics.discoverEditorPads()
+  T.eq(CTD.state.farps["FARP OUTLAW Tent"], nil)
+  T.eq(next(CTD.state.farps), nil)
+end)
+
+T.test("an editor FARP whose pad or tent is gone leaves the save with its label and Humvee", function()
+  local w = T.fresh()
+  CTD.world.hostingSaveCopy = true
+  CTD.state.farps["FARP OUTLAW Tent"] = { name = "FARP OUTLAW Tent", label = "FARP OUTLAW", x = 60000, y = 4930, editor = true, crates = 0 }
+  CTD.state.farps["static1-9"] = { name = "static1-9", label = "FARP MUSTANG", x = 50000, y = 9510, editor = true, crates = 4 }
+  CTD.state.farps["static1-5"] = { name = "static1-5", label = "FARP GHOST", x = 70000, y = 0, editor = true, crates = 4 }
+  CTD.state.farps["LC Bassel"] = { name = "LC Bassel", x = 0, y = 0, editor = true, lc = true, crates = -1 }
+  w.statics["static1-9"] = { alive = true, typeName = "FARP Tent", side = "blue", point = { x = 50000, y = 9510 } }
+  w.airbasePads["static1-5"] = { name = "static1-5", point = { x = 70000, y = 0 }, side = "blue" }
+  local destroyed = {}
+  w.dcs.objectExists = function(name) return w.statics[name] ~= nil and w.statics[name].alive end
+  w.dcs.destroyNamed = function(name) destroyed[name] = true end
+  w.drawings["farp-stock-FARP OUTLAW Tent"] = { text = "FARP OUTLAW" }
+  local removed = CTD.logistics.dropGhostEditorFarps()
+  T.eq(#removed, 1)
+  T.eq(removed[1], "FARP OUTLAW Tent")
+  T.eq(CTD.state.farps["FARP OUTLAW Tent"], nil)
+  T.eq(destroyed["FARP OUTLAW Tent Humvee"], true, "its service Humvee goes")
+  T.eq(w.drawings["farp-stock-FARP OUTLAW Tent"], nil, "its map label goes")
+  T.ok(CTD.state.farps["static1-9"], "an editor FARP whose tent stands stays")
+  T.ok(CTD.state.farps["static1-5"], "an editor FARP whose pad is only in the airbase list stays")
+  T.ok(CTD.state.farps["LC Bassel"], "a logistics center stays")
+
+  CTD.world.hostingSaveCopy = false
+  CTD.state.farps["FARP OUTLAW Tent"] = { name = "FARP OUTLAW Tent", x = 60000, y = 4930, editor = true }
+  T.eq(#CTD.logistics.dropGhostEditorFarps(), 0, "td_syria_start.miz is left alone")
+end)
+
 T.test("td_syria_start.miz never retires a FARP for a missing pad", function()
   local w = T.fresh()
   CTD.world.hostingSaveCopy = false
@@ -902,4 +1688,36 @@ T.test("crates and vehicles sitting on FARP landing spots are cleared so dynamic
   T.ok(w.statics["Far crate"].alive, "crates away from the pad stay")
   T.eq(#w.destroyedUnits, 1)
   T.eq(#CTD.logistics.clearPads(), 0, "a second pass finds nothing")
+end)
+
+T.test("FARP WARHORSE is credited one ton of fuel and 10 crates once", function()
+  T.fresh()
+  CTD.state.farps["FARP WARHORSE"] = { name = "FARP WARHORSE", x = 0, y = 0, built = true, crates = 0 }
+  CTD.state.padStock = { ["FARP WARHORSE"] = { fuelKg = 0, missiles = {}, granted = true } }
+  CTD.logistics.applyCredits()
+  T.eq(CTD.state.farps["FARP WARHORSE"].crates, 10)
+  T.eq(CTD.state.padStock["FARP WARHORSE"].fuelKg, 1000)
+  CTD.state.farps["FARP WARHORSE"].crates = 4
+  CTD.state.padStock["FARP WARHORSE"].fuelKg = 200
+  CTD.logistics.applyCredits()
+  T.eq(CTD.state.farps["FARP WARHORSE"].crates, 4, "a later launch does not add the crates again")
+  T.eq(CTD.state.padStock["FARP WARHORSE"].fuelKg, 200, "a later launch does not add the fuel again")
+end)
+
+T.test("a FARP tent hands out FARP crates from its stock and still refuses general supply", function()
+  T.fresh()
+  dofile("src/ctd/ctld.lua")
+  CTD.state.farps["FARP WARHORSE"] = { name = "FARP WARHORSE", x = 0, y = 0, built = true, crates = 10 }
+  local replies = {}
+  local inst = { _SendMessage = function(_, text) replies[#replies + 1] = text end }
+  CTD.ctld.instance = inst
+  CTD.ctld.installHooks(inst)
+  local unit = { GetVec2 = function() return { x = 10, y = 10 } end }
+  local farpCrate = { GetName = function() return "FARP Crate" end, GetCratesNeeded = function() return 1 end }
+  local supply = { GetName = function() return "General supply" end, GetCratesNeeded = function() return 1 end }
+  T.eq(inst:CanGetCrates({}, unit, farpCrate, 1), true)
+  T.eq(CTD.state.farps["FARP WARHORSE"].crates, 9)
+  T.eq(inst:CanGetCrates({}, unit, supply, 1), false)
+  T.eq(CTD.state.farps["FARP WARHORSE"].crates, 9, "general supply does not draw the stock")
+  T.ok(replies[#replies]:find("General supply"))
 end)

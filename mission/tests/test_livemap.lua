@@ -27,14 +27,13 @@ T.test("live map export includes campaign objects and spotted threats", function
   T.ok(json and json:find('"theatre":"Syria"'), "JSON written")
 end)
 
-T.test("sightings linger for 30 minutes then expire", function()
+T.test("a sighting drops when the blue ground unit leaves, and a helicopter does not spot", function()
   local w = T.fresh()
-  w.addUnit("blue", { x = 0, y = 0 })
-  local red = w.addUnit("red", { x = 2000, y = 0 })
-  CTD.livemap.snapshot()
-  red.alive = false
-  w.wall = w.wall + 600
+  w.addUnit("blue", { x = 0, y = 0 }, { ground = false })
+  w.addUnit("red", { x = 2000, y = 0 }, { typeName = "T-72B" })
+  T.eq(#CTD.livemap.snapshot().threats, 0, "aircraft does not spot")
+  local blue = w.addUnit("blue", { x = 0, y = 0 })
   T.eq(#CTD.livemap.snapshot().threats, 1)
-  w.wall = w.wall + 1800
-  T.eq(#CTD.livemap.snapshot().threats, 0)
+  blue.alive = false
+  T.eq(#CTD.livemap.snapshot().threats, 0, "gone as soon as the ground unit leaves")
 end)

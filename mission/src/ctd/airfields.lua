@@ -180,15 +180,13 @@ function airfields.start()
     local label = airfields.label(zone.name)
     local st = zoneState(zone.name)
     local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(airfields.groupPrefix(label)) or {}
-    -- These vehicles are not written into the campaign file. A new launch finds none and places
-    -- a garrison again. A launch that still has them, and the same roll, does not add a second set.
-    if #existing == 0 or st.roll ~= spec.roll then
-      if st.roll ~= spec.roll then
-        local removed = airfields.clear(label)
-        if removed > 0 then util.log("red airfield %s rerolled, %d old vehicles removed", label, removed) end
-      end
+    if st.roll ~= spec.roll then
+      local removed = airfields.clear(label)
+      if removed > 0 then util.log("red airfield %s rerolled, %d old vehicles removed", label, removed) end
       st.count = airfields.seedZone(zone)
       st.roll = spec.roll
+    elseif #existing == 0 and not st.count then
+      st.count = airfields.seedZone(zone)
     end
   end
   util.log("red airfields: %d zones", #airfields.list)

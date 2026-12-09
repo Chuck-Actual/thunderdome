@@ -34,12 +34,10 @@ Use circular trigger zones. The radius matters where noted.
 
 | Name pattern | What it is | Radius |
 | --- | --- | --- |
-| `CTD_FACTORY_<Name>` | REDFOR factory. Place two red static buildings (e.g. *Workshop A*, *Factory* from *Structures*) inside the zone. Destroying all statics inside disables the factory. A landed Mi-26 inside 400 m rebuilds it. | covers the buildings. You set the radius |
-| `CTD_AO_<Name>` | Sparse red clusters. The script fills 2 to 6 vehicles per cluster. Bigger zones get more clusters. Nothing comes back. | you set the radius |
-| `CTD_OUTPOST_<Name>` | Outpost. An empty zone gets one road-outpost static in the middle and vehicles around it. Killing the static starts the capture clock and the column. | the area the outpost's units occupy. You set the radius |
-| `CTD_ROADBLOCK_<Name>` | One roadblock. The script seeds 4 to 10 vehicles here and does not replace them. No Strela and no Tor. | a few hundred meters, over the road. You set the radius |
-| `CTD_REDFARP_<Name>` | Red FARP. The script spawns the pad. The Mi-26 lifts hot from it and lands beside a destroyed factory. | you set the radius. The pad is placed at the zone centre |
-| `CTD_REDHELI_<Name>` | Fallback pad for those helicopters when no `CTD_REDFARP_` zone exists. | any |
+| `CTD_FACTORY_<Name>` | REDFOR factory. Place two red static buildings (e.g. *Workshop A*, *Factory* from *Structures*) inside the zone. Destroying all statics inside disables the factory. | covers the buildings, ~300 m |
+| `CTD_AO_<Name>` | Area of operations REDFOR occupies. Three red groups garrison it and are replaced from the nearest factory by road. | 2–4 km |
+| `CTD_OUTPOST_<Name>` | REDFOR outpost. Stack three red *Container red* statics inside. | covers the containers, ~100 m |
+| `CTD_REDHELI_<Name>` | Where Mi-26 repair flights and Mi-28 Havocs launch from (red FARP or airbase). | any |
 | `CTD_REDAIR_<Name>` | Where red fighters scramble from (red airbase). | any |
 | `CTD_PARA_<Name>` | Optional. Where paratroopers can be dropped after a restart. Defaults to the AOs. | 3–5 km |
 | `CTD_BLUEZONE_<Name>` | Friendly area. MASHes can only be built inside a blue zone. One per Alpha / Bravo / Charlie AO is typical. | 10–15 km |
@@ -62,7 +60,7 @@ Tick **Late Activation** on every template. The scripts copy them. Each one is a
 | `CTD_TPL_RED_IFV` | 2× BMP-2 |
 | `CTD_TPL_RED_APC` | 2× BTR-80 |
 | `CTD_TPL_RED_AAA` | ZSU-23-4 Shilka + Ural |
-| `CTD_TPL_RED_SAM` | One SA-13 Strela-10. The outpost column spawns a single vehicle from this group. Do not put a Tor / SA-15 in it |
+| `CTD_TPL_RED_SAM` | SA-8 Osa or SA-13 Strela-10 |
 | `CTD_TPL_RED_ARTY` | 2× 2S9 Nona |
 | `CTD_TPL_RED_INF` | 6× infantry AK + RPG |
 | `CTD_TPL_RED_PARA_RPG` | 4× infantry RPG (paratroopers) |

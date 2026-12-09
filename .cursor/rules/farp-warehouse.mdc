@@ -1,0 +1,23 @@
+---
+description: FARP warehouse counts and pad rules the owner confirmed in DCS. Do not change them from another mechanic.
+alwaysApply: true
+---
+
+# FARP warehouse
+
+The owner confirmed this in DCS on 2026-12-04 (Switchblade, Warhorse, Dagger). It is a finished mechanic. Do not change it while working on CTLD, decommission, the editor scan, world capture, or the mission export. Those paths have already broken it once each.
+
+`mission/tests/test_farp_contract.lua` fails if the counts move. From `mission/`, run `lua5.1 tests/run.lua` before finishing a change to `logistics.lua`, `miz.lua`, `dcs.lua`, `world.lua`, or `config.lua`.
+
+## What every restart shows
+
+- Helicopters are 999 with `unlimited = false`. `unlimited = true` displays as 1073741823. Planes are 0, so fixed wing cannot spawn at a FARP.
+- Every weapon except an air-to-ground missile is `miz.FARP_STOCK`, which is 10000. `config.farp.supply` is the same number in every category. Rockets, guns, pods, bombs, torpedoes, drop tanks, and air-to-air missiles are in that set.
+- Jet fuel and air-to-ground missiles start at 0 on a new pad. APKWS is air-to-ground (`wsType` 4,4,8 and 4,4,101). A delivery is saved and written back on the next launch. Nothing else carries over, and nothing else is written from the script onto a pad that came from the mission file.
+- A logistics center, and any warehouse with unlimited fuel (the red `Static FARP`), stays unlimited. `miz.normalizeFarp` does not run on it.
+
+## What must stay true for a pad to be saved
+
+- DCS lists a FARP pad as an airbase. `coalition.getStaticObjects` does not return it. `logistics.limitedPads` is the list that is written, read, and saved: the static-list FARPs plus every built, non-pending, non-editor, non-logistics-center record. A player pad has the same name as its record. Retired names are left out.
+- A name in `world.seen` or `world.baseline` does not drop a current non-editor FARP from the mission file. A FARP pad is never alive in the live snapshot. Retired names still leave the file through `world.retired`.
+- A FARP removed at launch is not adopted again from a tent DCS still lists. An editor record whose pad and tent are both gone leaves the save, and its map label and service Humvee leave with it.

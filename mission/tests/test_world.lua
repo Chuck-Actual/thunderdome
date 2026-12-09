@@ -68,6 +68,24 @@ T.test("the hook can reassemble the world save from slices", function()
   T.eq(table.concat(parts), CTD.world._payload)
 end)
 
+T.test("world capture leaves a decommissioned pad out of the object list and names it for the export", function()
+  local w = T.fresh()
+  CTD.state.retiredPads = { ["static1-4"] = true }
+  w.dcs.snapshotGround = function()
+    return {
+      { name = "static1-4", kind = "static", x = 5, y = 5 },
+      { name = "Shed", kind = "static", x = 1, y = 2 },
+    }
+  end
+  T.ok(CTD.world.capture())
+  local names = {}
+  for _, obj in ipairs(CTD.state.world.objects) do names[obj.name] = true end
+  T.eq(names["static1-4"], nil)
+  T.eq(names["Shed"], true)
+  T.eq(CTD.state.world.seen["static1-4"], true)
+  T.eq(CTD.state.world.retired[1], "static1-4")
+end)
+
 T.test("world capture records a runtime Humvee and keeps the editor baseline", function()
   local w = T.fresh()
   local roster = {
@@ -169,6 +187,88 @@ T.test("an old save copy falls back to putting units back from the save", functi
   T.ok(w.messages[#w.messages].text:find("older than the save"), "the host is told to use the newer file")
 end)
 
+local function nasams(name, typeName, x, y)
+  return { name = name, type = typeName, x = x, y = y, heading = 0 }
+end
+
+T.test("a stacked NASAMS group keeps one vehicle of each type", function()
+  T.fresh()
+  local units = {}
+  for i = 1, 99 do
+    units[i] = nasams("LN-" .. i, "NASAMS_LN_C", 1000, 2000)
+  end
+  units[#units + 1] = nasams("CP-1", "NASAMS_Command_Post", 1001, 2000)
+  units[#units + 1] = nasams("RD-1", "NASAMS_Radar_MPQ64F1", 1002, 2004)
+  local plan = CTD.world.planNasamsSites({
+    { name = "CTD_TPL_BLUE_NASAMS_LNC#001", kind = "vehicle", x = 1000, y = 2000, units = units },
+  })
+  T.eq(#plan.spawn, 0)
+  T.eq(#plan.destroyGroups, 0)
+  T.eq(#plan.destroyUnits, 98)
+end)
+
+T.test("NASAMS pieces within 500 m become one site and keep their positions", function()
+  T.fresh()
+  local plan = CTD.world.planNasamsSites({
+    { name = "CTD_TPL_BLUE_NASAMS_C2#001", x = 0, y = 0, units = { nasams("C2", "NASAMS_Command_Post", 0, 0) } },
+    { name = "CTD_TPL_BLUE_NASAMS_RADAR#001", x = 80, y = 0, units = { nasams("RD", "NASAMS_Radar_MPQ64F1", 80, 0) } },
+    { name = "CTD_TPL_BLUE_NASAMS_LNC#001", x = 40, y = 30, units = { nasams("LN", "NASAMS_LN_C", 40, 30) } },
+    { name = "Roland", x = 10, y = 10, units = { { name = "R", type = "Roland ADS", x = 10, y = 10 } } },
+  })
+  T.eq(#plan.spawn, 1)
+  T.eq(plan.spawn[1].name, "NASAMS SITE 01")
+  T.eq(#plan.spawn[1].units, 3)
+  T.eq(plan.spawn[1].units[1].skill, "Excellent")
+  T.eq(plan.spawn[1].units[2].x, 40)
+  T.eq(#plan.destroyGroups, 3)
+  T.eq(plan.destroyGroups[1], "CTD_TPL_BLUE_NASAMS_C2#001")
+end)
+
+T.test("a second launcher beside an existing NASAMS site gets a new site name", function()
+  T.fresh()
+  local plan = CTD.world.planNasamsSites({
+    {
+      name = "NASAMS SITE 01", x = 0, y = 0,
+      units = {
+        nasams("NASAMS SITE 01-1", "NASAMS_Command_Post", 0, 0),
+        nasams("NASAMS SITE 01-2", "NASAMS_Radar_MPQ64F1", 30, 0),
+      },
+    },
+    { name = "CTD_TPL_BLUE_NASAMS_LNB#004", x = 60, y = 10, units = { nasams("LN", "NASAMS_LN_B", 60, 10) } },
+  })
+  T.eq(plan.spawn[1].name, "NASAMS SITE 02")
+  T.eq(#plan.spawn[1].units, 3)
+  T.eq(#plan.destroyGroups, 2)
+end)
+
+T.test("NASAMS pieces more than 500 m apart stay separate", function()
+  T.fresh()
+  local plan = CTD.world.planNasamsSites({
+    { name = "CTD_TPL_BLUE_NASAMS_C2#001", x = 0, y = 0, units = { nasams("C2", "NASAMS_Command_Post", 0, 0) } },
+    { name = "CTD_TPL_BLUE_NASAMS_RADAR#001", x = 800, y = 0, units = { nasams("RD", "NASAMS_Radar_MPQ64F1", 800, 0) } },
+  })
+  T.eq(#plan.spawn, 0)
+  T.eq(#plan.destroyGroups, 0)
+  T.eq(#plan.destroyUnits, 0)
+end)
+
+T.test("a NASAMS template is thinned and is not merged into the player site", function()
+  T.fresh()
+  local plan = CTD.world.planNasamsSites({
+    {
+      name = "CTD_TPL_BLUE_NASAMS_LNC", x = 15, y = 15,
+      units = {
+        nasams("CTD_TPL_BLUE_NASAMS_LNC-1", "NASAMS_LN_C", 15, 15),
+        nasams("CTD_TPL_BLUE_NASAMS_LNC-2", "NASAMS_LN_C", 15, 15),
+      },
+    },
+    { name = "CTD_TPL_BLUE_NASAMS_C2#001", x = 0, y = 0, units = { nasams("C2", "NASAMS_Command_Post", 0, 0) } },
+  })
+  T.eq(#plan.spawn, 0)
+  T.eq(#plan.destroyGroups, 0)
+  T.eq(plan.destroyUnits[1], "CTD_TPL_BLUE_NASAMS_LNC-2")
+end)
+
 T.test("td_syria_start.miz has no marker, so missing units come back as before", function()
   local w = T.fresh()
   CTD.state.world = { baselineReady = true, baseline = {}, objects = { { name = "Built Humvee", kind = "vehicle", x = 5, y = 5 } } }
@@ -178,4 +278,57 @@ T.test("td_syria_start.miz has no marker, so missing units come back as before",
   CTD.world.restore()
   T.eq(CTD.world.hostingSaveCopy, false)
   T.eq(spawned[1], "Built Humvee")
+end)
+
+T.test("a relief column is saved with the waypoint it has not reached", function()
+  local w = T.fresh()
+  CTD.world.rememberRoute("Column 1#001", { x = 5000, y = 0 }, true, 80)
+  CTD.world.rememberRoute("Relief 1-2 3#009", { x = 9000, y = 40 }, true, 80)
+  w.dcs.snapshotGround = function()
+    return {
+      { name = "Column 1#001", kind = "vehicle", x = 100, y = 0, coalition = "red",
+        units = { { name = "Column 1#001-01", type = "T-72B", x = 100, y = 0 } } },
+      { name = "Relief 1-2 3#009", kind = "vehicle", x = 200, y = 40, coalition = "red",
+        units = { { name = "Relief 1-2 3#009-01", type = "BMP-2", x = 200, y = 40 } } },
+    }
+  end
+  T.ok(CTD.world.capture())
+  T.eq(CTD.world.excluded("Column 1#001"), false)
+  T.eq(CTD.world.excluded("Relief 1 1#001"), false)
+  local byName = {}
+  for _, obj in ipairs(CTD.state.world.objects) do byName[obj.name] = obj end
+  T.eq(byName["Column 1#001"].route.x, 5000)
+  T.eq(byName["Column 1#001"].route.onRoad, true)
+  T.eq(byName["Relief 1-2 3#009"].route.y, 40)
+  T.ok(w.files["save/world.lua"]:find("Column 1#001", 1, true))
+end)
+
+T.test("a column that arrived is parked and a dead column's waypoint is dropped", function()
+  local w = T.fresh()
+  CTD.state.routes = {
+    ["Column 1#001"] = { x = 100, y = 0, onRoad = true, speed = 80 },
+    ["Column 1#002"] = { x = 9000, y = 0, onRoad = true, speed = 80 },
+  }
+  w.dcs.snapshotGround = function()
+    return { { name = "Column 1#001", kind = "vehicle", x = 80, y = 0, units = { { name = "Column 1#001-01", x = 80, y = 0 } } } }
+  end
+  CTD.world.capture()
+  T.eq(CTD.state.world.objects[1].route.hold, true)
+  T.eq(CTD.state.routes["Column 1#001"], nil)
+  T.eq(CTD.state.routes["Column 1#002"], nil)
+end)
+
+T.test("mission start tasks a saved column onward and leaves one that arrived parked", function()
+  local w = T.fresh()
+  CTD.state.routes = {
+    ["Column 1#001"] = { x = 5000, y = 0, onRoad = true, speed = 80 },
+    ["Column 1#002"] = { x = 90, y = 0, onRoad = true, speed = 80 },
+  }
+  w.groups["Column 1#001"] = { pos = { x = 100, y = 0 }, alive = 1, side = "red", alias = "Column 1" }
+  w.groups["Column 1#002"] = { pos = { x = 80, y = 0 }, alive = 1, side = "red", alias = "Column 1" }
+  CTD.world.resumeRoutes()
+  T.eq(w.groups["Column 1#001"].routedTo.x, 5000)
+  T.eq(w.groups["Column 1#002"].routedTo, nil)
+  T.eq(CTD.state.routes["Column 1#002"], nil)
+  T.eq(CTD.state.routes["Column 1#001"].x, 5000)
 end)

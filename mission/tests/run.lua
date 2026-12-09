@@ -41,7 +41,7 @@ end
 
 _G.T = T
 
-local suites = { "test_util", "test_world", "test_miz", "test_markers", "test_logistics", "test_lives", "test_csar", "test_outposts", "test_factories", "test_airfields", "test_intel", "test_prisoners", "test_convoy", "test_livemap", "test_hooks", "test_migrate" }
+local suites = { "test_util", "test_world", "test_miz", "test_markers", "test_logistics", "test_farp_contract", "test_lives", "test_csar", "test_outposts", "test_blue_outposts", "test_factories", "test_airfields", "test_intel", "test_prisoners", "test_convoy", "test_livemap", "test_hooks", "test_migrate" }
 for _, s in ipairs(suites) do
   print(s)
   dofile("tests/" .. s .. ".lua")

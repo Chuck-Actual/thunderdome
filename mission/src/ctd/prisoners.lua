@@ -11,10 +11,9 @@ CTD.prisoners = prisoners
 
 local function cfg() return CTD.config.prisoners end
 
--- Only a factory column carries documents. This build names it "Column ". "Relief " is the other copy's name.
+-- Only a factory's relief column to an outpost (factories.lua names it "Relief <outpost> <n>") carries documents.
 local function inColumn(groupName)
-  if type(groupName) ~= "string" then return false end
-  return groupName:sub(1, 7) == "Relief " or groupName:sub(1, 7) == "Column "
+  return type(groupName) == "string" and groupName:sub(1, 7) == "Relief "
 end
 
 -- Tanks carry a crew of 1 or 2, infantry carriers 2 to 4, a truck its driver.

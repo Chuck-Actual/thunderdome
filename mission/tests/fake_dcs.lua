@@ -9,8 +9,8 @@ function fake.new()
     zones = {}, statics = {}, groups = {}, units = {}, players = {}, airbases = {},
     messages = {}, unitMessages = {}, drawings = {}, files = {}, notifications = {}, smokes = {},
     illuminations = {}, destroyedUnits = {}, destroyedWeapons = {}, farpsSpawned = {}, mashesSpawned = {},
+    outpostsSpawned = {},
     jobs = {}, spawnCount = 0, missingTemplates = {},
-    paved = {}, objects = {}, attributes = {}, field = { bases = {}, runways = {}, parking = {} },
   }
   local dcs = {}
 
@@ -76,6 +76,26 @@ function fake.new()
   function dcs.isStaticAlive(name) return w.statics[name] ~= nil and w.statics[name].alive end
   function dcs.respawnStatic(info) w.statics[info.name].alive = true end
   function dcs.destroyStatic(name) if w.statics[name] then w.statics[name].alive = false end end
+  function dcs.spawnGround(name, typeName, point, side)
+    w.groups[name] = { template = typeName, alias = name, pos = util.toVec2(point), alive = 1, side = side or "red", kind = "ground" }
+    return name
+  end
+  function dcs.unitExists(name)
+    local g = w.groups[name]
+    return g ~= nil and (g.alive or 0) > 0
+  end
+  function dcs.groupNamesWithPrefix(prefix)
+    local out = {}
+    for name, g in pairs(w.groups) do
+      if type(name) == "string" and name:sub(1, #prefix) == prefix and (g.alive or 0) > 0 then out[#out + 1] = name end
+    end
+    return out
+  end
+  function dcs.spawnStatic(name, typeName, point)
+    local vec = util.toVec2(point)
+    w.statics[name] = { side = "red", point = vec, alive = true, type = typeName }
+    return { name = name, country = 0, data = { type = typeName, name = name, x = vec.x, y = vec.y, heading = 0 } }
+  end
 
   local function unitsOf(side, point, radius, groundOnly)
     local out = {}
@@ -86,8 +106,8 @@ function fake.new()
       end
     end
     for name, g in pairs(w.groups) do
-      local prisoner = g.kind == "prisoner" or (type(name) == "string" and name:sub(1, 13) == "CTD Prisoner ")
-      if not prisoner and g.side == side and g.alive > 0 and (not point or util.distance(g.pos, point) <= radius) then
+      if g.side == side and g.alive > 0 and g.kind ~= "prisoner" and (not groundOnly or g.kind == nil or g.kind == "ground")
+        and (not point or util.distance(g.pos, point) <= radius) then
         table.insert(out, { name = name .. "-1", typeName = g.template, pos = g.pos, isAA = false })
       end
     end
@@ -96,33 +116,12 @@ function fake.new()
   function dcs.groundUnitsInRadius(side, point, radius) return unitsOf(side, point, radius, true) end
   function dcs.unitsInRadius(side, point, radius) return unitsOf(side, point, radius, false) end
 
-  function dcs.spawnGroup(template, point, alias, heading)
+  function dcs.spawnGroup(template, point, alias, headingDeg)
     if w.missingTemplates[template] then return nil end
     w.spawnCount = w.spawnCount + 1
     local name = string.format("%s#%03d", alias, w.spawnCount)
     local side = template:find("RED") and "red" or (template:find("TRUCK") and "neutral" or "blue")
-    w.groups[name] = {
-      template = template, alias = alias, pos = util.toVec2(point), alive = 4, side = side,
-      kind = "ground", heading = heading or 0,
-    }
-    return name
-  end
-  function dcs.groupNamesWithPrefix(prefix)
-    local out = {}
-    for name, g in pairs(w.groups) do
-      if g.alive > 0 and type(name) == "string" and name:sub(1, #prefix) == prefix then out[#out + 1] = name end
-    end
-    return out
-  end
-  function dcs.trimToOneUnit(name)
-    if w.groups[name] then w.groups[name].alive = 1 end
-  end
-  function dcs.firstUnitType(name)
-    return w.groups[name] and w.groups[name].template
-  end
-  function dcs.spawnOne(template, point, alias)
-    local name = dcs.spawnGroup(template, point, alias)
-    if name then dcs.trimToOneUnit(name) end
+    w.groups[name] = { template = template, alias = alias, pos = util.toVec2(point), heading = headingDeg, alive = 4, side = side, kind = "ground" }
     return name
   end
   function dcs.routeGroup(name, point) if w.groups[name] then w.groups[name].routedTo = util.toVec2(point); w.groups[name].held = false end end
@@ -131,6 +130,13 @@ function fake.new()
   function dcs.groupPosition(name) return w.groups[name] and w.groups[name].pos end
   function dcs.groupLanded(name) return w.groups[name] and w.groups[name].landed or false end
   function dcs.destroyGroup(name) if w.groups[name] then w.groups[name].alive = 0 end end
+  function dcs.removeObject(name)
+    dcs.destroyStatic(name)
+    dcs.destroyGroup(name)
+    dcs.destroyUnit(name)
+    local hash = type(name) == "string" and string.find(name, "#", 1, true)
+    if hash and hash > 1 then dcs.destroyGroup(name:sub(1, hash - 1)) end
+  end
   function dcs.destroyUnit(name)
     table.insert(w.destroyedUnits, name)
     for _, u in ipairs(w.units) do if u.name == name then u.alive = false end end
@@ -142,24 +148,24 @@ function fake.new()
     if name then w.groups[name].kind = kind; w.groups[name].side = "red" end
     return name
   end
-  function dcs.spawnRedStatic(name, typeName, _, point)
-    w.statics[name] = { side = "red", point = util.toVec2(point), alive = true, typeName = typeName }
-    return true
-  end
-  function dcs.spawnRedFarp(name, point)
-    w.statics[name] = { side = "red", point = util.toVec2(point), alive = true, typeName = "FARP" }
-    table.insert(w.farpsSpawned, name)
-    return true
-  end
   function dcs.spawnHeloLanding(template, from, to, alias)
     local n = spawnAir(template, from, alias, "halo")
+    if n then w.groups[n].routedTo = util.toVec2(to) end
+    return n
+  end
+  function dcs.spawnHeloHot(template, from, to, alias)
+    local n = spawnAir(template, from, alias, "halo")
     if n then
-      local beside = util.offset(to, math.pi / 2, 150)
-      w.groups[n].routedTo = beside
-      w.groups[n].route = { "TakeOffParkingHot", "Land" }
-      w.groups[n].fromPad = util.toVec2(from)
+      w.groups[n].routedTo = util.toVec2(to)
+      w.groups[n].hot = true
+      w.groups[n].pos = util.toVec2(from)
     end
     return n
+  end
+  function dcs.spawnRedFarp(site)
+    if type(site) ~= "table" or type(site.name) ~= "string" then return nil end
+    w.statics[site.name] = { side = "red", point = util.toVec2(site.point), alive = true, typeName = "FARP" }
+    return site.name
   end
   function dcs.spawnAttackHelo(template, from, target, alias) return spawnAir(template, from, alias, "havoc") end
   function dcs.spawnInterceptor(template, from, target, alias) return spawnAir(template, from, alias, "fighter") end
@@ -175,14 +181,32 @@ function fake.new()
     return out
   end
   function dcs.airbases() return w.airbases end
-  function dcs.nearBase(pos, radius)
-    for _, ab in ipairs(w.airbases) do if util.distance(ab.point, pos) <= radius then return true end end
-    for _, f in pairs(CTD.state.farps) do if util.distance(f, pos) <= radius then return true end end
-    return false
+  -- DCS lists a FARP pad as an airbase; w.airbasePads stands in for pads that the static list leaves out.
+  w.airbasePads = {}
+  function dcs.helipads()
+    local out = {}
+    for name, pad in pairs(w.airbasePads) do
+      if pad.alive ~= false then
+        out[#out + 1] = { name = name, x = pad.point.x, y = pad.point.y, side = pad.side or "blue", typeName = "FARP" }
+      end
+    end
+    return out
   end
-  function w.lineOfSight() return true end
-  function dcs.lineOfSight(a, b) return w.lineOfSight(a, b) end
-  function dcs.terrainHeight() return 0 end
+  w.silenced = {}
+  function dcs.silenceFarp(name)
+    w.silenced[name] = true
+    if w.airbasePads[name] then w.airbasePads[name].side = "neutral" end
+    dcs.destroyStatic(name)
+  end
+  function dcs.padExists(name)
+    local static = w.statics[name]
+    if static and static.alive then return true end
+    return w.airbasePads[name] ~= nil and w.airbasePads[name].alive ~= false
+  end
+  -- Paved ground is a list of rectangles { x1, y1, x2, y2 }. A field is { bases, runways, parking }.
+  w.paved = {}
+  w.field = { bases = {}, runways = {}, parking = {} }
+  w.objects = {}
   function dcs.isPaved(point)
     local p = util.toVec2(point)
     for _, r in ipairs(w.paved) do
@@ -202,8 +226,15 @@ function fake.new()
     return false
   end
   function dcs.groundRise() return 0 end
-  function dcs.inWater() return false end
-  function dcs.helipads() return {} end
+  function dcs.lineOfSight(a, b) return w.lineOfSight(a, b) end
+  function w.lineOfSight() return true end
+  function dcs.terrainHeight() return 0 end
+  function dcs.toLatLon(p) return 35 + p.x / 111000, 36 + p.y / 91000 end
+  function dcs.marks() return {} end
+
+  function dcs.smoke(point, color) table.insert(w.smokes, { point = point, color = color }) end
+  function dcs.bigSmoke(point) table.insert(w.smokes, { point = point, color = "black" }) end
+  function dcs.illumination(point) table.insert(w.illuminations, point) end
   function dcs.drawIntelRing(id, side, point, radius, text)
     w.drawings[id] = { kind = "intel", side = side, point = point, radius = radius, text = text }
   end
@@ -211,26 +242,34 @@ function fake.new()
     w.drawings[id] = { kind = "intelSquare", side = side, point = util.toVec2(point), half = half, text = text }
   end
   function dcs.mgrsFull(p) return string.format("37S BV %05d %05d", math.floor(p.x) % 100000, math.floor(p.y) % 100000) end
-  function dcs.unitAttributes(typeName) return w.attributes and w.attributes[typeName] end
+  w.attributes = {}
+  function dcs.unitAttributes(typeName) return w.attributes[typeName] end
   function dcs.isPrisoner(name) return type(name) == "string" and name:sub(1, 13) == "CTD Prisoner " end
   w.prisonersSpawned = {}
   function dcs.spawnPrisoners(name, typeName, point, count)
     w.groups[name] = { template = typeName, alias = name, pos = util.toVec2(point), alive = count, side = "red", kind = "prisoner" }
-    w.prisonersSpawned[#w.prisonersSpawned + 1] = name
+    table.insert(w.prisonersSpawned, name)
     return name
   end
   function dcs.spawnDocuments(name, point)
     w.statics[name] = { side = "red", point = util.toVec2(point), alive = true, typeName = "ammo_cargo" }
     return name
   end
-  function dcs.toLatLon(p) return 35 + p.x / 111000, 36 + p.y / 91000 end
-  function dcs.marks() return {} end
-
-  function dcs.smoke(point, color) table.insert(w.smokes, { point = point, color = color }) end
-  function dcs.bigSmoke(point) table.insert(w.smokes, { point = point, color = "black" }) end
-  function dcs.illumination(point) table.insert(w.illuminations, point) end
-  function dcs.drawCircle(id, side, point, radius, line, fill, text)
-    w.drawings[id] = { side = side, point = point, radius = radius, line = line, fill = fill, text = text }
+  function dcs.drawCircle(id, side, point, radius, line, fill, text, lineType)
+    w.drawings[id] = {
+      side = side, kind = "circle", point = point, radius = radius,
+      line = line, fill = fill, text = text, lineType = lineType or 1,
+    }
+  end
+  function dcs.drawPolyline(id, side, points, color, closed)
+    w.drawings[id] = { side = side, kind = "polyline", points = points, color = color, closed = closed, lineType = 2 }
+  end
+  function dcs.drawRect(id, side, corner, opposite, line, fill, text)
+    local point = { x = (corner.x + opposite.x) / 2, y = (corner.y + opposite.y) / 2 }
+    w.drawings[id] = {
+      side = side, kind = "rect", corner = corner, opposite = opposite, point = point,
+      edge = math.abs(opposite.x - corner.x) / 2, line = line, fill = fill, text = text,
+    }
   end
   function dcs.drawLabel(id, side, point, text, fontSize, markId, color)
     local prev = w.drawings[id]
@@ -245,7 +284,20 @@ function fake.new()
   function dcs.message(side, text) table.insert(w.messages, { side = side, text = text }) end
   function dcs.messageToUnit(unit, text) table.insert(w.unitMessages, { unit = unit, text = text }) end
   function dcs.spawnFarp(farp) table.insert(w.farpsSpawned, farp.name) end
+  function dcs.spawnFarpTent(name, point)
+    local vec = util.toVec2(point)
+    w.statics[name] = { alive = true, typeName = "FARP Tent", point = vec, side = "blue", x = vec.x, y = vec.y }
+    w.tentsSpawned = w.tentsSpawned or {}
+    table.insert(w.tentsSpawned, name)
+    return true
+  end
   function dcs.spawnMash(name) table.insert(w.mashesSpawned, name) end
+  function dcs.spawnOutpost(name, point)
+    table.insert(w.outpostsSpawned, name)
+    w.statics[name] = {
+      alive = true, typeName = "outpost", display = "outpost", point = util.toVec2(point), side = "blue",
+    }
+  end
 
   -- Test helpers -----------------------------------------------------------------
 

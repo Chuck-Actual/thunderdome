@@ -12,7 +12,9 @@ Agents read this before editing. When you change a mechanic, update that mechani
 
 ### The host PC
 
-The owner runs a private worker named `thunderdome` on the DCS PC. Worker id: `4a27248c-f9ca-4f4d-ba27-adaab909f4a5`. Its folder is `C:\Users\Hill\Saved Games\DCS`. The PowerShell window that started `cursor-agent worker start` has to stay open. Closing it disconnects the machine.
+The owner runs a private worker named `thunderdome` on the personal PC used for LAN testing. Worker id: `4a27248c-f9ca-4f4d-ba27-adaab909f4a5`. Its folder is `C:\Users\Hill\Saved Games\DCS`. The PowerShell window that started `cursor-agent worker start` has to stay open. Closing it disconnects the machine.
+
+That PC is not the dedicated server. The dedicated server is a different computer and is not in use yet. The project moves there later. Its paths are not set. Files this worker reads are the LAN test copies. `docs/LOCAL_TESTING.md` has the move steps.
 
 Cloud agents cannot see that disk. When you need the live log, a mission, or the campaign save, place the work on the worker named `thunderdome` and ask for the file. Do not guess what `dcs.log` or a `.miz` contains.
 

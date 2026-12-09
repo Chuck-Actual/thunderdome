@@ -187,7 +187,7 @@ and restart the mission.
 
 ## Later: moving to the dedicated server
 
-The hook finds every path from the Saved Games folder it runs in, so the same files work on another PC.
+The PC where you host LAN tests is your personal computer. The dedicated server is a different computer, and it is not in use yet. The hook finds every path from the Saved Games folder it runs in, so the same files work there when the project moves.
 
 1. On the server PC, install the DCS dedicated server and the map, clone this project, and run the install script
    as Administrator with `-Server -Desanitize`. That targets `Saved Games\DCS.dcs_serverrelease\`. Run

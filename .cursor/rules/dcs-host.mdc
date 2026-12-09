@@ -7,14 +7,14 @@ alwaysApply: true
 
 Read `docs/FRAMEWORK.md` before editing. It is how this server is built and what each mechanic does now. Before you finish, update the section of that file for the mechanic you changed. That update is how the next agent learns. Do not leave the lesson only in the chat.
 
-The owner hosts a LAN multiplayer server from the DCS client on the same PC. The dedicated server is not in use yet. One DCS install cannot host and edit at the same time. Stop the mission before opening the Mission Editor.
+The owner hosts LAN tests from the DCS client on a personal PC. The dedicated server is a different computer and is not in use yet. The project moves there later. One DCS install cannot host and edit at the same time. Stop the mission before opening the Mission Editor.
 
 The server, missions, scripts, and docs are named Chuck's Thunderdome. Do not bring back the old name or the `RH` tag in a file, folder, message, log line, or editor name. The tag is `CTD`. Only `tools/migrate/ctd_migrate.lua` names the old files, because it converts them. Naming is in `docs/FRAMEWORK.md` under Names.
 
 ## Paths
 
-- Game install: `D:\Games\DCS World`. Dedicated server install, for later: `D:\Games\DCS World Server`.
-- Saved Games: `C:\Users\Hill\Saved Games\DCS`.
+- These paths are the personal LAN test PC. Game install: `D:\Games\DCS World`. Saved Games: `C:\Users\Hill\Saved Games\DCS`.
+- The dedicated server is another computer. Its install path and Saved Games path are not set. Do not treat a second install on the test PC as that server.
 - `Missions\Thunderdome` holds the scripts (`thunderdome.lua`, `Moose_.lua`, `ctd_loader.lua`). Do not delete it. Replacing `thunderdome.lua` does nothing until DCS is fully quit and the mission is launched again.
 - `Saved Games\DCS\thunderdome` is the campaign save (`campaign.lua`, `world.lua`). Deleting this folder resets the war to the units in the hosted mission. Deleting only `world.lua` does not reset it, because the unit list is also inside `campaign.lua`.
 - Host the newest of `Missions\td_syria_a.miz` and `Missions\td_syria_b.miz`. The hook writes the war into the one that is not hosted, and the restart hosts it. `td_syria_start.miz` starts a fresh war.
@@ -33,7 +33,7 @@ The server, missions, scripts, and docs are named Chuck's Thunderdome. Do not br
 
 ## Host PC agent
 
-The DCS PC runs a private worker named `thunderdome` (worker id `4a27248c-f9ca-4f4d-ba27-adaab909f4a5`). Its folder is `C:\Users\Hill\Saved Games\DCS`. The PowerShell window that started it has to stay open.
+The personal LAN test PC runs a private worker named `thunderdome` (worker id `4a27248c-f9ca-4f4d-ba27-adaab909f4a5`). Its folder is `C:\Users\Hill\Saved Games\DCS`. Logs and missions from this worker are the LAN test copies, not the dedicated server. The PowerShell window that started it has to stay open.
 
 When you need the live log, a mission file, or the campaign save, ask that worker. Do not invent log lines or mission contents. Ask for `Logs\dcs.log` (`[CTD]` lines), `Missions\Thunderdome\hook_status.txt`, `last_export.txt`, which of `td_syria_a.miz` and `td_syria_b.miz` is newer, or `thunderdome\campaign.lua` and `world.lua`. A `.miz` is a zip. Read the files and report them. Do not stop the mission, open the Mission Editor, delete the `thunderdome` save, or save over the hosted `.miz` unless the owner said to.
 

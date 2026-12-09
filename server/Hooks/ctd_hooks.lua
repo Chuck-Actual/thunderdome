@@ -13,6 +13,8 @@ local CTDHook = {
   lastCheck = 0,
   emptySince = nil,
   lastEditorExport = 0,
+  -- The mission rewrites world.lua every 30 seconds. An older file means Thunderdome is not running here.
+  worldFreshSeconds = 180,
 }
 
 local function log(msg) net.log("[CTD hook] " .. msg) end
@@ -210,6 +212,28 @@ local function worldFilePaths()
   return paths
 end
 
+-- A client on someone else's server, or any mission that is not Thunderdome, must not touch the campaign files.
+function CTDHook.isClient()
+  return DCS.isMultiplayer() and not DCS.isServer()
+end
+
+function CTDHook.worldIsFresh()
+  local newest
+  for _, path in ipairs(worldFilePaths()) do
+    local m = modified(path)
+    if m and (not newest or m > newest) then newest = m end
+  end
+  if not newest then return true end
+  return os.time() - newest <= CTDHook.worldFreshSeconds
+end
+
+local function skipExport(reason)
+  if CTDHook.skipped ~= reason then
+    CTDHook.skipped = reason
+    log("campaign files left alone: " .. reason)
+  end
+end
+
 local function readWorldFile()
   for _, path in ipairs(worldFilePaths()) do
     local f = io.open(path, "rb")
@@ -280,9 +304,11 @@ end
 -- Builds the next campaign file beside the running mission. The mission sandbox often cannot write files.
 local function exportEditor()
   if CTDHook.switching then return end
+  if CTDHook.isClient() then return skipExport("this PC joined another server") end
   local source, tried = findSource()
   -- a_do_script runs in the mission environment, which is where CTD exists. A bare return from the hook does not.
   toMission("if CTD and CTD.persistence and CTD.persistence.save then CTD.persistence.save() end")
+  if not CTDHook.worldIsFresh() then return skipExport("Thunderdome is not running in this mission") end
   local worldText, worldPath = readWorldFile()
   if not worldText then
     local looked = table.concat(worldFilePaths(), "\r\n")
@@ -372,6 +398,7 @@ end
 -- Runs on the first frame, before the campaign script loads two seconds in.
 local function checkSlot()
   CTDHook.slotChecked = true
+  if CTDHook.isClient() then return false end
   local source = findSource()
   local newer = source and CTDHook.newerSlot(source, CTDHook.campaignDir(source))
   if newer then
@@ -466,7 +493,7 @@ function CTDHook.writeStatus(line)
   pcall(writeText, path, text .. "\r\n")
 end
 
-CTDHook.version = "2026-11-18d"
+CTDHook.version = "2026-12-08a"
 CTDHook.loadedAt = os.date("%Y-%m-%d %H:%M:%S")
 DCS.setUserCallbacks(CTDHook)
 CTDHook.writeStatus()

@@ -171,16 +171,6 @@ function util.shallowCopy(t)
   return out
 end
 
-function util.formatDuration(seconds)
-  seconds = math.max(0, math.floor(seconds))
-  local h = math.floor(seconds / 3600)
-  local m = math.floor((seconds % 3600) / 60)
-  if h > 0 then
-    return string.format("%dh %02dm", h, m)
-  end
-  return string.format("%dm %02ds", m, seconds % 60)
-end
-
 -- Lua-literal serializer used for save files. Output can be read back with loadstring("return " .. s).
 function util.serialize(value, indent)
   indent = indent or ""

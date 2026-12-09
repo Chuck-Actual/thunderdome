@@ -98,9 +98,11 @@ T.test("a crash on the pad does not call the MOOSE spawn", function()
     inTransitGroups = {},
     ScheduleOnce = function() end,
     _EventHandler = function() calls = calls + 1 end,
+    _DisplayToAllSAR = function() end,
     _AddCsar = function() added = added + 1 end,
   }
   CTD.csar.installHooks(inst)
+  CTD.csar.instance = inst
   inst:_EventHandler({
     id = EVENTS.PilotDead,
     IniPlayerName = "Hill",
@@ -117,7 +119,76 @@ T.test("a crash on the pad does not call the MOOSE spawn", function()
     IniCategory = 1,
     IniUnit = { GetVec2 = function() return { x = 4000, y = 4000 } end },
   })
-  T.eq(calls, 1, "a crash in the field still spawns")
-  inst:_AddCsar(2, 2, { x = 4000, y = 0, z = 4000 })
-  T.eq(added, 1, "add in the field is kept")
+  T.eq(calls, 1, "a crash in the field still goes to MOOSE")
+  CTD.state.csarCache = {}
+  inst:_AddCsar(2, 2, { x = 4000, y = 0, z = 4000 }, "AH-64D_BLK_II", "Viper-1", "Hill")
+  T.eq(added, 0, "the pilot is held, not spawned")
+  T.eq(#CTD.csar.cache(), 1, "add in the field is kept in the cache")
+  CTD.csar.instance = nil
+end)
+
+T.test("a held pilot shows only as a circle and appears when a helicopter lands inside it", function()
+  place()
+  CTD.state.csarCache = {}
+  CTD.csar.duty = { Hill = true }
+  local spawned = {}
+  local inst = {
+    downedPilots = {}, csarUnits = {}, addedTo = {}, inTransitGroups = {},
+    ScheduleOnce = function() end,
+    _EventHandler = function() end,
+    _DisplayToAllSAR = function() end,
+    _AddCsar = function(self, side, country, point, typeName, unitName, player)
+      table.insert(spawned, { x = point.x, z = point.z, player = player })
+      return nil
+    end,
+  }
+  COORDINATE = { New = function(_, x, y, z) return { x = x, y = y, z = z } end }
+  CTD.csar.installHooks(inst)
+  CTD.csar.instance = inst
+  inst:_AddCsar(2, 2, { x = 4000, y = 0, z = 4000 }, "AH-64D_BLK_II", "Viper-1", "Viper")
+  local rec = CTD.csar.cache()[1]
+  T.ok(rec, "held")
+  T.ok(CTD.util.distance(rec.center, rec) <= 0.4 * 300 + 0.01, "circle centre is near the pilot")
+  T.eq(#spawned, 0, "nothing on the map yet")
+  local listed = CTD.csar.list()
+  T.eq(#listed, 1)
+  T.eq(listed[1].pos, rec.center, "listed at the circle, not the spot")
+
+  CTD.csar.showOnMap()
+  T.ok(w.drawings["csar-mark-" .. listed[1].name], "show on map draws the circle")
+
+  local onGround = false
+  local heli = {
+    GetVec2 = function() return { x = rec.center.x + 200, y = rec.center.y } end,
+    GetName = function() return "Rescue-1" end,
+    GetDCSObject = function() return { inAir = function() return not onGround end } end,
+  }
+  local stockHelis = CTD.csar.playerHelicopters
+  CTD.csar.playerHelicopters = function() return { { unit = heli, name = "Rescue-1", onDuty = true } } end
+  CTD.csar.releaseTick(inst)
+  T.eq(#spawned, 0, "flying over the circle does not release him")
+  onGround = true
+  CTD.csar.releaseTick(inst)
+  T.eq(#spawned, 1, "landing inside the circle releases him")
+  T.eq(spawned[1].x, 4000, "he appears where he went down")
+  T.eq(spawned[1].z, 4000)
+  T.eq(#CTD.csar.cache(), 0)
+  CTD.csar.instance = nil
+  CTD.csar.playerHelicopters = stockHelis
+  COORDINATE = nil
+end)
+
+T.test("a pilot over water or after a reslot is not held", function()
+  place()
+  CTD.state.csarCache = {}
+  local inst = { downedPilots = {}, ScheduleOnce = function() end, _EventHandler = function() end, _AddCsar = function() end }
+  CTD.csar.installHooks(inst)
+  land = { SurfaceType = { LAND = 1, SHALLOW_WATER = 2, WATER = 3 }, getSurfaceType = function() return 3 end }
+  inst:_AddCsar(2, 2, { x = 4000, y = 0, z = 4000 }, "AH-64D_BLK_II", "Viper-1", "Viper")
+  T.eq(#CTD.csar.cache(), 0, "water")
+  land = nil
+  CTD.lives.released.Viper = CTD.dcs.now()
+  inst:_AddCsar(2, 2, { x = 4000, y = 0, z = 4000 }, "AH-64D_BLK_II", "Viper-1", "Viper")
+  T.eq(#CTD.csar.cache(), 0, "reslot")
+  CTD.lives.released.Viper = nil
 end)

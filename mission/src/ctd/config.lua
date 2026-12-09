@@ -171,7 +171,6 @@ CTD.config = {
     restoreAfter = 24 * 3600,
     -- Utility helicopters fly with unlimited lives.
     unlimitedTypes = { "UH-1H", "UH-60L", "Mi-8MT", "Mi-8MTV2", "CH-47Fbl1", "C-130J-30", "Hercules" },
-    baseRadius = 600,
     teamkillWeaponDelay = 1.5,
   },
 
@@ -287,6 +286,12 @@ CTD.config = {
     blockFarp = 400,
     -- The same block around an airfield beacon. It covers the runway and the pads.
     blockAirfield = 2500,
+    -- A downed pilot stays off the map until an on-duty helicopter lands inside this circle.
+    zoneRadius = 300,
+    -- The circle centre sits up to this fraction of the radius away from the pilot, so it shows the area.
+    zoneOffset = 0.4,
+    -- Show on map keeps the circles up this long.
+    mapSeconds = 60,
   },
 
   -- Player blue outposts. The line starts at the first tent, 4 statute miles outside the outer tents.

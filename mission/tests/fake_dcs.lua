@@ -203,11 +203,6 @@ function fake.new()
     if static and static.alive then return true end
     return w.airbasePads[name] ~= nil and w.airbasePads[name].alive ~= false
   end
-  function dcs.nearBase(pos, radius)
-    for _, ab in ipairs(w.airbases) do if util.distance(ab.point, pos) <= radius then return true end end
-    for _, f in pairs(CTD.state.farps) do if util.distance(f, pos) <= radius then return true end end
-    return false
-  end
   -- Paved ground is a list of rectangles { x1, y1, x2, y2 }. A field is { bases, runways, parking }.
   w.paved = {}
   w.field = { bases = {}, runways = {}, parking = {} }

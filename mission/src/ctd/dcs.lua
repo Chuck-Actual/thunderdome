@@ -1397,16 +1397,6 @@ function dcs.padExists(name)
   return okDesc and desc ~= nil
 end
 
-function dcs.nearBase(pos, radius)
-  for _, ab in ipairs(dcs.airbases()) do
-    if ab.coalition ~= "red" and util.distance(ab.point, pos) <= (ab.kind == "airdrome" and radius * 4 or radius) then return true end
-  end
-  for _, farp in pairs(CTD.state.farps) do
-    if util.distance(farp, pos) <= radius then return true end
-  end
-  return false
-end
-
 function dcs.lineOfSight(a, b)
   local p = a.z and a or vec3(a, land.getHeight(util.toVec2(a)) + 2)
   local q = b.z and b or vec3(b, land.getHeight(util.toVec2(b)) + 2)

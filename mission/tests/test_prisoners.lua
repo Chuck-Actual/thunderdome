@@ -1,5 +1,3 @@
-local MILE = 1609.344
-
 local function setup(opts)
   opts = opts or {}
   local w = T.fresh()
@@ -20,7 +18,6 @@ local function setup(opts)
   CTD.intel.start()
   CTD.config.prisoners.chance = opts.chance or 1
   CTD.config.prisoners.documentChance = opts.documentChance or 0
-  CTD.config.prisoners.testColumn = false
   CTD.config.prisoners.spawnDelay = opts.spawnDelay or 0
   CTD.prisoners.start()
   return w
@@ -122,6 +119,17 @@ T.test("a kill event alone is enough when DCS sends no hit", function()
   CTD.events.dispatch({ id = "dead", initiatorName = "Relief Test 5#005-01" })
   w.advance(3)
   T.eq(#w.prisonersSpawned, 1)
+end)
+
+T.test("only a factory relief column drops documents, and every red unit can leave survivors", function()
+  local w = setup({ chance = 1, documentChance = 1 })
+  local names = { "Relief A-1 1#001", "Convoy A#001", "Column A#001", "Garrison A-1#001", "Roadblock 3#002",
+    "AO North#004", "Factory troops A#001", "Red SAM#001", "Editor group 7" }
+  for i, g in ipairs(names) do kill("unit " .. i, "T-72B", { x = 5000 + i * 500, y = 0 }, g) end
+  local cases = 0
+  for n, s in pairs(w.statics) do if n:sub(1, 14) == "CTD Documents " and s.alive then cases = cases + 1 end end
+  T.eq(cases, 1)
+  T.eq(#w.prisonersSpawned, #names)
 end)
 
 T.test("prisoners do not count as red units and their deaths call no relief column", function()
@@ -258,67 +266,6 @@ T.test("cargo is lost when the helicopter crashes", function()
   heli(w, { x = 0, y = 0 }, true)
   w.advance(3)
   T.eq(rings(w), 0)
-end)
-
-T.test("a test column parks 8 column vehicles on the road 5 miles from Paphos and does not shoot", function()
-  local w = setup()
-  w.airbases = { { name = "Paphos", point = { x = 0, y = 0 }, kind = "airdrome", coalition = "blue" } }
-  w.roadPoint = function(p)
-    if p.x < 0 then return { x = 80, y = 0 } end
-    return { x = p.x, y = p.y }
-  end
-  CTD.config.prisoners.testColumn = true
-  T.eq(CTD.prisoners.placeTestColumn(), 8)
-  local parked = {}
-  for name, g in pairs(w.groups) do
-    if name:sub(1, 12) == "Relief Test " then parked[#parked + 1] = g end
-  end
-  T.eq(#parked, 8)
-  table.sort(parked, function(a, b) return a.pos.x < b.pos.x end)
-  local miles = CTD.config.prisoners.testMiles
-  local floorDist = CTD.config.prisoners.testMinMiles * MILE
-  T.ok(parked[1].pos.x > floorDist, "outside the capture ring")
-  T.ok(CTD.util.distance(parked[1].pos, { x = miles * MILE, y = 0 }) < 50, "head of the column is 5 miles out")
-  for _, g in ipairs(parked) do
-    T.ok(CTD.util.distance(g.pos, { x = 0, y = 0 }) >= floorDist, "vehicle inside the floor")
-  end
-  T.ok(math.abs(parked[2].pos.x - parked[1].pos.x - 120) < 1, "spaced along the road")
-  local held = 0
-  for name in pairs(w.held) do if name:sub(1, 12) == "Relief Test " then held = held + 1 end end
-  T.eq(held, 8)
-  T.eq(w.drawings["test-column"].text, "Test column")
-  T.eq(#w.smokes, 1)
-  T.ok(w.anyMessage("will not shoot"))
-  T.ok(w.anyMessage("25%%"))
-  T.eq(CTD.config.prisoners.chance, 1)
-  T.eq(CTD.config.prisoners.documentChance, 0)
-  T.eq(CTD.world.excluded("Relief Test 1#001"), true)
-end)
-
-T.test("a wiped out test column parks again after the wait, and again after that", function()
-  local w = setup()
-  w.airbases = { { name = "Paphos", point = { x = 0, y = 0 }, kind = "airdrome", coalition = "blue" } }
-  CTD.config.prisoners.testColumn = true
-  local function alive()
-    local n = 0
-    for name, g in pairs(w.groups) do
-      if name:sub(1, 12) == "Relief Test " and g.alive > 0 then n = n + 1 end
-    end
-    return n
-  end
-  local function wipe()
-    for name, g in pairs(w.groups) do if name:sub(1, 12) == "Relief Test " then g.alive = 0 end end
-  end
-  for round = 1, 2 do
-    if round == 1 then T.eq(CTD.prisoners.placeTestColumn(), 8) end
-    T.eq(alive(), 8, "round " .. round)
-    wipe()
-    w.advance(15)
-    T.ok(w.anyMessage("Test column destroyed"))
-    T.eq(alive(), 0)
-    w.advance(CTD.config.prisoners.testRespawn)
-    T.eq(alive(), 8, "parked again after round " .. round)
-  end
 end)
 
 T.test("survivors that die before pickup are reported and their label goes", function()

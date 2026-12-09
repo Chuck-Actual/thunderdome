@@ -416,10 +416,11 @@ CTD.config = {
   },
 
   prisoners = {
-    -- Chance a destroyed red vehicle leaves survivors. Only a vehicle that was hit counts, so a reroll leaves none.
+    -- Chance any destroyed red ground vehicle leaves survivors, in any zone or none. Only a vehicle that was hit
+    -- counts, so a reroll leaves none.
     chance = 0.25,
     -- Survivors appear this long after the death, once the warhead and the first cook-off have gone off,
-    -- this far from the wreck. They are immortal as well. The first test put them in the Hellfire's blast.
+    -- this far from the wreck, and are immortal. Spawned at once, the killing warhead's blast takes them too.
     spawnDelay = 8,
     runDistance = 40,
     -- Unarmed infantry type the survivors spawn as. They hold fire and AI ignores them.
@@ -429,7 +430,7 @@ CTD.config = {
     walkSpeed = 2,
     -- Survivors and cases left on the ground are removed after this many seconds.
     lifetime = 1800,
-    -- Each destroyed vehicle in a red relief column or factory convoy may drop a document case.
+    -- Only a vehicle in a factory's relief column to an outpost may drop a document case.
     documentChance = 0.25,
     documentPickupRadius = 150,
     documentLifetime = 600,
@@ -437,17 +438,6 @@ CTD.config = {
     farpRadius = 500,
     airfieldRadius = 3000,
     interval = 2,
-    -- Temporary, for the host's test. Eight column vehicles parked on the road this many miles from Paphos.
-    -- An airfield capture ring is 2 km. Two miles let the road snap put vehicles inside it, which turned
-    -- Paphos red and blocked dynamic spawn. Nothing is placed closer than testMinMiles. The 25% rolls
-    -- are unchanged. Set testColumn false to stop spawning them. They are not saved.
-    testColumn = true,
-    testMiles = 5,
-    testMinMiles = 4,
-    testCount = 8,
-    testSpacing = 120,
-    -- Seconds after the last test vehicle dies before a new column parks in the same place.
-    testRespawn = 120,
   },
 
   redAir = {
@@ -1431,46 +1421,6 @@ function dcs.roadPoint(point)
   local ok, x, y = pcall(land.getClosestPointOnRoads, "roads", p.x, p.y)
   if ok and type(x) == "number" and type(y) == "number" then return { x = x, y = y } end
   return nil
-end
-
--- Points along a road from one spot to another. DCS returns the shape of the road, not a straight line.
-function dcs.roadPath(from, to)
-  if not land or not land.findPathOnRoads or not from or not to then return nil end
-  local a, b = util.toVec2(from), util.toVec2(to)
-  local ok, path = pcall(land.findPathOnRoads, "roads", a.x, a.y, b.x, b.y)
-  if not ok or type(path) ~= "table" then return nil end
-  local out = {}
-  for _, p in ipairs(path) do
-    if type(p) == "table" and type(p.x) == "number" then
-      local y = p.y
-      if type(y) ~= "number" then y = p.z end
-      if type(y) == "number" then out[#out + 1] = { x = p.x, y = y } end
-    end
-  end
-  if #out < 2 then return nil end
-  return out
-end
-
--- Parked so it does not shoot, and invisible to AI so the airfield does not kill it first.
--- A player still sees the vehicle.
-function dcs.holdFire(groupName)
-  local function calm()
-    if not Group or not Group.getByName then return end
-    local ok, g = pcall(Group.getByName, groupName)
-    if not ok or not g or not g.isExist or not g:isExist() then return end
-    local c = g.getController and g:getController()
-    if not c then return end
-    if AI and AI.Option and AI.Option.Ground and AI.Option.Ground.id and AI.Option.Ground.val then
-      local ground = AI.Option.Ground
-      if ground.id.ROE and ground.val.ROE then pcall(c.setOption, c, ground.id.ROE, ground.val.ROE.WEAPON_HOLD) end
-      if ground.id.ALARM_STATE and ground.val.ALARM_STATE then
-        pcall(c.setOption, c, ground.id.ALARM_STATE, ground.val.ALARM_STATE.GREEN)
-      end
-    end
-    pcall(c.setCommand, c, { id = "SetInvisible", params = { value = true } })
-  end
-  calm()
-  if CTD.after then CTD.after(1, calm) end
 end
 
 local function routeSpeed(speedKmh)
@@ -3149,7 +3099,6 @@ local EXCLUDE_PREFIXES = {
   "Downed Pilot",
   "CTD Prisoner ",
   "CTD Documents ",
-  "Relief Test ",
 }
 
 function world.excluded(name)
@@ -8090,19 +8039,14 @@ local util = CTD.util
 -- helicopter lands to take them aboard and lands again at a blue FARP or airfield to hand them
 -- over. Each prisoner and each case is one step of intel from intel.nextFromPrisoner. Nothing
 -- here is saved: survivors, cases, and what a helicopter carries are gone after a restart.
-local prisoners = { pickups = {}, cargo = {}, hitAt = {}, handled = {}, serial = 0, testGroups = {} }
+local prisoners = { pickups = {}, cargo = {}, hitAt = {}, handled = {}, serial = 0 }
 CTD.prisoners = prisoners
 
 local function cfg() return CTD.config.prisoners end
 
-local COLUMN_PREFIXES = { "Relief ", "Column ", "Convoy " }
-
+-- Only a factory's relief column to an outpost (factories.lua names it "Relief <outpost> <n>") carries documents.
 local function inColumn(groupName)
-  if type(groupName) ~= "string" then return false end
-  for _, prefix in ipairs(COLUMN_PREFIXES) do
-    if groupName:sub(1, #prefix) == prefix then return true end
-  end
-  return false
+  return type(groupName) == "string" and groupName:sub(1, 7) == "Relief "
 end
 
 -- Tanks carry a crew of 1 or 2, infantry carriers 2 to 4, a truck its driver.
@@ -8368,160 +8312,8 @@ function prisoners.tick()
   end
 end
 
-local MILE = 1609.344
-
-function prisoners.paphos()
-  for _, ab in ipairs(CTD.dcs.airbases and CTD.dcs.airbases() or {}) do
-    if type(ab.name) == "string" and ab.name:lower() == "paphos" and ab.point then return util.toVec2(ab.point) end
-  end
-  if CTD.dcs.zonesWithPrefix then
-    for _, z in ipairs(CTD.dcs.zonesWithPrefix("CTD_FARP_")) do
-      if z.name == "CTD_FARP_Paphos" and z.point then return util.toVec2(z.point) end
-    end
-  end
-  return nil
-end
-
--- Spots this far apart along a road path. A short path gives fewer spots.
-function prisoners.spread(path, spacing, count)
-  if type(path) ~= "table" or #path == 0 or count < 1 then return {} end
-  local spots = { util.toVec2(path[1]) }
-  local acc = 0
-  for i = 2, #path do
-    local a, b = util.toVec2(path[i - 1]), util.toVec2(path[i])
-    local seg = util.distance(a, b)
-    local walked = 0
-    while walked < seg - 0.01 and #spots < count do
-      local need = spacing - acc
-      if walked + need <= seg + 0.01 then
-        local t = seg > 0 and (walked + need) / seg or 0
-        spots[#spots + 1] = { x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t }
-        walked = walked + need
-        acc = 0
-      else
-        acc = acc + (seg - walked)
-        walked = seg
-      end
-    end
-    if #spots >= count then break end
-  end
-  return spots
-end
-
--- The road point nearest the 5 mile ring. Anything inside testMinMiles is inside reach of the 2 km capture ring
--- once the road bends, so it is rejected.
-function prisoners.testRoad(base)
-  local want = (cfg().testMiles or 5) * MILE
-  local floorDist = (cfg().testMinMiles or 4) * MILE
-  local best
-  for i = 0, 23 do
-    local bearing = i * (math.pi / 12)
-    local aim = util.offset(base, bearing, want)
-    local road = CTD.dcs.roadPoint and CTD.dcs.roadPoint(aim) or nil
-    if road then
-      local fromBase = util.distance(road, base)
-      local snap = util.distance(road, aim)
-      if fromBase >= floorDist and fromBase < want * 1.4 and snap < 1500 then
-        local err = math.abs(fromBase - want) + snap * 0.25
-        if not best or err < best.err then best = { point = road, bearing = bearing, err = err } end
-      end
-    end
-  end
-  return best
-end
-
--- Eight of the same vehicles a real column uses, parked on the road. The 25% rolls are the live ones.
--- Removed on the install after this test: set config.prisoners.testColumn false.
-function prisoners.placeTestColumn()
-  if not cfg().testColumn then return 0 end
-  local base = prisoners.paphos()
-  if not base then
-    util.log("prisoners: test column skipped, Paphos was not found")
-    return 0
-  end
-  local picked = prisoners.testRoad(base)
-  if not picked then
-    util.log("prisoners: test column found no road about %d miles from Paphos", cfg().testMiles or 5)
-    CTD.dcs.message("blue", string.format("Test column found no road about %d miles from Paphos.", cfg().testMiles or 5), 15)
-    return 0
-  end
-  local count = cfg().testCount or 8
-  local spacing = cfg().testSpacing or 120
-  local floorDist = (cfg().testMinMiles or 4) * MILE
-  local far = util.offset(picked.point, picked.bearing, spacing * (count - 1) + 400)
-  local path = CTD.dcs.roadPath and CTD.dcs.roadPath(picked.point, far) or nil
-  local spots = {}
-  for _, spot in ipairs(path and prisoners.spread(path, spacing, count) or {}) do
-    if util.distance(spot, base) >= floorDist then spots[#spots + 1] = spot end
-  end
-  if #spots < 4 then
-    spots = { picked.point }
-    local prev = picked.point
-    for _ = 2, count do
-      local aim = util.offset(prev, picked.bearing, spacing)
-      local road = CTD.dcs.roadPoint and CTD.dcs.roadPoint(aim) or aim
-      if util.distance(road, base) < floorDist or util.distance(road, prev) < 40 then road = aim end
-      if util.distance(road, base) < floorDist then break end
-      spots[#spots + 1] = road
-      prev = road
-    end
-  end
-  local pool = CTD.config.outpost and CTD.config.outpost.columnPool or {}
-  if #pool == 0 then return 0 end
-  local picks = util.mixTemplates(pool, #spots)
-  local names = {}
-  local facing = math.floor((math.deg(picked.bearing) % 360) + 0.5) % 360
-  for i, spot in ipairs(spots) do
-    local name = CTD.dcs.spawnGroup(picks[i], spot, "Relief Test " .. i, facing)
-    if name then
-      names[#names + 1] = name
-      if CTD.dcs.holdFire then CTD.dcs.holdFire(name) end
-    end
-  end
-  if #names == 0 then
-    util.log("prisoners: test column spawned nothing")
-    return 0
-  end
-  prisoners.testGroups, prisoners.testRespawnAt = names, nil
-  local head = spots[1]
-  CTD.dcs.drawLabel("test-column", "blue", head, "Test column", 16, nil, { 1, 0.85, 0.2, 1 })
-  if CTD.dcs.smoke then
-    local color = trigger and trigger.smokeColor and trigger.smokeColor.Orange or 3
-    CTD.dcs.smoke(head, color)
-  end
-  local miles = cfg().testMiles or 5
-  CTD.dcs.message("blue", string.format(
-    "Test column parked on the road %d miles from Paphos%s. The yellow Test column mark is on the F10 map, and orange smoke is on the first vehicle. %d vehicles, weapons held. They will not shoot. Each one still rolls 25%% for prisoners and 25%% for a document case.",
-    miles, gridText(head), #names), 30)
-  util.log("prisoners: test column, %d vehicles, %.0f m from Paphos", #names, util.distance(head, base))
-  return #names
-end
-
--- Once every test vehicle is dead, a fresh column parks in the same place after testRespawn seconds.
-function prisoners.watchTestColumn()
-  if not cfg().testColumn or #prisoners.testGroups == 0 then return end
-  local now = CTD.dcs.now()
-  if prisoners.testRespawnAt then
-    if now >= prisoners.testRespawnAt then
-      prisoners.testRespawnAt = nil
-      local ok, err = pcall(prisoners.placeTestColumn)
-      if not ok then util.log("prisoners: test column failed: %s", tostring(err)) end
-    end
-    return
-  end
-  for _, name in ipairs(prisoners.testGroups) do
-    if CTD.dcs.groupAliveCount(name) > 0 then return end
-  end
-  local wait = cfg().testRespawn or 120
-  prisoners.testRespawnAt = now + wait
-  CTD.dcs.message("blue", string.format("Test column destroyed. A new one parks in the same place in %d minutes.",
-    math.max(1, math.floor(wait / 60 + 0.5))), 15)
-end
-
 function prisoners.start()
   prisoners.pickups, prisoners.cargo, prisoners.hitAt, prisoners.handled = {}, {}, {}, {}
-  prisoners.testGroups, prisoners.testRespawnAt = {}, nil
-  CTD.every(10, prisoners.watchTestColumn, 10)
   CTD.events.on("hit", prisoners.onHit)
   CTD.events.on("kill", prisoners.onKill)
   CTD.events.on("dead", function(event) prisoners.onDead(event) end)
@@ -8529,8 +8321,6 @@ function prisoners.start()
     CTD.events.on(id, prisoners.onAircraftLost)
   end
   CTD.every(cfg().interval, prisoners.tick, cfg().interval)
-  local ok, err = pcall(prisoners.placeTestColumn)
-  if not ok then util.log("prisoners: test column failed: %s", tostring(err)) end
 end
 
 return prisoners

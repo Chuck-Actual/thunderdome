@@ -128,10 +128,11 @@ CTD.config = {
   },
 
   prisoners = {
-    -- Chance a destroyed red vehicle leaves survivors. Only a vehicle that was hit counts, so a reroll leaves none.
+    -- Chance any destroyed red ground vehicle leaves survivors, in any zone or none. Only a vehicle that was hit
+    -- counts, so a reroll leaves none.
     chance = 0.25,
     -- Survivors appear this long after the death, once the warhead and the first cook-off have gone off,
-    -- this far from the wreck. They are immortal as well. The first test put them in the Hellfire's blast.
+    -- this far from the wreck, and are immortal. Spawned at once, the killing warhead's blast takes them too.
     spawnDelay = 8,
     runDistance = 40,
     -- Unarmed infantry type the survivors spawn as. They hold fire and AI ignores them.
@@ -141,7 +142,7 @@ CTD.config = {
     walkSpeed = 2,
     -- Survivors and cases left on the ground are removed after this many seconds.
     lifetime = 1800,
-    -- Each destroyed vehicle in a red relief column or factory convoy may drop a document case.
+    -- Only a vehicle in a factory's relief column to an outpost may drop a document case.
     documentChance = 0.25,
     documentPickupRadius = 150,
     documentLifetime = 600,
@@ -149,17 +150,6 @@ CTD.config = {
     farpRadius = 500,
     airfieldRadius = 3000,
     interval = 2,
-    -- Temporary, for the host's test. Eight column vehicles parked on the road this many miles from Paphos.
-    -- An airfield capture ring is 2 km. Two miles let the road snap put vehicles inside it, which turned
-    -- Paphos red and blocked dynamic spawn. Nothing is placed closer than testMinMiles. The 25% rolls
-    -- are unchanged. Set testColumn false to stop spawning them. They are not saved.
-    testColumn = true,
-    testMiles = 5,
-    testMinMiles = 4,
-    testCount = 8,
-    testSpacing = 120,
-    -- Seconds after the last test vehicle dies before a new column parks in the same place.
-    testRespawn = 120,
   },
 
   redAir = {

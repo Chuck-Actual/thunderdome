@@ -46,9 +46,9 @@ It never overwrites a new-name file or folder that already exists, and it leaves
 
 `ctd_loader.lua` loads MOOSE, then `thunderdome.lua`. `tools/build.lua` concatenates the modules in this order, each inside its own `pcall`:
 
-`util`, `config`, `core`, `dcs`, `world`, `logistics`, `outposts`, `factories`, `redair`, `lives`, `markers`, `convoy`, `livemap`, `ctld`, `csar`, `main`
+`util`, `config`, `core`, `dcs`, `world`, `logistics`, `outposts`, `factories`, `airfields`, `intel`, `redair`, `lives`, `markers`, `convoy`, `livemap`, `ctld`, `csar`, `main`
 
-`CTD.start` in `main.lua` loads the save, restores the world, then starts logistics, outposts, factories, red air, paratroopers, lives, markers, convoy, CTLD, CSAR, and the live map. `CTD.persistence.save` writes `Saved Games\DCS\thunderdome\campaign.lua`. Everything under `CTD.state` is that file.
+`CTD.start` in `main.lua` loads the save, restores the world, then starts logistics, outposts, factories, intel, airfields, red air, paratroopers, lives, markers, convoy, CTLD, CSAR, and the live map. `CTD.persistence.save` writes `Saved Games\DCS\thunderdome\campaign.lua`. Everything under `CTD.state` is that file.
 
 `server/Hooks/ctd_hooks.lua` is the server hook. It cannot see mission globals through `net.dostring_in`. Mission calls go through `a_do_script`.
 
@@ -153,9 +153,23 @@ The building is the `outpost` unit from `CTD_TPL_BLUE_OUTPOST_KIT`. CTLD spawns 
 
 Outpost crates are loaded only at a logistics center or a FARP tent. A logistics center has unlimited crates, so the kit can always be taken there (within the 500 m apron). A FARP tent gives them only while its crate count covers the pull (the tent circle is 150 m). The pull is 1 crate while testing. Anywhere else, including a ship, the pilot is told the crates come from a logistics center or a FARP tent.
 
+### Intel rings
+
+`intel.lua` gives blue the rough area of a factory, outpost, or roadblock before it is hit. Every 10 seconds (`config.intel.interval`) it checks each `CTD_FACTORY_`, `CTD_OUTPOST_`, and `CTD_ROADBLOCK_` zone that blue has not located yet. Every living blue ground unit within `config.intel.spotRange` (10 statute miles) locates the site. That is the whole ground group list: infantry, mortar teams, JTAC, armor, trucks, and every other ground type. The check does not look at the type name. It locates the site only with terrain line of sight to the site's structure: for a factory or outpost, a point `config.intel.buildingHeight` (6 m) above the ground at the zone centre, where the Shelter or road outpost sits, or above any red static in the zone. A roadblock has no building, so seeing any red ground unit inside the roadblock zone locates it. Planes and helicopters do not locate a site. Line of sight is taken from the unit's own altitude, so an aircraft above the hills can see into every valley inside 10 miles and would mark every factory, outpost, and roadblock it flew past. Other red units do not locate anything.
+
+A located site gets a dotted black ring on the blue F10 map only (`dcs.drawIntelRing`, `circleToAll` line type 3, no fill), 5 statute miles across (`config.intel.ringRadius` is the radius). Black text with no box at the ring centre says `Factory Located WD04`, `Outpost Located WD04`, or `Roadblock Located WD04`, using the 10 km MGRS square of the site itself. Blue gets the same words as a message. The ring centre is moved a random distance up to `config.intel.offset` (0.6) of the radius in a random direction, so the site is always inside the ring but the centre does not give it away. Set the offset to 0 to centre it.
+
+The offset is saved in `CTD.state.intel`, keyed by zone name, so the ring comes back in the same place on every launch and follows the zone if it is moved in the editor. Leaving the area does not remove it. The ring comes down, and the saved entry is deleted, when the site is destroyed: a factory that is no longer active, an outpost that is no longer intact, or a roadblock marked cleared. A factory or outpost that red rebuilds has to be located again. The capture circles and the `Factory destroyed` and `Outpost destroyed` marks are separate and unchanged. Launch writes `intel: watching 33 factories, outposts, and roadblocks, 0 already located` to `dcs.log`, and each find writes `intel: CTD_FACTORY_1 located`.
+
+The red unit icons on F10 are DCS fog of war, not this script. No CTD module calls `knowTarget` or any detection function, or changes a red group's `hidden` flag after spawn. Fog of war is forced in the campaign files (`forcedOptions.optionsView = "optview_allies"`). Eagle Dynamics treats an AI aircraft's sightings differently from a ground unit's: they stay on the map until that aircraft is about 60 nm away, lands, or dies, even without line of sight. Icons for stationary units can take several more minutes to fade after that. A player-flown aircraft does not put contacts on F10. On 2026-12-09 the icons that stayed up came from AI AH-1W helicopters spawned with DCS Olympus (`Olympus-1`, `Olympus-3` in `dcs.log`). Test fog of war with a player in the aircraft, or expect AI aircraft to keep what they saw.
+
+The zone size is read from `zoneRadius` or `radius`, because the host's installed build keeps it under a different field than this branch. The first check at launch runs inside `pcall`, and a failure there logs `intel: first check failed` and leaves the rest of `CTD.start` running. Before that guard, `attempt to compare number with nil` in the intel module stopped startup after the red FARPs, so airfields, red air, CTLD, CSAR, and the autosave never started.
+
+History, 2026-12-08: the first ring aimed at a point 2 m off the ground at the zone centre and a Humvee 3 miles from a factory never located it. The same day, locating was limited to blue ground units after a check that any blue aircraft would mark every site in a valley it flew over. Infantry stays in that ground list. DCS files an infantry squad as a ground group, the same call that returns the vehicles, so a squad marks a site and a plane or helicopter does not. A version that labelled every red unit and static blue could see was tried and removed at the host's request; DCS fog of war (turned on in the editor) does the per-unit spotting, and the script cannot change how DCS fog of war detects. An earlier attempt that also ringed big SAM sites was walked back before it was installed.
+
 ### The rest
 
-Red outposts, factories, red air, paratroopers, lives, map markers, convoys, and the live map each have their own module and start from `CTD.start`. Red ground units in this build spawn from templates again. They are not saved and restored as live groups. That persistence was removed with the MASH rollback.
+Red outposts, factories, red air, paratroopers, lives, map markers, convoys, and the live map each have their own module and start from `CTD.start`. The live map shows a red ground unit only while a blue ground unit is still within 6 km. A plane or helicopter does not add one, and the mark comes off on the next pass after the ground unit leaves. It used to keep the mark for 30 minutes, including after an aircraft had flown past. Red ground units in this build spawn from templates again. They are not saved and restored as live groups. That persistence was removed with the MASH rollback.
 
 ## Do not repeat
 

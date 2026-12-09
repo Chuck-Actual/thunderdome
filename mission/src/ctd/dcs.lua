@@ -1414,6 +1414,17 @@ function dcs.drawCircle(id, side, point, radius, lineColor, fillColor, text, lin
   dcs.drawIds[id] = ids
 end
 
+-- Intel ring: a dotted circle with black text and no box. circleToAll lineType 3 is dotted.
+function dcs.drawIntelRing(id, side, point, radius, text)
+  dcs.removeDrawing(id)
+  local sideId = SIDE_IDS[side] or -1
+  local circleId, textId = dcs.nextDrawId, dcs.nextDrawId + 1
+  dcs.nextDrawId = dcs.nextDrawId + 2
+  trigger.action.circleToAll(sideId, circleId, vec3(point), radius, { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 3, true, "")
+  trigger.action.textToAll(sideId, textId, vec3(point), { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 14, true, text)
+  dcs.drawIds[id] = { circleId, textId }
+end
+
 -- Closed or open chain. Hoggit DCS_func_lineToAll: one mark per segment, lineType 2 dashed.
 function dcs.drawPolyline(id, side, points, color, closed)
   dcs.removeDrawing(id)

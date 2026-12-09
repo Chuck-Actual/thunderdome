@@ -3,9 +3,9 @@ CTD = CTD or {}
 local util = CTD.util
 
 -- Writes Saved Games\DCS\thunderdome\livemap.json for the live map web app.
--- Red units only appear once a blue unit has been near them, and spotted positions linger for 30 minutes
--- so that resupply routes show up as trails, like on the original live map.
-local livemap = { sightings = {}, sightingTTL = 1800, spotRange = 6000 }
+-- A red ground unit is shown only while a blue ground unit is still within spotRange.
+-- Aircraft do not spot. The mark comes off on the next pass after that ground unit leaves.
+local livemap = { sightings = {}, spotRange = 6000 }
 CTD.livemap = livemap
 
 local function ll(point)
@@ -19,19 +19,20 @@ local function withLL(t, point)
 end
 
 function livemap.recordSightings(now)
-  local blue = CTD.dcs.unitsInRadius("blue", nil, nil)
-  local seen = {}
+  local blue = CTD.dcs.groundUnitsInRadius("blue", nil, nil)
+  local keep = {}
   for _, b in ipairs(blue) do
     for _, r in ipairs(CTD.dcs.groundUnitsInRadius("red", b.pos, livemap.spotRange)) do
-      if not seen[r.name] then
-        seen[r.name] = true
-        local key = string.format("%s@%d:%d", r.name, math.floor(r.pos.x / 500), math.floor(r.pos.y / 500))
-        livemap.sightings[key] = { pos = r.pos, aa = r.isAA, typeName = r.typeName, seenAt = now }
-      end
+      local key = string.format("%s@%d:%d", r.name, math.floor(r.pos.x / 500), math.floor(r.pos.y / 500))
+      keep[key] = true
+      local prev = livemap.sightings[key]
+      livemap.sightings[key] = {
+        pos = r.pos, aa = r.isAA, typeName = r.typeName, seenAt = prev and prev.seenAt or now,
+      }
     end
   end
-  for key, s in pairs(livemap.sightings) do
-    if now - s.seenAt > livemap.sightingTTL then livemap.sightings[key] = nil end
+  for key in pairs(livemap.sightings) do
+    if not keep[key] then livemap.sightings[key] = nil end
   end
 end
 

@@ -3,7 +3,7 @@
 
 local MODULES = {
   "util", "config", "core", "dcs", "world",
-  "logistics", "outposts", "factories", "airfields", "redair", "lives",
+  "logistics", "outposts", "factories", "airfields", "intel", "redair", "lives",
   "markers", "convoy", "livemap", "ctld", "csar", "main",
 }
 

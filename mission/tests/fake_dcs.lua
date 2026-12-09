@@ -231,13 +231,18 @@ function fake.new()
     return false
   end
   function dcs.groundRise() return 0 end
-  function dcs.lineOfSight() return true end
+  function dcs.lineOfSight(a, b) return w.lineOfSight(a, b) end
+  function w.lineOfSight() return true end
+  function dcs.terrainHeight() return 0 end
   function dcs.toLatLon(p) return 35 + p.x / 111000, 36 + p.y / 91000 end
   function dcs.marks() return {} end
 
   function dcs.smoke(point, color) table.insert(w.smokes, { point = point, color = color }) end
   function dcs.bigSmoke(point) table.insert(w.smokes, { point = point, color = "black" }) end
   function dcs.illumination(point) table.insert(w.illuminations, point) end
+  function dcs.drawIntelRing(id, side, point, radius, text)
+    w.drawings[id] = { kind = "intel", side = side, point = point, radius = radius, text = text }
+  end
   function dcs.drawCircle(id, side, point, radius, line, fill, text, lineType)
     w.drawings[id] = {
       side = side, kind = "circle", point = point, radius = radius,

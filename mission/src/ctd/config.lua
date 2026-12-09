@@ -112,6 +112,19 @@ CTD.config = {
     columnPool = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY" },
   },
 
+  intel = {
+    -- A blue ground unit this close with line of sight locates a factory, outpost, or roadblock.
+    -- Planes and helicopters do not. 10 statute miles.
+    spotRange = 10 * 1609.344,
+    -- Metres above the ground a factory Shelter or outpost building is seen at.
+    buildingHeight = 6,
+    interval = 10,
+    -- 5 statute miles across, the same size as the outpost circle.
+    ringRadius = 2.5 * 1609.344,
+    -- The site sits up to this fraction of the radius away from the ring centre. 0 centres it.
+    offset = 0.6,
+  },
+
   redAir = {
     detectionRange = 8000,
     checkInterval = 60,

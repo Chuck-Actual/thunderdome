@@ -104,7 +104,7 @@ T.test("a roadblock spawns 4 to 12 mixed vehicles on the road, facing the farp",
       if d > farthest then farthest = d end
       T.ok(d <= 200, "inside the zone")
       T.eq(g.heading, 180, "faces back toward the farp")
-      T.ok(w.drawings["rb-unit-" .. name] ~= nil, "the vehicle has a map label")
+      T.eq(w.drawings["rb-unit-" .. name], nil, "no vehicle mark on the F10 map")
     end
   end
   T.ok(farthest > 40, "spread across the zone " .. farthest)
@@ -112,7 +112,7 @@ T.test("a roadblock spawns 4 to 12 mixed vehicles on the road, facing the farp",
   for _ in pairs(types) do mixed = mixed + 1 end
   T.ok(#names >= 4 and #names <= 12, "roadblock size " .. #names)
   T.ok(mixed >= math.min(#names, #CTD.config.outpost.roadblockTemplates), "mixed types " .. mixed)
-  T.ok(w.drawings["rb-zone-CTD_ROADBLOCK_Petra"] ~= nil, "the zone is marked")
+  T.eq(w.drawings["rb-zone-CTD_ROADBLOCK_Petra"], nil, "no zone mark on the F10 map")
   local survivors = {}
   for i, name in ipairs(names) do
     if i > 1 then

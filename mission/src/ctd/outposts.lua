@@ -505,19 +505,10 @@ function outposts.seedRoadblocks()
         local spot = spots[i]
         -- A unique name. Reusing one alias made MOOSE hold a group that was already gone.
         local name = CTD.dcs.spawnGroup(template, spot, string.format("Roadblock %s %d", label, i), facing)
-        if name then
-          rb.groups[#rb.groups + 1] = name
-          if CTD.dcs.drawLabel then
-            CTD.dcs.drawLabel("rb-unit-" .. name, "all", spot, label .. " " .. template:gsub("^CTD_TPL_RED_", ""), 14, nil, { 1, 0.45, 0.35, 1 })
-          end
-        end
+        if name then rb.groups[#rb.groups + 1] = name end
       end
       st.seeded = #rb.groups > 0
       st.persistent = st.seeded
-    end
-    if CTD.dcs.drawCircle then
-      CTD.dcs.drawCircle("rb-zone-" .. zone.name, "all", zone.point, zone.radius or 200,
-        { 1, 0, 0, 1 }, { 1, 0, 0, 0.25 }, "Roadblock " .. label)
     end
     outposts.roadblocks[#outposts.roadblocks + 1] = rb
   end

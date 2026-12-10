@@ -556,12 +556,18 @@ CTD.config = {
   -- The launchers do not fire without the Square Pair. The Tin Shield is the search radar.
   sa5 = {
     -- Raise this to roll every SA-5 again on the next launch, including one whose radar is dead.
-    roll = 1,
+    -- 2 spreads each battery across its own zone. 1 had packed every site into the same small ring.
+    roll = 2,
     launchers = 6,
     track = "RPC_5N62V",
     search = "RLS_19J6",
     launcher = "S-200_Launcher",
     truck = "Ural-375",
+    -- Launchers sit this far out, as a fraction of the zone radius, so they ring the border.
+    edgeFraction = 0.95,
+    -- Meters between the Square Pair and the Tin Shield when the zone can hold it. A 2000 lb bomb
+    -- on one radar should not reach the other. A smaller zone uses as much of the middle as it has.
+    radarSpacing = 150,
   },
 
   csar = {
@@ -7833,28 +7839,47 @@ local function approachDegrees(point)
   return math.floor((math.deg(math.atan2(to.y - from.y, to.x - from.x)) % 360) + 0.5) % 360
 end
 
--- Square Pair just behind the centre, Tin Shield off to one flank, one ammo truck on the
--- other, and six launchers in a fan toward the threat. Distances shrink to stay in the zone.
+-- Launchers sit on the zone border and scale with it. The two radars stay near the middle,
+-- splash meters apart when the circle is large enough that a bomb on one does not reach the other.
 function sa5.pieces(center, radius, facingDeg)
   local spec = cfg()
   local facing = tonumber(facingDeg) or 0
   local function at(offDeg, meters)
     return util.offset(center, math.rad(facing + offDeg), meters)
   end
-  local reach = math.max(tonumber(radius) or 0, 80) * 0.88
-  local ring = math.min(170, reach)
-  local back = math.min(45, reach * 0.28)
-  local flank = math.min(110, reach * 0.62)
+  radius = math.max(tonumber(radius) or 0, 40)
+  local edge = radius * (spec.edgeFraction or 0.95)
+  local splash = spec.radarSpacing or 150
+  local minGap = 35
+  -- Toward the middle, never out with the launchers. A large zone keeps the radars splash/2 from
+  -- the centre so they are one bomb apart. A small zone pulls that in so they still fit.
+  local radarR = math.min(splash / 2, radius * 0.30)
+  if radarR > edge - minGap then radarR = math.max(minGap / 2, (edge - minGap) / 2) end
+  if radarR < minGap / 2 then radarR = minGap / 2 end
+  local track = { role = "track", type = spec.track, point = at(180, radarR), heading = facing }
+  local search = { role = "search", type = spec.search, point = at(0, radarR), heading = facing }
+  local want = math.min(splash, math.max(minGap, edge * 0.45))
+  local truckR = radarR
+  local truck = at(90, truckR)
+  local guard = 0
+  while guard < 16 and truckR < edge - minGap do
+    local fromTrack = util.distance(truck, track.point)
+    local fromSearch = util.distance(truck, search.point)
+    if fromTrack >= want and fromSearch >= want then break end
+    truckR = truckR + math.max(8, (want - math.min(fromTrack, fromSearch)) * 0.6)
+    if truckR > edge - minGap then truckR = edge - minGap end
+    truck = at(90, truckR)
+    guard = guard + 1
+  end
   local units = {
-    { role = "track", type = spec.track, point = at(180, back), heading = facing },
-    { role = "search", type = spec.search, point = at(110, flank), heading = facing },
-    { role = "truck", type = spec.truck, point = at(250, math.min(70, flank * 0.75)), heading = facing },
+    track,
+    search,
+    { role = "truck", type = spec.truck, point = truck, heading = facing },
   }
   local n = spec.launchers or 6
-  local arc = 100
   for i = 1, n do
-    local off = -arc / 2 + (i - 0.5) * (arc / n)
-    units[#units + 1] = { role = "launcher", type = spec.launcher, point = at(off, ring), heading = facing }
+    local off = (i - 1) * (360 / n)
+    units[#units + 1] = { role = "launcher", type = spec.launcher, point = at(off, edge), heading = facing }
   end
   return units
 end

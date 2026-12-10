@@ -278,12 +278,18 @@ CTD.config = {
   -- The launchers do not fire without the Square Pair. The Tin Shield is the search radar.
   sa5 = {
     -- Raise this to roll every SA-5 again on the next launch, including one whose radar is dead.
-    roll = 1,
+    -- 2 spreads each battery across its own zone. 1 had packed every site into the same small ring.
+    roll = 2,
     launchers = 6,
     track = "RPC_5N62V",
     search = "RLS_19J6",
     launcher = "S-200_Launcher",
     truck = "Ural-375",
+    -- Launchers sit this far out, as a fraction of the zone radius, so they ring the border.
+    edgeFraction = 0.95,
+    -- Meters between the Square Pair and the Tin Shield when the zone can hold it. A 2000 lb bomb
+    -- on one radar should not reach the other. A smaller zone uses as much of the middle as it has.
+    radarSpacing = 150,
   },
 
   csar = {

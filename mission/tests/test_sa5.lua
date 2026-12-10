@@ -35,13 +35,26 @@ T.test("an SA-5 zone is one group: Square Pair, Tin Shield, six launchers, and a
   T.eq(n.launcher, 6)
   T.eq(n.truck, 1)
   local center = { x = 8000, y = 0 }
+  local track, search
+  local rim = 0
   for i, u in ipairs(g.units) do
-    T.ok(CTD.util.distance(u.point, center) <= 250, "inside the zone")
+    local d = CTD.util.distance(u.point, center)
+    T.ok(d <= 250, "inside the zone")
     T.eq(u.heading, 180, "faces the farp")
+    if u.type == "RPC_5N62V" then track = u
+    elseif u.type == "RLS_19J6" then search = u
+    elseif u.type == "S-200_Launcher" then
+      T.ok(d >= 220, "launcher on the border " .. d)
+      rim = rim + 1
+    end
     for j = 1, i - 1 do
       T.ok(CTD.util.distance(u.point, g.units[j].point) >= 20, "pieces are not stacked")
     end
   end
+  T.eq(rim, 6)
+  T.ok(CTD.util.distance(track.point, center) <= 90, "Square Pair stays near the middle")
+  T.ok(CTD.util.distance(search.point, center) <= 90, "Tin Shield stays near the middle")
+  T.ok(CTD.util.distance(track.point, search.point) >= 140, "one bomb does not reach both radars")
   for id in pairs(w.drawings) do
     T.ok(id:find("SA-5", 1, true) == nil and id:sub(1, 4) ~= "sa5-", "no F10 mark " .. id)
   end
@@ -58,10 +71,39 @@ T.test("a tight SA-5 zone still holds the whole battery", function()
   local g
   for _, group in pairs(w.groups) do if group.units then g = group end end
   T.eq(#g.units, 9)
+  local center = { x = 0, y = 0 }
+  local radarNear, launcherNear = 999, 999
   for _, u in ipairs(g.units) do
-    T.ok(CTD.util.distance(u.point, { x = 0, y = 0 }) <= 120, "inside a 120 m zone")
+    local d = CTD.util.distance(u.point, center)
+    T.ok(d <= 120, "inside a 120 m zone")
     T.eq(u.heading, 0, "faces north when no farp is drawn")
+    if u.type == "S-200_Launcher" then
+      T.ok(d >= 100, "launchers still use the rim")
+      if d < launcherNear then launcherNear = d end
+    elseif u.type == "RPC_5N62V" or u.type == "RLS_19J6" then
+      if d < radarNear then radarNear = d end
+    end
   end
+  T.ok(radarNear < launcherNear, "radars stay inside the launcher ring")
+end)
+
+T.test("a large SA-5 zone puts the launchers on that zone's border and leaves the radars in the middle", function()
+  local w = T.fresh()
+  table.insert(w.zones, { name = "CTD_SA5_Wide", point = { x = 0, y = 0 }, radius = 800 })
+  CTD.sa5.seed()
+  local track, search
+  for _, g in pairs(w.groups) do
+    for _, u in ipairs(g.units or {}) do
+      local d = CTD.util.distance(u.point, { x = 0, y = 0 })
+      if u.type == "S-200_Launcher" then T.ok(d >= 740 and d <= 800, "rim of the 800 m zone " .. d)
+      elseif u.type == "RPC_5N62V" then track = u
+      elseif u.type == "RLS_19J6" then search = u
+      end
+    end
+  end
+  T.ok(CTD.util.distance(track.point, { x = 0, y = 0 }) <= 80)
+  T.ok(CTD.util.distance(search.point, { x = 0, y = 0 }) <= 80)
+  T.ok(CTD.util.distance(track.point, search.point) >= 140)
 end)
 
 T.test("killing the Square Pair takes the SA-5 down, and it is not rebuilt", function()
@@ -102,7 +144,7 @@ T.test("raising the SA-5 roll builds the battery again", function()
   CTD.sa5.seed()
   local first
   for name, g in pairs(w.groups) do if g.units and g.alive > 0 then first = name end end
-  CTD.config.sa5.roll = 2
+  CTD.config.sa5.roll = 3
   CTD.sa5.seed()
   T.eq(w.groups[first].alive, 0)
   local again = 0

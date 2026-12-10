@@ -10,7 +10,7 @@ Blue is human players. Red is all AI. The zones are shaped along the direction o
 | Roadblock | A few hundred meters across. You draw it | 4 to 10 random vehicles. No SA-15 and no Strela | No. A wiped zone stays empty on the next start |
 | Outpost | You draw it | One road-outpost static in the middle, vehicles around it inside the zone | Every other loss inside the zone spawns one random vehicle. Destroying the static sends one column |
 | Factory | You draw it | The factory in the middle, denser units, SHORAD and AAA (Tors, Strelas) | A repair helicopter rebuilds it by landing |
-| SA-5 (`CTD_SA5`) | A few hundred meters across. You draw it | One battery: Square Pair, Tin Shield, six launchers, one ammo truck, all in one group, facing the nearest blue FARP. No F10 mark | No. A dead Square Pair stays down |
+| SA-5 (`CTD_SA5`) | You draw it. Bigger spreads the site | One battery. Radars near the middle, 150 m apart when the zone allows. Six launchers on the border. No F10 mark | No. A dead Square Pair stays down |
 
 ## How a slice is laid out
 

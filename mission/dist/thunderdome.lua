@@ -296,6 +296,8 @@ CTD.config = {
     factory = "CTD_FACTORY_",
     outpost = "CTD_OUTPOST_",
     roadblock = "CTD_ROADBLOCK_",
+    -- CTD_SA5, CTD_SA5_1, and CTD_SA5-1 all match.
+    sa5 = "CTD_SA5",
     area = "CTD_AO_",
     -- CTD_REDFARP-1 and CTD_REDFARP_1 both match. The hyphen is the name to draw.
     redFarp = "CTD_REDFARP",
@@ -547,6 +549,19 @@ CTD.config = {
     candidates = 10,
     -- DCS's own capture circle around the airbase center. Only logged.
     captureRadius = 2000,
+  },
+
+  -- A CTD_SA5 zone. One S-200 battery, all in a single group, facing the nearest blue FARP.
+  -- DCS type names: Square Pair RPC_5N62V, Tin Shield RLS_19J6, launcher S-200_Launcher.
+  -- The launchers do not fire without the Square Pair. The Tin Shield is the search radar.
+  sa5 = {
+    -- Raise this to roll every SA-5 again on the next launch, including one whose radar is dead.
+    roll = 1,
+    launchers = 6,
+    track = "RPC_5N62V",
+    search = "RLS_19J6",
+    launcher = "S-200_Launcher",
+    truck = "Ural-375",
   },
 
   csar = {
@@ -1508,6 +1523,78 @@ function dcs.spawnGroup(template, point, alias, headingDeg, routeTo, onRoad, tas
   if spawned then return spawned end
   util.log("spawn %s failed", tostring(alias))
   return nil
+end
+
+-- One ground group made of the given unit types. DCS connects a SAM battery only when the
+-- radars and the launchers share a group, so a template copy of one vehicle cannot be a site.
+function dcs.spawnBattery(alias, units)
+  if type(alias) ~= "string" or alias == "" or type(units) ~= "table" or #units == 0 then return nil end
+  if not coalition or not coalition.addGroup or not Group or not Group.Category then return nil end
+  local first = util.toVec2(units[1].point)
+  local groupName
+  for _ = 1, 40 do
+    dcs.spawnSerial = (dcs.spawnSerial or 0) + 1
+    groupName = string.format("%s#%03d", alias, dcs.spawnSerial)
+    local taken = false
+    if Group.getByName then
+      local ok, existing = pcall(Group.getByName, groupName)
+      taken = ok and existing ~= nil
+    end
+    if not taken then break end
+  end
+  local placed = {}
+  for i, src in ipairs(units) do
+    local p = util.toVec2(src.point)
+    placed[i] = {
+      type = src.type,
+      name = string.format("%s-%02d", groupName, i),
+      skill = "High",
+      x = p.x,
+      y = p.y,
+      heading = math.rad(math.floor(src.heading or 0) % 360),
+      playerCanDrive = false,
+      transportable = { randomTransportable = false },
+    }
+  end
+  local groupData = {
+    visible = true,
+    lateActivation = false,
+    hidden = false,
+    task = "Ground Nothing",
+    name = groupName,
+    x = first.x,
+    y = first.y,
+    start_time = 0,
+    route = { points = { { x = first.x, y = first.y, type = "Off Road", action = "Off Road", speed = 0 } } },
+    units = placed,
+  }
+  local countryId = country and country.id and country.id.RUSSIA or 0
+  local ok, g = pcall(coalition.addGroup, countryId, Group.Category.GROUND, groupData)
+  if not ok then
+    util.log("battery %s failed: %s", alias, tostring(g))
+    return nil
+  end
+  local spawned = (g and g.getName and g:getName()) or (Group.getByName and Group.getByName(groupName) and groupName)
+  if spawned then return spawned end
+  util.log("battery %s did not appear", alias)
+  return nil
+end
+
+function dcs.groupUnits(groupName)
+  if not Group or not Group.getByName then return {} end
+  local ok, g = pcall(Group.getByName, groupName)
+  if not ok or not g or not g.isExist or not g:isExist() then return {} end
+  local okU, units = pcall(function() return g:getUnits() end)
+  if not okU or type(units) ~= "table" then return {} end
+  local out = {}
+  for _, u in ipairs(units) do
+    local okI, info = pcall(function()
+      if not u:isExist() or u:getLife() <= 0 then return nil end
+      return { name = u:getName(), type = u:getTypeName() }
+    end)
+    if okI and type(info) == "table" then out[#out + 1] = info end
+  end
+  return out
 end
 
 -- land.getHeight reads x and the map's other horizontal. That horizontal is y on a Vec2 and z on a Vec3.
@@ -7698,6 +7785,176 @@ if not __ok then
   trigger.action.outText("THUNDERDOME failed while loading airfields.lua: " .. tostring(__err), 60)
   return
 end end
+-- ===== sa5.lua =====
+do local __ok, __err = pcall(function()
+CTD = CTD or {}
+
+local util = CTD.util
+
+-- A CTD_SA5 zone is one S-200 / SA-5 Gammon battery. DCS fires it only when the Square Pair
+-- track radar and the launchers are in the same group. The Tin Shield is the search radar.
+-- Nothing is drawn on the F10 map. A wiped radar stays down. Raising config.sa5.roll builds
+-- every site again.
+local sa5 = { list = {} }
+CTD.sa5 = sa5
+
+local function cfg() return CTD.config.sa5 end
+
+local function siteState(name)
+  CTD.state.sa5 = CTD.state.sa5 or {}
+  CTD.state.sa5[name] = CTD.state.sa5[name] or {}
+  return CTD.state.sa5[name]
+end
+
+-- CTD_SA5-3 and CTD_SA5_3 are both 3. The bare CTD_SA5 is 0.
+function sa5.label(name)
+  local prefix = CTD.config.prefixes.sa5 or "CTD_SA5"
+  local rest = tostring(name or ""):sub(#prefix + 1):gsub("^[-_]", "")
+  if rest == "" then return "0" end
+  return rest
+end
+
+function sa5.groupPrefix(label)
+  return "SA-5 " .. label .. "#"
+end
+
+-- Face the nearest blue FARP. 0 is north. With no FARP, face north.
+local function approachDegrees(point)
+  local prefix = CTD.config.prefixes.farp
+  local best, bestDist
+  if prefix and CTD.dcs.zonesWithPrefix then
+    for _, zone in ipairs(CTD.dcs.zonesWithPrefix(prefix)) do
+      local d = util.distance(point, zone.point)
+      if not bestDist or d < bestDist then best, bestDist = zone, d end
+    end
+  end
+  if not best then return 0 end
+  local from, to = util.toVec2(point), util.toVec2(best.point)
+  return math.floor((math.deg(math.atan2(to.y - from.y, to.x - from.x)) % 360) + 0.5) % 360
+end
+
+-- Square Pair just behind the centre, Tin Shield off to one flank, one ammo truck on the
+-- other, and six launchers in a fan toward the threat. Distances shrink to stay in the zone.
+function sa5.pieces(center, radius, facingDeg)
+  local spec = cfg()
+  local facing = tonumber(facingDeg) or 0
+  local function at(offDeg, meters)
+    return util.offset(center, math.rad(facing + offDeg), meters)
+  end
+  local reach = math.max(tonumber(radius) or 0, 80) * 0.88
+  local ring = math.min(170, reach)
+  local back = math.min(45, reach * 0.28)
+  local flank = math.min(110, reach * 0.62)
+  local units = {
+    { role = "track", type = spec.track, point = at(180, back), heading = facing },
+    { role = "search", type = spec.search, point = at(110, flank), heading = facing },
+    { role = "truck", type = spec.truck, point = at(250, math.min(70, flank * 0.75)), heading = facing },
+  }
+  local n = spec.launchers or 6
+  local arc = 100
+  for i = 1, n do
+    local off = -arc / 2 + (i - 0.5) * (arc / n)
+    units[#units + 1] = { role = "launcher", type = spec.launcher, point = at(off, ring), heading = facing }
+  end
+  return units
+end
+
+local function trackAlive(groupName, trackType)
+  if not CTD.dcs.groupUnits then return CTD.dcs.groupAliveCount(groupName) > 0 end
+  for _, u in ipairs(CTD.dcs.groupUnits(groupName)) do
+    if u.type == trackType then return true end
+  end
+  return false
+end
+
+function sa5.seed()
+  sa5.list = {}
+  local prefix = CTD.config.prefixes.sa5
+  local spec = cfg()
+  if not prefix or not spec or not spec.track then return end
+  for _, zone in ipairs(CTD.dcs.zonesWithPrefix(prefix)) do
+    local st = siteState(zone.name)
+    local label = sa5.label(zone.name)
+    local site = { name = zone.name, point = zone.point, radius = zone.radius or 0, label = label, groups = {} }
+    local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(sa5.groupPrefix(label)) or {}
+    local roll = spec.roll or 0
+    if (st.roll or 0) ~= roll then
+      for _, name in ipairs(existing) do
+        if CTD.outposts and CTD.outposts.suppress then CTD.outposts.suppress(name) end
+        if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(name) end
+      end
+      existing = {}
+      st.cleared = nil
+      st.persistent = nil
+      st.seeded = nil
+      st.radarDead = nil
+      st.roll = roll
+      util.log("sa5 %s rerolled", label)
+    end
+    if st.cleared or st.persistent or #existing > 0 then
+      st.persistent = true
+      st.seeded = true
+      for _, name in ipairs(existing) do site.groups[#site.groups + 1] = name end
+    elseif not st.cleared then
+      local facing = approachDegrees(zone.point)
+      local pieces = sa5.pieces(zone.point, zone.radius, facing)
+      local name = CTD.dcs.spawnBattery and CTD.dcs.spawnBattery("SA-5 " .. label, pieces)
+      if name then site.groups[#site.groups + 1] = name end
+      st.seeded = #site.groups > 0
+      st.persistent = st.seeded
+      util.log("sa5 %s spawned %s", label, tostring(name))
+    end
+    sa5.list[#sa5.list + 1] = site
+  end
+  util.log("sa5: %d zones", #sa5.list)
+end
+
+local function gridOf(site)
+  local grid = CTD.dcs.mgrsGrid and CTD.dcs.mgrsGrid(site.point) or nil
+  if type(grid) == "string" and grid ~= "" then return grid end
+  return site.label
+end
+
+function sa5.tick()
+  local track = cfg() and cfg().track
+  for _, site in ipairs(sa5.list or {}) do
+    local st = siteState(site.name)
+    if st.seeded and not st.cleared and #site.groups > 0 then
+      local alive, radar = false, false
+      for _, name in ipairs(site.groups) do
+        if CTD.dcs.groupAliveCount(name) > 0 then alive = true end
+        if trackAlive(name, track) then radar = true end
+      end
+      if not alive or not radar then
+        st.cleared = true
+        st.radarDead = not radar
+        if CTD.dcs.message then
+          CTD.dcs.message("all", string.format("SA-5 in %s was destroyed", gridOf(site)), 20)
+        end
+      end
+    end
+  end
+end
+
+function sa5.onDead(event)
+  if type(event.initiatorName) == "string" and event.initiatorName:sub(1, 5) == "SA-5 " then
+    sa5.tick()
+  end
+end
+
+function sa5.start()
+  sa5.seed()
+  CTD.events.on("dead", sa5.onDead)
+end
+
+return sa5
+
+end)
+if not __ok then
+  env.error("[CTD] failed while loading sa5.lua: " .. tostring(__err))
+  trigger.action.outText("THUNDERDOME failed while loading sa5.lua: " .. tostring(__err), 60)
+  return
+end end
 -- ===== intel.lua =====
 do local __ok, __err = pcall(function()
 CTD = CTD or {}
@@ -7705,7 +7962,7 @@ CTD = CTD or {}
 local util = CTD.util
 
 -- A dotted black ring on the blue map once a blue ground unit has seen a factory Shelter, an
--- outpost building, or a roadblock vehicle. Planes and helicopters do not locate a site: from
+-- outpost building, a roadblock vehicle, or an SA-5 vehicle. Planes and helicopters do not locate a site: from
 -- above the hills they can see into every valley inside the range. The ring is not centred on
 -- the site, so it gives the area and not the spot. It is saved, drawn again on every launch,
 -- and removed when that site is destroyed. A site that red rebuilds has to be located again.
@@ -7714,7 +7971,7 @@ CTD.intel = intel
 
 local function cfg() return CTD.config.intel end
 
-local NAMES = { factory = "Factory", outpost = "Outpost", roadblock = "Roadblock" }
+local NAMES = { factory = "Factory", outpost = "Outpost", roadblock = "Roadblock", sa5 = "SA-5" }
 
 function intel.saved()
   CTD.state.intel = CTD.state.intel or {}
@@ -7747,6 +8004,11 @@ function intel.sites()
     out[#out + 1] = { name = rb.name, point = rb.point, radius = radiusOf(rb, 200), kind = "roadblock",
       gone = roadblockCleared(rb.name) }
   end
+  for _, site in ipairs(CTD.sa5 and CTD.sa5.list or {}) do
+    local st = CTD.state.sa5 and CTD.state.sa5[site.name]
+    out[#out + 1] = { name = site.name, point = site.point, radius = radiusOf(site, 250), kind = "sa5",
+      gone = st ~= nil and st.cleared == true }
+  end
   local valid = {}
   for _, site in ipairs(out) do
     if type(site.name) == "string" and type(site.point) == "table" then valid[#valid + 1] = site end
@@ -7763,7 +8025,7 @@ end
 -- or an outpost, and the vehicles for a roadblock, which has no building.
 function intel.targets(site, statics)
   local out = {}
-  if site.kind == "roadblock" then
+  if site.kind == "roadblock" or site.kind == "sa5" then
     for _, r in ipairs(CTD.dcs.groundUnitsInRadius("red", site.point, site.radius)) do
       out[#out + 1] = r.pos3 or r.pos
     end
@@ -7991,7 +8253,7 @@ function intel.report()
     sites = sites + 1
     if intel.saved()[site.name] then located = located + 1 end
   end
-  util.log("intel: watching %d factories, outposts, and roadblocks, %d already located", sites, located)
+  util.log("intel: watching %d factories, outposts, roadblocks, and SA-5 sites, %d already located", sites, located)
 end
 
 -- A failure here must not stop the rest of the campaign from starting.
@@ -11692,6 +11954,7 @@ function CTD.start()
   CTD.logistics.start()
   CTD.outposts.start()
   CTD.factories.start()
+  CTD.sa5.start()
   CTD.intel.start()
   CTD.prisoners.start()
   CTD.airfields.start()

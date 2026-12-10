@@ -18,6 +18,8 @@ CTD.config = {
     factory = "CTD_FACTORY_",
     outpost = "CTD_OUTPOST_",
     roadblock = "CTD_ROADBLOCK_",
+    -- CTD_SA5, CTD_SA5_1, and CTD_SA5-1 all match.
+    sa5 = "CTD_SA5",
     area = "CTD_AO_",
     -- CTD_REDFARP-1 and CTD_REDFARP_1 both match. The hyphen is the name to draw.
     redFarp = "CTD_REDFARP",
@@ -269,6 +271,19 @@ CTD.config = {
     candidates = 10,
     -- DCS's own capture circle around the airbase center. Only logged.
     captureRadius = 2000,
+  },
+
+  -- A CTD_SA5 zone. One S-200 battery, all in a single group, facing the nearest blue FARP.
+  -- DCS type names: Square Pair RPC_5N62V, Tin Shield RLS_19J6, launcher S-200_Launcher.
+  -- The launchers do not fire without the Square Pair. The Tin Shield is the search radar.
+  sa5 = {
+    -- Raise this to roll every SA-5 again on the next launch, including one whose radar is dead.
+    roll = 1,
+    launchers = 6,
+    track = "RPC_5N62V",
+    search = "RLS_19J6",
+    launcher = "S-200_Launcher",
+    truck = "Ural-375",
   },
 
   csar = {

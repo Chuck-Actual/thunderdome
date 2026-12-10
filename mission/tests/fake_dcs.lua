@@ -124,12 +124,45 @@ function fake.new()
     w.groups[name] = { template = template, alias = alias, pos = util.toVec2(point), heading = headingDeg, alive = 4, side = side, kind = "ground" }
     return name
   end
+  function dcs.spawnBattery(alias, units)
+    w.spawnCount = w.spawnCount + 1
+    local name = string.format("%s#%03d", alias, w.spawnCount)
+    local placed = {}
+    for i, src in ipairs(units or {}) do
+      placed[i] = {
+        name = string.format("%s-%02d", name, i),
+        type = src.type,
+        point = util.toVec2(src.point),
+        heading = src.heading,
+        alive = true,
+      }
+    end
+    w.groups[name] = {
+      alias = alias, template = placed[1] and placed[1].type, pos = util.toVec2(units[1].point),
+      heading = units[1].heading, alive = #placed, side = "red", kind = "ground", units = placed,
+    }
+    return name
+  end
+  function dcs.groupUnits(name)
+    local g = w.groups[name]
+    if not g or not g.units then return {} end
+    local out = {}
+    for _, u in ipairs(g.units) do
+      if u.alive then out[#out + 1] = { name = u.name, type = u.type } end
+    end
+    return out
+  end
   function dcs.routeGroup(name, point) if w.groups[name] then w.groups[name].routedTo = util.toVec2(point); w.groups[name].held = false end end
   function dcs.holdGroup(name) if w.groups[name] then w.groups[name].held = true end end
   function dcs.groupAliveCount(name) return w.groups[name] and w.groups[name].alive or 0 end
   function dcs.groupPosition(name) return w.groups[name] and w.groups[name].pos end
   function dcs.groupLanded(name) return w.groups[name] and w.groups[name].landed or false end
-  function dcs.destroyGroup(name) if w.groups[name] then w.groups[name].alive = 0 end end
+  function dcs.destroyGroup(name)
+    local g = w.groups[name]
+    if not g then return end
+    g.alive = 0
+    for _, u in ipairs(g.units or {}) do u.alive = false end
+  end
   function dcs.removeObject(name)
     dcs.destroyStatic(name)
     dcs.destroyGroup(name)

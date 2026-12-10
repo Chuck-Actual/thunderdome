@@ -3,7 +3,7 @@ CTD = CTD or {}
 local util = CTD.util
 
 -- A dotted black ring on the blue map once a blue ground unit has seen a factory Shelter, an
--- outpost building, or a roadblock vehicle. Planes and helicopters do not locate a site: from
+-- outpost building, a roadblock vehicle, or an SA-5 vehicle. Planes and helicopters do not locate a site: from
 -- above the hills they can see into every valley inside the range. The ring is not centred on
 -- the site, so it gives the area and not the spot. It is saved, drawn again on every launch,
 -- and removed when that site is destroyed. A site that red rebuilds has to be located again.
@@ -12,7 +12,7 @@ CTD.intel = intel
 
 local function cfg() return CTD.config.intel end
 
-local NAMES = { factory = "Factory", outpost = "Outpost", roadblock = "Roadblock" }
+local NAMES = { factory = "Factory", outpost = "Outpost", roadblock = "Roadblock", sa5 = "SA-5" }
 
 function intel.saved()
   CTD.state.intel = CTD.state.intel or {}
@@ -45,6 +45,11 @@ function intel.sites()
     out[#out + 1] = { name = rb.name, point = rb.point, radius = radiusOf(rb, 200), kind = "roadblock",
       gone = roadblockCleared(rb.name) }
   end
+  for _, site in ipairs(CTD.sa5 and CTD.sa5.list or {}) do
+    local st = CTD.state.sa5 and CTD.state.sa5[site.name]
+    out[#out + 1] = { name = site.name, point = site.point, radius = radiusOf(site, 250), kind = "sa5",
+      gone = st ~= nil and st.cleared == true }
+  end
   local valid = {}
   for _, site in ipairs(out) do
     if type(site.name) == "string" and type(site.point) == "table" then valid[#valid + 1] = site end
@@ -61,7 +66,7 @@ end
 -- or an outpost, and the vehicles for a roadblock, which has no building.
 function intel.targets(site, statics)
   local out = {}
-  if site.kind == "roadblock" then
+  if site.kind == "roadblock" or site.kind == "sa5" then
     for _, r in ipairs(CTD.dcs.groundUnitsInRadius("red", site.point, site.radius)) do
       out[#out + 1] = r.pos3 or r.pos
     end
@@ -289,7 +294,7 @@ function intel.report()
     sites = sites + 1
     if intel.saved()[site.name] then located = located + 1 end
   end
-  util.log("intel: watching %d factories, outposts, and roadblocks, %d already located", sites, located)
+  util.log("intel: watching %d factories, outposts, roadblocks, and SA-5 sites, %d already located", sites, located)
 end
 
 -- A failure here must not stop the rest of the campaign from starting.

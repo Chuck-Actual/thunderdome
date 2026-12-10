@@ -616,6 +616,78 @@ function dcs.spawnGroup(template, point, alias, headingDeg, routeTo, onRoad, tas
   return nil
 end
 
+-- One ground group made of the given unit types. DCS connects a SAM battery only when the
+-- radars and the launchers share a group, so a template copy of one vehicle cannot be a site.
+function dcs.spawnBattery(alias, units)
+  if type(alias) ~= "string" or alias == "" or type(units) ~= "table" or #units == 0 then return nil end
+  if not coalition or not coalition.addGroup or not Group or not Group.Category then return nil end
+  local first = util.toVec2(units[1].point)
+  local groupName
+  for _ = 1, 40 do
+    dcs.spawnSerial = (dcs.spawnSerial or 0) + 1
+    groupName = string.format("%s#%03d", alias, dcs.spawnSerial)
+    local taken = false
+    if Group.getByName then
+      local ok, existing = pcall(Group.getByName, groupName)
+      taken = ok and existing ~= nil
+    end
+    if not taken then break end
+  end
+  local placed = {}
+  for i, src in ipairs(units) do
+    local p = util.toVec2(src.point)
+    placed[i] = {
+      type = src.type,
+      name = string.format("%s-%02d", groupName, i),
+      skill = "High",
+      x = p.x,
+      y = p.y,
+      heading = math.rad(math.floor(src.heading or 0) % 360),
+      playerCanDrive = false,
+      transportable = { randomTransportable = false },
+    }
+  end
+  local groupData = {
+    visible = true,
+    lateActivation = false,
+    hidden = false,
+    task = "Ground Nothing",
+    name = groupName,
+    x = first.x,
+    y = first.y,
+    start_time = 0,
+    route = { points = { { x = first.x, y = first.y, type = "Off Road", action = "Off Road", speed = 0 } } },
+    units = placed,
+  }
+  local countryId = country and country.id and country.id.RUSSIA or 0
+  local ok, g = pcall(coalition.addGroup, countryId, Group.Category.GROUND, groupData)
+  if not ok then
+    util.log("battery %s failed: %s", alias, tostring(g))
+    return nil
+  end
+  local spawned = (g and g.getName and g:getName()) or (Group.getByName and Group.getByName(groupName) and groupName)
+  if spawned then return spawned end
+  util.log("battery %s did not appear", alias)
+  return nil
+end
+
+function dcs.groupUnits(groupName)
+  if not Group or not Group.getByName then return {} end
+  local ok, g = pcall(Group.getByName, groupName)
+  if not ok or not g or not g.isExist or not g:isExist() then return {} end
+  local okU, units = pcall(function() return g:getUnits() end)
+  if not okU or type(units) ~= "table" then return {} end
+  local out = {}
+  for _, u in ipairs(units) do
+    local okI, info = pcall(function()
+      if not u:isExist() or u:getLife() <= 0 then return nil end
+      return { name = u:getName(), type = u:getTypeName() }
+    end)
+    if okI and type(info) == "table" then out[#out + 1] = info end
+  end
+  return out
+end
+
 -- land.getHeight reads x and the map's other horizontal. That horizontal is y on a Vec2 and z on a Vec3.
 function dcs.terrainHeight(point)
   if not land or not land.getHeight then return 0 end

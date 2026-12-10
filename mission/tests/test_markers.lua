@@ -5,6 +5,7 @@ T.test("parses marker commands", function()
   T.eq(p("  -WPZONE ").cmd, "wpzone")
   T.eq(p("-farp?").cmd, "farp?")
   T.eq(p("-extract").cmd, "extract")
+  T.eq(p("-look").cmd, "look")
   local s = p("-smoke,green")
   T.eq(s.cmd, "smoke")
   T.eq(s.color, "green")
@@ -40,6 +41,55 @@ T.test("wpzone is found within 1 NM and removed with the mark", function()
   T.eq(CTD.markers.wpzoneFor({ x = 9000, y = 9000 }), nil)
   CTD.markers.onRemoved({ markId = 7 })
   T.eq(CTD.markers.wpzoneFor({ x = 1500, y = 1500 }), nil)
+end)
+
+T.test("a blue -look mark points from the nearest blue field toward the mark", function()
+  local w = T.fresh()
+  w.airbases = {
+    { name = "Paphos", point = { x = 0, y = 0 }, kind = "airdrome", coalition = "blue", logistics = true },
+    { name = "Akrotiri", point = { x = 80000, y = 40000 }, kind = "airdrome", coalition = "blue", logistics = true },
+  }
+  CTD.state.farps["FARP Near"] = { name = "FARP Near", label = "Near", x = 3000, y = 1000 }
+  CTD.markers.handle({
+    text = "-look", pos = { x = 0, y = 0, z = 20000 }, markId = 4, coalition = "blue",
+    initiatorName = "Apache", initiatorPos = { x = 500, y = 0, z = 200 },
+  })
+  local arrow = w.drawings["look-4"]
+  T.eq(arrow.side, "blue")
+  T.eq(arrow.from.x, 0)
+  T.eq(arrow.from.y, 0)
+  T.eq(arrow.to.y, 20000)
+  T.eq(arrow.text, "Look east")
+  T.ok(w.anyMessage("Look east from Paphos"))
+  CTD.markers.handle({ text = "noted", pos = { x = 0, y = 0, z = 20000 }, markId = 4, coalition = "blue" })
+  T.eq(w.drawings["look-4"], nil)
+end)
+
+T.test("deleting the mark takes the arrow down, and red cannot set one", function()
+  local w = T.fresh()
+  w.airbases = { { name = "Paphos", point = { x = 0, y = 0 }, kind = "airdrome", coalition = "blue", logistics = true } }
+  CTD.markers.handle({
+    text = "-look", pos = { x = 10000, y = 0, z = 10000 }, markId = 9, coalition = "blue", initiatorPos = { x = 0, y = 0, z = 0 },
+  })
+  T.eq(w.drawings["look-9"].text, "Look northeast")
+  CTD.markers.onRemoved({ markId = 9 })
+  T.eq(w.drawings["look-9"], nil)
+  CTD.markers.handle({
+    text = "-look", pos = { x = 10000, y = 0, z = 0 }, markId = 10, coalition = "red",
+    initiatorName = "Red", initiatorPos = { x = 0, y = 0, z = 0 },
+  })
+  T.eq(w.drawings["look-10"], nil)
+  T.ok(w.anyMessage("Only blue"))
+end)
+
+T.test("a mark on the airfield itself draws no arrow", function()
+  local w = T.fresh()
+  w.airbases = { { name = "Paphos", point = { x = 0, y = 0 }, kind = "airdrome", coalition = "blue", logistics = true } }
+  CTD.markers.handle({
+    text = "-look", pos = { x = 100, y = 0, z = 100 }, markId = 3, coalition = "blue", initiatorPos = { x = 0, y = 0, z = 0 },
+  })
+  T.eq(w.drawings["look-3"], nil)
+  T.ok(w.anyMessage("farther out"))
 end)
 
 T.test("-farp? shows circles then clears them, and is rate limited", function()

@@ -118,6 +118,7 @@ function sa5.seed()
     st.radarDead = nil
     st.rearmAt = nil
     st.rearming = nil
+    st.fired = nil
     local facing = approachDegrees(zone.point)
     local pieces = sa5.pieces(zone.point, zone.radius, facing)
     local name = CTD.dcs.spawnBattery and CTD.dcs.spawnBattery("SA-5 " .. label, pieces)
@@ -175,6 +176,7 @@ function sa5.rearm(site)
   site.groups = name and { name } or {}
   st.rearming = false
   st.rearmAt = nil
+  st.fired = nil
   st.seeded = #site.groups > 0
   util.log("sa5 %s rearmed", site.label)
 end
@@ -189,10 +191,10 @@ function sa5.tickRearm()
       for _, name in ipairs(site.groups) do
         if launchersDry(name) then dry = true end
       end
-      if dry and not st.rearmAt then
+      if (dry or st.fired) and not st.rearmAt then
         st.rearmAt = now + wait
-        util.log("sa5 %s empty, rearm in %d s", site.label, wait)
-      elseif not dry then
+        util.log("sa5 %s not full, rearm in %d s", site.label, wait)
+      elseif not dry and not st.fired then
         st.rearmAt = nil
       end
       if st.rearmAt and now >= st.rearmAt then sa5.rearm(site) end
@@ -223,6 +225,19 @@ function sa5.tick()
   end
 end
 
+function sa5.onShot(event)
+  local name = event.initiatorName
+  if type(name) ~= "string" or name:sub(1, 5) ~= "SA-5 " then return end
+  if event.initiatorCoalition and event.initiatorCoalition ~= "red" then return end
+  for _, site in ipairs(sa5.list or {}) do
+    for _, gname in ipairs(site.groups) do
+      if name == gname or name:sub(1, #gname + 1) == gname .. "-" then
+        siteState(site.name).fired = true
+      end
+    end
+  end
+end
+
 function sa5.onDead(event)
   if type(event.initiatorName) == "string" and event.initiatorName:sub(1, 5) == "SA-5 " then
     sa5.tick()
@@ -232,6 +247,7 @@ end
 function sa5.start()
   sa5.seed()
   CTD.events.on("dead", sa5.onDead)
+  CTD.events.on("shot", sa5.onShot)
   CTD.every(30, sa5.tickRearm, 30)
 end
 

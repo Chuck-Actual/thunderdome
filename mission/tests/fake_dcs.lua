@@ -153,11 +153,13 @@ function fake.new()
           if u.alive then living[#living + 1] = u end
         end
         for _, u in ipairs(living) do
+          local weapons = u.weapons
+          if weapons == nil and type(u.ammo) == "number" then weapons = u.ammo > 0 and 1 or 0 end
           local armed = u.armed
-          if armed == nil and type(u.ammo) == "number" then armed = true end
+          if armed == nil then armed = (weapons or 0) > 0 end
           out[#out + 1] = {
             name = u.name, group = gname, type = u.type, point = u.point, heading = u.heading,
-            ammo = u.ammo, armed = armed == true, siblings = #living,
+            ammo = u.ammo, weapons = weapons, armed = armed == true, siblings = #living,
           }
         end
       end

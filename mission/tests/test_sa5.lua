@@ -224,6 +224,25 @@ T.test("an empty launcher outside the Ural circle is rearmed after 2 minutes", f
   T.eq(CTD.state.sa5.CTD_SA5_Petra.cleared, nil)
 end)
 
+T.test("a launcher shot rearms the SA-5 after 2 minutes even if the ammo count stays full", function()
+  local w = setup()
+  CTD.sa5.seed()
+  local rail
+  for _, g in pairs(w.groups) do
+    for _, u in ipairs(g.units or {}) do
+      if u.type == "S-200_Launcher" then rail = u end
+    end
+  end
+  CTD.sa5.onShot({ initiatorName = rail.name, initiatorCoalition = "red", initiatorCategory = "ground" })
+  local before = w.spawnCount
+  CTD.sa5.tickRearm()
+  T.eq(w.spawnCount, before)
+  w.t = w.t + 120
+  CTD.sa5.tickRearm()
+  T.ok(w.spawnCount > before, "the battery is replaced")
+  T.eq(CTD.state.sa5.CTD_SA5_Petra.cleared, nil)
+end)
+
 T.test("intel treats an SA-5 like a site and drops the ring when its radar is dead", function()
   setup()
   CTD.sa5.seed()

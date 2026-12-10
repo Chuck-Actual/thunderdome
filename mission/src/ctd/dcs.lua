@@ -741,19 +741,19 @@ function dcs.redGround()
             if heading < 0 then heading = heading + 360 end
           end
         end
-        local ammo, armed = nil, false
+        local ammo, weapons = nil, nil
         if u.getAmmo then
           local rounds = u:getAmmo()
           if type(rounds) == "table" then
-            local n = 0
+            -- An empty table is a unit that has fired every round. A truck returns no table.
+            weapons = 0
             ammo = 0
             for _, w in pairs(rounds) do
               if type(w) == "table" and type(w.count) == "number" then
-                n = n + 1
+                weapons = weapons + 1
                 ammo = ammo + w.count
               end
             end
-            armed = n > 0
           end
         end
         found[#found + 1] = {
@@ -763,7 +763,8 @@ function dcs.redGround()
           point = { x = p.x, y = p.z },
           heading = heading,
           ammo = ammo,
-          armed = armed,
+          weapons = weapons,
+          armed = (weapons or 0) > 0,
           siblings = #living,
         }
       end

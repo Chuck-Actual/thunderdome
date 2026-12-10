@@ -187,6 +187,14 @@ function jtac.smokeTargets()
   return table.concat(lines, "\n")
 end
 
+-- F10 > JTAC. The same lines the chat commands run.
+jtac.menu = {
+  { "Check in", "-jtac" },
+  { "Smoke targets", "-jtac smoke" },
+  { "Laser 1688", "-jtac 1688" },
+  { "Laser 1113 for Su-25T", "-jtac 1113" },
+}
+
 function jtac.command(text)
   local cmd = util.trim(text or ""):lower()
   if cmd:sub(1, 1) == "/" then cmd = "-" .. cmd:sub(2) end
@@ -277,6 +285,7 @@ function jtac.tick()
   jtac.sweep()
   for name in pairs(jtac.active) do jtac.hold(name) end
   jtac.refreshMarks()
+  if CTD.dcs.refreshJtacMenu then CTD.dcs.refreshJtacMenu() end
   if not CTD.dcs.refreshJtacLasers then return end
   local list = {}
   for name, group in pairs(jtac.active) do

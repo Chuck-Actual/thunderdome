@@ -2375,7 +2375,7 @@ end
 -- A JTAC looks for red ground inside config.jtac.seeDistance and terrain line of sight,
 -- then holds one laser with Spot.createLaser. That search is not the unit's DCS sensor
 -- range, so a squad can mark a vehicle out to the configured distance. Nothing here
--- sends a message. Check-in is -jtac. Ciribob's CTLD is not loaded.
+-- sends a message. Check-in is F10 > JTAC. Ciribob's CTLD is not loaded.
 
 local jtacRuntime = { spots = {}, current = {} }
 
@@ -2538,8 +2538,44 @@ function dcs.spawnJtacRange(spec)
   end
   dcs.drawLabel("jtac-range", "blue", site, "JTAC targets", 16)
   local miles = util.distance(origin, site) / 1609.344
-  dcs.message("blue", string.format("JTAC targets are %.0f miles from %s on the F10 mark. They hold fire. Put the JTAC on a hill within 10 miles. Chat /jtac or -jtac. Each team is marked with its name.", miles, airfield), 45)
+  dcs.message("blue", string.format("JTAC targets are %.0f miles from %s on the F10 mark. They hold fire. Put the JTAC on a hill within 10 miles. F10 > JTAC > Check in. Each team is marked with its name.", miles, airfield), 45)
   util.log("jtac range: %d vehicles %.1f miles from %s", placed, miles, airfield)
+end
+
+function dcs.refreshJtacMenu()
+  if not MENU_GROUP or not MENU_GROUP_COMMAND or not GROUP or not GROUP.FindByName then return end
+  if not CTD.jtac or type(CTD.jtac.menu) ~= "table" then return end
+  jtacRuntime.menus = jtacRuntime.menus or {}
+  local seen = {}
+  for _, player in ipairs(dcs.players()) do
+    if player.coalition == "blue" and (player.category == "plane" or player.category == "helicopter") and player.unitName then
+      local okU, unit = pcall(Unit.getByName, player.unitName)
+      local group = okU and unit and unit.isExist and unit:isExist() and unit.getGroup and unit:getGroup()
+      local okN, name = false, nil
+      if group and group.getName then okN, name = pcall(function() return group:getName() end) end
+      if okN and type(name) == "string" and name ~= "" then
+        seen[name] = true
+        if not jtacRuntime.menus[name] then
+          local found, moose = pcall(GROUP.FindByName, GROUP, name)
+          if found and moose then
+            if dcs.resetGroupMenu then dcs.resetGroupMenu(moose, "JTAC") end
+            local root = MENU_GROUP:New(moose, "JTAC")
+            local unitName = player.unitName
+            for _, item in ipairs(CTD.jtac.menu) do
+              local label, command = item[1], item[2]
+              MENU_GROUP_COMMAND:New(moose, label, root, function()
+                dcs.messageToUnit(unitName, CTD.jtac.command(command), 25)
+              end)
+            end
+            jtacRuntime.menus[name] = true
+          end
+        end
+      end
+    end
+  end
+  for name in pairs(jtacRuntime.menus) do
+    if not seen[name] then jtacRuntime.menus[name] = nil end
+  end
 end
 
 function dcs.jtacContacts()

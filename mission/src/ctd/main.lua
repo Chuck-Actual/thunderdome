@@ -88,7 +88,7 @@ function CTD.start()
   CTD.persistence.start()
 
   CTD.persistence.save()
-  CTD.dcs.message("all", CTD.config.campaignName .. " is live. F10 > CSAR > Report on duty to hear downed pilots. A JTAC squad or Humvee lasers on its own out to 10 miles. Chat -jtac for the report. Chat: -lives, -farps, -mash", 30)
+  CTD.dcs.message("all", CTD.config.campaignName .. " is live. F10 > CSAR > Report on duty to hear downed pilots. F10 > JTAC > Check in once a JTAC squad or Humvee is on the ground. Chat: -lives, -farps, -mash", 30)
 end
 
 return CTD

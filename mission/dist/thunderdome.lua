@@ -8442,7 +8442,7 @@ CTD = CTD or {}
 
 local util = CTD.util
 
--- Pilot lives. Utility helicopters are unlimited, everything else gets three.
+-- Pilot lives, counted per player per aircraft type. Utility helicopters are unlimited, everything else gets three.
 -- A life is lost only when the pilot dies, ejects, or crashes away from a blue airfield or FARP and not
 -- over water. Releasing the slot or disconnecting never costs one. Every mission restart starts all
 -- players at full lives, and a rescued pilot gives one back.
@@ -8451,17 +8451,19 @@ CTD.lives = lives
 
 local function cfg() return CTD.config.lives end
 
-local function record(player)
-  CTD.state.lives[player] = CTD.state.lives[player] or { lost = {} }
-  return CTD.state.lives[player]
+local function record(player, typeName)
+  CTD.state.lives[player] = CTD.state.lives[player] or {}
+  local key = typeName or "?"
+  CTD.state.lives[player][key] = CTD.state.lives[player][key] or { lost = {} }
+  return CTD.state.lives[player][key]
 end
 
 function lives.isUnlimited(typeName)
   return util.contains(cfg().unlimitedTypes, typeName)
 end
 
-function lives.prune(player)
-  local rec = record(player)
+function lives.prune(player, typeName)
+  local rec = record(player, typeName)
   local now = CTD.dcs.wallclock()
   local kept = {}
   for _, t in ipairs(rec.lost) do
@@ -8471,21 +8473,32 @@ function lives.prune(player)
   return rec
 end
 
-function lives.remaining(player)
-  return math.max(0, cfg().max - #lives.prune(player).lost)
+function lives.remaining(player, typeName)
+  return math.max(0, cfg().max - #lives.prune(player, typeName).lost)
 end
 
-function lives.lose(player, reason)
-  local rec = lives.prune(player)
+-- Aircraft types this player has lost lives in, with what is left in each.
+function lives.summary(player)
+  local out = {}
+  for typeName in pairs(CTD.state.lives[player] or {}) do
+    local left = lives.remaining(player, typeName)
+    if left < cfg().max then table.insert(out, { typeName = typeName, left = left }) end
+  end
+  table.sort(out, function(a, b) return a.typeName < b.typeName end)
+  return out
+end
+
+function lives.lose(player, reason, typeName)
+  local rec = lives.prune(player, typeName)
   if #rec.lost >= cfg().max then return 0 end
   table.insert(rec.lost, CTD.dcs.wallclock())
-  local left = lives.remaining(player)
-  CTD.dcs.message("blue", string.format("%s lost a life (%s). Lives remaining: %d.", player, reason, left), 15)
+  local left = lives.remaining(player, typeName)
+  CTD.dcs.message("blue", string.format("%s lost a life in the %s (%s). Lives remaining: %d.", player, typeName or "aircraft", reason, left), 15)
   return left
 end
 
-function lives.restore(player, count)
-  local rec = lives.prune(player)
+function lives.restore(player, count, typeName)
+  local rec = lives.prune(player, typeName)
   local restored = 0
   for _ = 1, count or 1 do
     if #rec.lost == 0 then break end
@@ -8497,7 +8510,7 @@ function lives.restore(player, count)
     restored = restored + 1
   end
   if restored > 0 then
-    CTD.dcs.message("blue", string.format("%s's pilot was rescued. Lives remaining: %d.", player, lives.remaining(player)), 15)
+    CTD.dcs.message("blue", string.format("%s's pilot was rescued. %s lives remaining: %d.", player, typeName or "Aircraft", lives.remaining(player, typeName)), 15)
   end
   return restored
 end
@@ -8507,7 +8520,7 @@ function lives.endSortie(unitName, reason)
   local s = lives.sorties[unitName]
   if not s or s.ended then return false end
   s.ended = true
-  if not s.unlimited then lives.lose(s.player, reason) end
+  if not s.unlimited then lives.lose(s.player, reason, s.typeName) end
   return true
 end
 
@@ -8518,14 +8531,14 @@ function lives.onBirth(e)
   lives.sorties[e.initiatorName] = { player = e.playerName, typeName = e.initiatorType, unlimited = unlimited }
   if unlimited then return end
 
-  local left = lives.remaining(e.playerName)
+  local left = lives.remaining(e.playerName, e.initiatorType)
   if left <= 0 then
     CTD.dcs.messageToUnit(e.initiatorName,
-      "You have no lives left for this airframe. Lives come back at the next mission restart, or when your pilot is rescued. Utility helicopters have unlimited lives.", 20)
+      "You have no lives left in this aircraft type. Lives come back at the next mission restart, or when your pilot is rescued. Utility helicopters have unlimited lives.", 20)
     lives.sorties[e.initiatorName].ended = true
     CTD.after(10, function() CTD.dcs.destroyUnit(e.initiatorName) end)
   else
-    CTD.dcs.messageToUnit(e.initiatorName, string.format("Lives remaining: %d of %d.", left, cfg().max), 10)
+    CTD.dcs.messageToUnit(e.initiatorName, string.format("%s lives remaining: %d of %d.", e.initiatorType, left, cfg().max), 10)
   end
 end
 
@@ -8585,7 +8598,8 @@ function lives.onKill(e)
   if e.targetCategory ~= "ground" and e.targetCategory ~= "helicopter" and e.targetCategory ~= "plane" then return end
   if e.targetIsCsarPilot then return end
   lives.weaponsLocked[e.playerName] = true
-  lives.lose(e.playerName, "friendly fire")
+  local s = lives.sorties[e.initiatorName]
+  lives.lose(e.playerName, "friendly fire", s and s.typeName or e.initiatorType)
   CTD.dcs.messageToUnit(e.initiatorName, "FRIENDLY FIRE. Your weapons will fail until you land at a FARP.", 20)
   CTD.dcs.notify("teamkill", { player = e.playerName, target = e.targetType })
 end
@@ -8976,7 +8990,7 @@ function livemap.snapshot()
   for _, p in ipairs(CTD.dcs.players()) do
     table.insert(snap.players, withLL({
       name = p.name, type = p.typeName, coalition = p.coalition, heading = p.heading, altitude = p.altitude,
-      lives = CTD.lives and not CTD.lives.isUnlimited(p.typeName) and CTD.lives.remaining(p.name) or nil,
+      lives = CTD.lives and not CTD.lives.isUnlimited(p.typeName) and CTD.lives.remaining(p.name, p.typeName) or nil,
     }, p.pos))
   end
   for _, c in ipairs(CTD.csar and CTD.csar.list() or {}) do
@@ -10606,6 +10620,7 @@ local util = CTD.util
 -- MASH -> airfield transport tasks, the -extract marker, and a no-spawn block around FARPs and
 -- airfields so a crash on a pad does not leave a pilot on it. A downed pilot is held in
 -- CTD.state.csarCache, off the map, until an on-duty helicopter lands inside his circle.
+-- Downed pilots do not survive a restart. MASH patient counts do.
 local csar = { instance = nil, manifests = {}, duty = {} }
 CTD.csar = csar
 
@@ -10623,7 +10638,7 @@ end
 function csar.create()
   local inst = CSAR:New(coalition.side.BLUE, "CTD_TPL_DOWNED_PILOT", "CTD CSAR")
   inst.useprefix = false
-  -- An airfield landing must not drop the pilot. Only the MASH zone does that.
+  -- Drop-off is csar.dropOffAt: a MASH, a blue airfield, or a Logistics Center load zone.
   inst.allowFARPRescue = false
   inst.mashprefix = { CTD.config.prefixes.mash }
   inst.pilotRuntoExtractPoint = true
@@ -10639,10 +10654,7 @@ function csar.create()
   inst.csarOncrash = true
   inst.autosmoke = false
   inst.EnableMenuSmokeMASH = true
-  inst.enableLoadSave = CTD.dcs.filesEnabled()
-  inst.saveinterval = CTD.config.saveInterval
-  inst.filepath = CTD.dcs.saveDir()
-  inst.filename = "csar.csv"
+  inst.enableLoadSave = false
 
   for typeName, a in pairs(CTD.config.airframes) do
     CSAR.AircraftType[typeName] = a.csar
@@ -10651,7 +10663,6 @@ function csar.create()
   csar.instance = inst
   csar.installHooks(inst)
   inst:__Start(2)
-  if inst.enableLoadSave then inst:__Load(10) end
   return inst
 end
 
@@ -10684,7 +10695,7 @@ function csar.installHooks(inst)
     return group, alias
   end
 
-  -- Drop the pilot only inside the MASH zone. Landing at the airfield keeps him aboard.
+  -- Drop the pilots only at a MASH, a blue airfield, or a Logistics Center load zone.
   function inst:_ScheduledSARFlight(heliname, groupname, isairport, noreschedule)
     local heli = self:_GetSARHeli(heliname)
     if not heli then
@@ -10695,7 +10706,7 @@ function csar.installHooks(inst)
     if not onboard or not onboard[groupname] then return end
     -- InAir() without an argument treats a helicopter under 60 m as landed. That dropped the pilots
     -- while still flying into the zone. DCS inAir() is false only when the wheels are on the ground.
-    if csar.onGround(heli) and CTD.logistics.mashAt(heli:GetVec2(), CTD.config.mash.radius) then
+    if csar.onGround(heli) and csar.dropOffAt(heli:GetVec2()) then
       self:_RescuePilots(heli)
       return
     end
@@ -10712,7 +10723,8 @@ function csar.installHooks(inst)
     local player = event and event.IniPlayerName
     local point = csar.eventPoint(event)
     local where = point and csar.blocked(point)
-    local skip = where or (point and csar.onWater(point)) or (player and CTD.lives and CTD.lives.releasedNow(player))
+    local utility = event and event.IniTypeName and CTD.lives and CTD.lives.isUnlimited(event.IniTypeName)
+    local skip = where or utility or (point and csar.onWater(point)) or (player and CTD.lives and CTD.lives.releasedNow(player))
     if csar.isSpawnEvent(event) and csar.eventIsAircraft(event) and skip then
       if where then
         local who = player or "A pilot"
@@ -10748,6 +10760,7 @@ function csar.installHooks(inst)
       local pos = csar.coordPoint(point)
       if pos and (csar.blocked(pos) or csar.onWater(pos)) then return end
       if playerName and CTD.lives and CTD.lives.releasedNow(playerName) then return end
+      if not csar.spawnNow and typeName and CTD.lives and CTD.lives.isUnlimited(typeName) then return end
       if not csar.spawnNow then
         csar.hold(coalitionSide, country, point, pos, typeName, unitName, playerName, ...)
         return
@@ -10755,16 +10768,7 @@ function csar.installHooks(inst)
       return stockAdd(self, coalitionSide, country, point, typeName, unitName, playerName, ...)
     end
   end
-  -- Pilots in the MOOSE save were standing on the map at shutdown. They go back into the cache quietly.
-  if inst.onafterLoad then
-    local stockLoad = inst.onafterLoad
-    function inst:onafterLoad(...)
-      csar.loading = true
-      local ok, err = pcall(stockLoad, self, ...)
-      csar.loading = false
-      if not ok then error(err) end
-    end
-  end
+
   if inst.SpawnCSARAtZone then
     local stockZone = inst.SpawnCSARAtZone
     function inst:SpawnCSARAtZone(zone, ...)
@@ -10815,9 +10819,12 @@ function csar.installHooks(inst)
 
   function inst:OnAfterBoarded(From, Event, To, Heliname, Woundedgroupname, Description)
     local rec = pilotRecord(Woundedgroupname)
-    local player = rec and (rec.player or rec.desc) or Description
+    local player = rec and rec.player or Description
+    local typeName = rec and rec.typename
+    local aboard = self.inTransitGroups and self.inTransitGroups[Heliname]
+    if aboard and aboard[Woundedgroupname] then aboard[Woundedgroupname].typeName = typeName end
     csar.manifests[Heliname] = csar.manifests[Heliname] or {}
-    table.insert(csar.manifests[Heliname], player)
+    table.insert(csar.manifests[Heliname], { player = player, typeName = typeName })
   end
 
   function inst:OnAfterRescued(From, Event, To, HeliUnit, HeliName, PilotsSaved)
@@ -10829,8 +10836,12 @@ function csar.installHooks(inst)
       CTD.logistics.admitPatients(mashName, #manifest)
       csar.refreshMashAvailability()
     end
-    for _, player in ipairs(manifest) do
-      if player and CTD.state.lives[player] then CTD.lives.restore(player, 1) end
+    for _, entry in ipairs(manifest) do
+      if entry.player and entry.typeName then CTD.lives.restore(entry.player, 1, entry.typeName) end
+    end
+    local where = pos and csar.dropOffAt(pos)
+    if where and not mashName and #manifest > 0 then
+      CTD.dcs.messageToUnit(HeliName, string.format("%d pilot%s delivered to %s.", #manifest, #manifest == 1 and "" or "s", where), 12)
     end
   end
 
@@ -10888,6 +10899,31 @@ function csar.blocked(point)
         local radius = field and fieldRadius or farpRadius
         if util.distance(ab.point, pos) <= radius then return field and "airfield" or "farp" end
       end
+    end
+  end
+  return nil
+end
+
+-- Name of the drop-off at this point: a MASH, a blue airfield, or a Logistics Center load zone.
+function csar.dropOffAt(pos)
+  if not pos then return nil end
+  local mashName = CTD.logistics.mashAt(pos, CTD.config.mash.radius)
+  if mashName then return mashName end
+  local fieldRadius = CTD.config.csar.blockAirfield or 2500
+  for _, ab in ipairs(CTD.dcs.airbases and CTD.dcs.airbases() or {}) do
+    if ab.point and ab.coalition == "blue" and ab.kind == "airdrome" and util.distance(ab.point, pos) <= fieldRadius then
+      return ab.name
+    end
+  end
+  local lcRadius = CTD.config.farp.lcLoadRadius or 500
+  for _, farp in pairs(CTD.state.farps or {}) do
+    if type(farp) == "table" and farp.lc then
+      local near = farp.x and util.distance(farp, pos) <= lcRadius
+      for _, lp in ipairs(farp.loadPoints or {}) do
+        if near then break end
+        near = util.distance(lp, pos) <= lcRadius
+      end
+      if near then return farp.label or farp.name or "the Logistics Center" end
     end
   end
   return nil
@@ -11062,9 +11098,10 @@ function csar.hold(side, country, point, pos, typeName, unitName, player, freq, 
     freq = freq, description = description, forcedesc = forcedesc and true or nil,
     desc = csar.describe(player, unitName, description, forcedesc),
   }
+  if typeName and typeName ~= "" then rec.desc = rec.desc .. " (" .. typeName .. ")" end
   table.insert(csar.cache(), rec)
   if player then csar.trimPlayerPilots(player) end
-  if not noMessage and not csar.loading and csar.instance then
+  if not noMessage and csar.instance then
     csar.instance:_DisplayToAllSAR(string.format("MAYDAY. %s is down. CSAR > Show on map marks the area. Land inside the circle to pick him up.", rec.desc), side, 15)
   end
   return rec
@@ -11295,7 +11332,9 @@ function csar.list()
     if p.alive then
       local pos = csar.positionOf(p)
       if pos then
-        table.insert(out, { name = p.name, description = p.desc or p.player or "Downed pilot", pos = pos })
+        local label = p.desc or p.player or "Downed pilot"
+        if p.typename and p.typename ~= "" and not string.find(label, p.typename, 1, true) then label = label .. " (" .. p.typename .. ")" end
+        table.insert(out, { name = p.name, description = label, pos = pos })
       end
     end
   end
@@ -11427,8 +11466,14 @@ function csar.pilotsNear(unitName, radius)
       local pp = csar.positionOf(pilot)
       if pp then
         local d = util.distance(pos, pp)
-        if d <= radius then table.insert(out, { pilot = pilot, distance = d }) end
+        if d <= radius then table.insert(out, { pilot = pilot, key = pilot.index, distance = d }) end
       end
+    end
+  end
+  for _, rec in ipairs(csar.cache()) do
+    local d = util.distance(pos, rec)
+    if d <= radius then
+      table.insert(out, { pilot = { desc = rec.desc, player = rec.player }, key = "held" .. tostring(rec.id), distance = d })
     end
   end
   table.sort(out, function(a, b) return a.distance < b.distance end)
@@ -11460,7 +11505,7 @@ function csar.fillSignalMenu(group, menu, unitName, kind)
     local who = item.pilot.desc or item.pilot.player or "Downed pilot"
     if #who > 18 then who = string.sub(who, 1, 18) end
     local label = string.format("%s %.1fkm", who, item.distance / 1000)
-    local pilotIndex = item.pilot.index
+    local pilotIndex = item.key
     MENU_GROUP_COMMAND:New(group, label, menu, function()
       csar.signalPilot(unitName, pilotIndex, kind)
     end)
@@ -11488,15 +11533,18 @@ function csar.signalPilot(unitName, pilotIndex, kind)
   if not csar.requireDuty(unitName) then return end
   local inst = csar.instance
   local heli = inst and inst:_GetSARHeli(unitName)
-  local pilot
+  local pilot, pos
   for _, p in pairs(inst and inst.downedPilots or {}) do
-    if p.alive and p.index == pilotIndex then pilot = p break end
+    if p.alive and p.index == pilotIndex then pilot, pos = p, csar.positionOf(p) break end
+  end
+  -- A held pilot is not on the map, but he still signals from where he went down.
+  for _, rec in ipairs(csar.cache()) do
+    if pilotIndex == "held" .. tostring(rec.id) then pilot, pos = { desc = rec.desc, player = rec.player }, { x = rec.x, y = rec.y } break end
   end
   if not heli or not pilot then
     CTD.dcs.messageToUnit(unitName, "That pilot is no longer there.", 8)
     return
   end
-  local pos = csar.positionOf(pilot)
   if not pos then return end
   local dist = util.distance(heli:GetVec2(), pos)
   if dist > (CTD.config.csar.signalRadius or 10000) then
@@ -11545,20 +11593,24 @@ function csar.disembark(group)
     return
   end
   local pos = unit.GetVec2 and unit:GetVec2()
+  if pos and csar.dropOffAt(pos) then
+    inst:_RescuePilots(unit)
+    return
+  end
   if pos and csar.blocked(pos) then
-    CTD.dcs.messageToUnit(heliName, "Pilots stay aboard. A FARP or airfield is not a place to leave them.", 10)
+    CTD.dcs.messageToUnit(heliName, "Pilots stay aboard. Fly them to a MASH, a blue airfield, or a Logistics Center.", 10)
     return
   end
   local heading = unit:GetHeading() or 0
   local waiting = {}
   for _, rec in pairs(onboard) do table.insert(waiting, rec) end
-  -- They step out beside the helicopter, so they are not held off the map.
+  -- They step out beside the helicopter, so they are not held off the map. Player and aircraft type
+  -- go with them, so the right life comes back when they are picked up and delivered.
   csar.spawnNow = true
   for i, rec in ipairs(waiting) do
     -- Spread them out behind the tail. The same point was stacking every soldier into one model.
     local drop = unit:GetCoordinate():Translate(18 + (i - 1) * 12, (heading + 180 + (i - 1) * 25) % 360)
-    local zone = ZONE_RADIUS:New("CTD_DISEMBARK_" .. csar.spawnSerial + i, drop:GetVec2(), 8, true)
-    pcall(inst.SpawnCSARAtZone, inst, zone, coalition.side.BLUE, rec.desc or rec.player or "Downed pilot", false, true, rec.player or rec.desc, rec.originalUnit, true)
+    pcall(inst._AddCsar, inst, coalition.side.BLUE, unit:GetCountry(), drop, rec.typeName, rec.originalUnit, rec.player, 0, true, rec.desc, true)
   end
   csar.spawnNow = false
   local n = #waiting
@@ -11579,7 +11631,7 @@ function csar.showOnMap()
   local seconds = cfg.mapSeconds or 60
   for _, p in ipairs(pilots) do
     local id = "csar-mark-" .. p.name
-    CTD.dcs.drawCircle(id, "blue", p.pos, radius, { 0, 0.45, 1, 1 }, { 0, 0.45, 1, 0.25 }, p.description)
+    CTD.dcs.drawCircle(id, "blue", p.pos, radius, { 0, 0.45, 1, 1 }, { 0, 0, 0, 0 }, p.description, 2)
     CTD.after(seconds, function() CTD.dcs.removeDrawing(id) end)
   end
   CTD.dcs.message("blue", string.format("%d downed pilot%s circled in blue for %d seconds. Land inside a circle to pick him up.", #pilots, #pilots == 1 and "" or "s", seconds), 10)
@@ -11609,6 +11661,7 @@ function csar.onLand(e)
 end
 
 function csar.start()
+  CTD.state.csarCache = {}
   csar.create()
   CTD.events.on("land", csar.onLand)
 end
@@ -11634,10 +11687,15 @@ CTD.chat = chat
 function chat.handle(playerName, text)
   local cmd = util.trim(text or ""):lower()
   if cmd == "-lives" then
-    local left = CTD.lives.remaining(playerName)
-    local msg = string.format("%s: %d of %d lives.", playerName, left, CTD.config.lives.max)
-    if left < CTD.config.lives.max then
-      msg = msg .. " Lives come back at the next mission restart, or when your pilot is rescued."
+    local lost = CTD.lives.summary(playerName)
+    local msg
+    if #lost == 0 then
+      msg = string.format("%s: %d of %d lives in every aircraft.", playerName, CTD.config.lives.max, CTD.config.lives.max)
+    else
+      local parts = {}
+      for _, row in ipairs(lost) do table.insert(parts, string.format("%s %d of %d", row.typeName, row.left, CTD.config.lives.max)) end
+      msg = string.format("%s: %s. Every other aircraft has %d. Lives come back at the next mission restart, or when your pilot is rescued.",
+        playerName, table.concat(parts, ", "), CTD.config.lives.max)
     end
     CTD.dcs.message("blue", msg, 15)
   elseif cmd == "-farps" then
@@ -11662,12 +11720,11 @@ end
 
 -- Called by the hook shortly before an automatic restart.
 function CTD.shutdown()
-  -- Each save runs on its own, so a live map error cannot stop CTLD and CSAR from saving.
+  -- Each save runs on its own, so a live map error cannot stop CTLD from saving.
   local steps = {
     { "campaign", function() CTD.persistence.save() end },
     { "live map", function() if CTD.livemap then CTD.livemap.export() end end },
     { "CTLD", function() if CTD.ctld and CTD.ctld.instance then CTD.ctld.instance:__Save(1) end end },
-    { "CSAR", function() if CTD.csar and CTD.csar.instance then CTD.csar.instance:__Save(1) end end },
   }
   for _, step in ipairs(steps) do
     local ok, err = pcall(step[2])

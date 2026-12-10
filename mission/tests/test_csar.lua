@@ -154,8 +154,36 @@ T.test("a held pilot shows only as a circle and appears when a helicopter lands 
   T.eq(#listed, 1)
   T.eq(listed[1].pos, rec.center, "listed at the circle, not the spot")
 
+  T.ok(string.find(listed[1].description, "Pilot Viper", 1, true), "player name on the marker")
+  T.ok(string.find(listed[1].description, "AH-64D_BLK_II", 1, true), "aircraft type on the marker")
   CTD.csar.showOnMap()
-  T.ok(w.drawings["csar-mark-" .. listed[1].name], "show on map draws the circle")
+  local ring = w.drawings["csar-mark-" .. listed[1].name]
+  T.ok(ring, "show on map draws the circle")
+  T.eq(ring.fill[4], 0, "no fill inside the circle")
+  T.eq(ring.lineType, 2, "dashed blue line")
+  T.eq(ring.line[3], 1)
+
+  local heliAt = { x = 4000 + 3000, y = 4000 }
+  local stockUnit = UNIT
+  UNIT = { FindByName = function() return { IsAlive = function() return true end, GetVec2 = function() return heliAt end } end }
+  local near = CTD.csar.pilotsNear("Rescue-1", 10000)
+  T.eq(#near, 1, "a held pilot is offered for smoke and flare")
+  T.eq(near[1].distance, 3000, "measured to where he went down")
+  local smoked
+  inst._GetSARHeli = function() return { GetVec2 = function() return heliAt end } end
+  inst._GetClockDirection = function() return 12 end
+  inst._DisplayMessageToSAR = function() end
+  local stockCoord = COORDINATE
+  COORDINATE = { NewFromVec2 = function(_, v) return { SmokeBlue = function() smoked = v end, FlareRed = function() end } end,
+    New = stockCoord.New }
+  local stockOnDuty = CTD.csar.unitOnDuty
+  CTD.csar.unitOnDuty = function() return true end
+  CTD.csar.signalPilot("Rescue-1", near[1].key, "smoke")
+  CTD.csar.unitOnDuty = stockOnDuty
+  T.eq(smoked and smoked.x, 4000, "smoke rises at the pilot while he is still held")
+  T.eq(#spawned, 0, "smoke does not spawn him")
+  COORDINATE = stockCoord
+  UNIT = stockUnit
 
   local onGround = false
   local heli = {
@@ -176,6 +204,32 @@ T.test("a held pilot shows only as a circle and appears when a helicopter lands 
   CTD.csar.instance = nil
   CTD.csar.playerHelicopters = stockHelis
   COORDINATE = nil
+end)
+
+T.test("a utility aircraft crash leaves no CSAR", function()
+  place()
+  CTD.state.csarCache = {}
+  EVENTS = { PilotDead = 9, Ejection = 10, Dead = 8, Crash = 11 }
+  local calls = 0
+  local inst = { downedPilots = {}, ScheduleOnce = function() end, _EventHandler = function() calls = calls + 1 end, _AddCsar = function() end }
+  CTD.csar.installHooks(inst)
+  inst:_EventHandler({ id = EVENTS.PilotDead, IniPlayerName = "Hill", IniTypeName = "CH-47Fbl1", IniCategory = 1,
+    IniUnit = { GetVec2 = function() return { x = 4000, y = 4000 } end } })
+  T.eq(calls, 0, "MOOSE never sees the Chinook crash")
+  inst:_AddCsar(2, 2, { x = 4000, y = 0, z = 4000 }, "CH-47Fbl1", "Hill-1", "Hill")
+  T.eq(#CTD.csar.cache(), 0)
+end)
+
+T.test("a MASH, a blue airfield, and a Logistics Center load zone take the pilots", function()
+  place()
+  CTD.state.mashes = { ["MASH YE72"] = { x = 30000, y = 30000 } }
+  CTD.state.farps.LC = { name = "LC", label = "Paphos LC", lc = true, x = 50000, y = 0, loadPoints = { { x = 50600, y = 0 } } }
+  T.eq(CTD.csar.dropOffAt({ x = 30050, y = 30000 }), "MASH YE72")
+  T.eq(CTD.csar.dropOffAt({ x = 11000, y = 0 }), "Bassel Al-Assad", "blue airfield")
+  T.eq(CTD.csar.dropOffAt({ x = 0, y = 20000 }), nil, "a red airfield is not")
+  T.eq(CTD.csar.dropOffAt({ x = 50900, y = 0 }), "Paphos LC", "inside the LC load zone")
+  T.eq(CTD.csar.dropOffAt({ x = 0, y = 0 }), nil, "a plain FARP is not")
+  CTD.state.mashes = {}
 end)
 
 T.test("a pilot over water or after a reslot is not held", function()

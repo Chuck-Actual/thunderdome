@@ -9,10 +9,15 @@ CTD.chat = chat
 function chat.handle(playerName, text)
   local cmd = util.trim(text or ""):lower()
   if cmd == "-lives" then
-    local left = CTD.lives.remaining(playerName)
-    local msg = string.format("%s: %d of %d lives.", playerName, left, CTD.config.lives.max)
-    if left < CTD.config.lives.max then
-      msg = msg .. " Lives come back at the next mission restart, or when your pilot is rescued."
+    local lost = CTD.lives.summary(playerName)
+    local msg
+    if #lost == 0 then
+      msg = string.format("%s: %d of %d lives in every aircraft.", playerName, CTD.config.lives.max, CTD.config.lives.max)
+    else
+      local parts = {}
+      for _, row in ipairs(lost) do table.insert(parts, string.format("%s %d of %d", row.typeName, row.left, CTD.config.lives.max)) end
+      msg = string.format("%s: %s. Every other aircraft has %d. Lives come back at the next mission restart, or when your pilot is rescued.",
+        playerName, table.concat(parts, ", "), CTD.config.lives.max)
     end
     CTD.dcs.message("blue", msg, 15)
   elseif cmd == "-farps" then
@@ -37,12 +42,11 @@ end
 
 -- Called by the hook shortly before an automatic restart.
 function CTD.shutdown()
-  -- Each save runs on its own, so a live map error cannot stop CTLD and CSAR from saving.
+  -- Each save runs on its own, so a live map error cannot stop CTLD from saving.
   local steps = {
     { "campaign", function() CTD.persistence.save() end },
     { "live map", function() if CTD.livemap then CTD.livemap.export() end end },
     { "CTLD", function() if CTD.ctld and CTD.ctld.instance then CTD.ctld.instance:__Save(1) end end },
-    { "CSAR", function() if CTD.csar and CTD.csar.instance then CTD.csar.instance:__Save(1) end end },
   }
   for _, step in ipairs(steps) do
     local ok, err = pcall(step[2])

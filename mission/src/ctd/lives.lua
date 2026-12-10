@@ -2,7 +2,7 @@ CTD = CTD or {}
 
 local util = CTD.util
 
--- Pilot lives. Utility helicopters are unlimited, everything else gets three.
+-- Pilot lives, counted per player per aircraft type. Utility helicopters are unlimited, everything else gets three.
 -- A life is lost only when the pilot dies, ejects, or crashes away from a blue airfield or FARP and not
 -- over water. Releasing the slot or disconnecting never costs one. Every mission restart starts all
 -- players at full lives, and a rescued pilot gives one back.
@@ -11,17 +11,19 @@ CTD.lives = lives
 
 local function cfg() return CTD.config.lives end
 
-local function record(player)
-  CTD.state.lives[player] = CTD.state.lives[player] or { lost = {} }
-  return CTD.state.lives[player]
+local function record(player, typeName)
+  CTD.state.lives[player] = CTD.state.lives[player] or {}
+  local key = typeName or "?"
+  CTD.state.lives[player][key] = CTD.state.lives[player][key] or { lost = {} }
+  return CTD.state.lives[player][key]
 end
 
 function lives.isUnlimited(typeName)
   return util.contains(cfg().unlimitedTypes, typeName)
 end
 
-function lives.prune(player)
-  local rec = record(player)
+function lives.prune(player, typeName)
+  local rec = record(player, typeName)
   local now = CTD.dcs.wallclock()
   local kept = {}
   for _, t in ipairs(rec.lost) do
@@ -31,21 +33,32 @@ function lives.prune(player)
   return rec
 end
 
-function lives.remaining(player)
-  return math.max(0, cfg().max - #lives.prune(player).lost)
+function lives.remaining(player, typeName)
+  return math.max(0, cfg().max - #lives.prune(player, typeName).lost)
 end
 
-function lives.lose(player, reason)
-  local rec = lives.prune(player)
+-- Aircraft types this player has lost lives in, with what is left in each.
+function lives.summary(player)
+  local out = {}
+  for typeName in pairs(CTD.state.lives[player] or {}) do
+    local left = lives.remaining(player, typeName)
+    if left < cfg().max then table.insert(out, { typeName = typeName, left = left }) end
+  end
+  table.sort(out, function(a, b) return a.typeName < b.typeName end)
+  return out
+end
+
+function lives.lose(player, reason, typeName)
+  local rec = lives.prune(player, typeName)
   if #rec.lost >= cfg().max then return 0 end
   table.insert(rec.lost, CTD.dcs.wallclock())
-  local left = lives.remaining(player)
-  CTD.dcs.message("blue", string.format("%s lost a life (%s). Lives remaining: %d.", player, reason, left), 15)
+  local left = lives.remaining(player, typeName)
+  CTD.dcs.message("blue", string.format("%s lost a life in the %s (%s). Lives remaining: %d.", player, typeName or "aircraft", reason, left), 15)
   return left
 end
 
-function lives.restore(player, count)
-  local rec = lives.prune(player)
+function lives.restore(player, count, typeName)
+  local rec = lives.prune(player, typeName)
   local restored = 0
   for _ = 1, count or 1 do
     if #rec.lost == 0 then break end
@@ -57,7 +70,7 @@ function lives.restore(player, count)
     restored = restored + 1
   end
   if restored > 0 then
-    CTD.dcs.message("blue", string.format("%s's pilot was rescued. Lives remaining: %d.", player, lives.remaining(player)), 15)
+    CTD.dcs.message("blue", string.format("%s's pilot was rescued. %s lives remaining: %d.", player, typeName or "Aircraft", lives.remaining(player, typeName)), 15)
   end
   return restored
 end
@@ -67,7 +80,7 @@ function lives.endSortie(unitName, reason)
   local s = lives.sorties[unitName]
   if not s or s.ended then return false end
   s.ended = true
-  if not s.unlimited then lives.lose(s.player, reason) end
+  if not s.unlimited then lives.lose(s.player, reason, s.typeName) end
   return true
 end
 
@@ -78,14 +91,14 @@ function lives.onBirth(e)
   lives.sorties[e.initiatorName] = { player = e.playerName, typeName = e.initiatorType, unlimited = unlimited }
   if unlimited then return end
 
-  local left = lives.remaining(e.playerName)
+  local left = lives.remaining(e.playerName, e.initiatorType)
   if left <= 0 then
     CTD.dcs.messageToUnit(e.initiatorName,
-      "You have no lives left for this airframe. Lives come back at the next mission restart, or when your pilot is rescued. Utility helicopters have unlimited lives.", 20)
+      "You have no lives left in this aircraft type. Lives come back at the next mission restart, or when your pilot is rescued. Utility helicopters have unlimited lives.", 20)
     lives.sorties[e.initiatorName].ended = true
     CTD.after(10, function() CTD.dcs.destroyUnit(e.initiatorName) end)
   else
-    CTD.dcs.messageToUnit(e.initiatorName, string.format("Lives remaining: %d of %d.", left, cfg().max), 10)
+    CTD.dcs.messageToUnit(e.initiatorName, string.format("%s lives remaining: %d of %d.", e.initiatorType, left, cfg().max), 10)
   end
 end
 
@@ -145,7 +158,8 @@ function lives.onKill(e)
   if e.targetCategory ~= "ground" and e.targetCategory ~= "helicopter" and e.targetCategory ~= "plane" then return end
   if e.targetIsCsarPilot then return end
   lives.weaponsLocked[e.playerName] = true
-  lives.lose(e.playerName, "friendly fire")
+  local s = lives.sorties[e.initiatorName]
+  lives.lose(e.playerName, "friendly fire", s and s.typeName or e.initiatorType)
   CTD.dcs.messageToUnit(e.initiatorName, "FRIENDLY FIRE. Your weapons will fail until you land at a FARP.", 20)
   CTD.dcs.notify("teamkill", { player = e.playerName, target = e.targetType })
 end

@@ -134,6 +134,7 @@ function fake.new()
         type = src.type,
         point = util.toVec2(src.point),
         heading = src.heading,
+        skill = src.skill,
         alive = true,
         ammo = src.ammo ~= nil and src.ammo or (src.type == "S-200_Launcher" and 1 or nil),
       }

@@ -10,7 +10,7 @@ Blue is human players. Red is all AI. The zones are shaped along the direction o
 | Roadblock | A few hundred meters across. You draw it | 4 to 10 random vehicles. No SA-15 and no Strela | No. A wiped zone stays empty on the next start |
 | Outpost | You draw it | One road-outpost static in the middle, vehicles around it inside the zone | Every other loss inside the zone spawns one random vehicle. Destroying the static sends one column |
 | Factory | You draw it | The factory in the middle, denser units, SHORAD and AAA (Tors, Strelas) | A repair helicopter rebuilds it by landing |
-| SA-5 (`CTD_SA5`) | You draw it. Bigger spreads the site | One battery. Radars near the middle, 150 m apart when the zone allows. Six launchers on the border. No F10 mark | A dead Square Pair stays down until the next launch. A launch places a full battery again. Other units are not rebuilt |
+| SA-5 (`CTD_SA5`) | You draw it. Bigger spreads the site | One battery. Radars near the middle, 150 m apart when the zone allows. Six launchers on the border. One SA-15 Tor on the open flank, inside the ring. No F10 mark | A dead Square Pair stays down until the next launch. A launch places a full battery and a new Tor. Other units are not rebuilt |
 
 ## How a slice is laid out
 
@@ -28,7 +28,7 @@ When the outpost statics are destroyed, one column spawns at the nearest living 
 
 ## Rearming
 
-Each red ground unit is checked on its own. When any of its weapons runs out, its group is put back where it stands 2 minutes later (testing value, `config.redRearm.seconds`), with only its living units, and they come back full. Dead units stay dead. A group with a missile still in the air waits for it.
+Each red ground unit is checked on its own. When any of its weapons runs out, its group is put back where it stands 30 minutes later (`config.redRearm.seconds`), with only its living units, and they come back full. Dead units stay dead. A group with a missile still in the air waits for it.
 
 ## Capturing an outpost
 

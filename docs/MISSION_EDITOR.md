@@ -35,7 +35,7 @@ Use circular trigger zones. The radius matters where noted.
 | Name pattern | What it is | Radius |
 | --- | --- | --- |
 | `CTD_FACTORY_<Name>` | REDFOR factory. Place two red static buildings (e.g. *Workshop A*, *Factory* from *Structures*) inside the zone. Destroying all statics inside disables the factory. | covers the buildings, ~300 m |
-| `CTD_SA5` or `CTD_SA5_<Name>` | One SA-5 battery. Radars stay near the middle. Six launchers ring the border of this circle, so a larger zone is a larger site. Nothing is drawn on the F10 map. | the site you want. A few hundred meters across, or wider |
+| `CTD_SA5` or `CTD_SA5_<Name>` | One SA-5 battery plus one SA-15 Tor. Radars stay near the middle. Six launchers ring the border of this circle, so a larger zone is a larger site. The Tor sits inside that ring. Nothing is drawn on the F10 map. | the site you want. A few hundred meters across, or wider |
 | `CTD_AO_<Name>` | Area of operations REDFOR occupies. Three red groups garrison it and are replaced from the nearest factory by road. | 2–4 km |
 | `CTD_OUTPOST_<Name>` | REDFOR outpost. Stack three red *Container red* statics inside. | covers the containers, ~100 m |
 | `CTD_REDHELI_<Name>` | Where Mi-26 repair flights and Mi-28 Havocs launch from (red FARP or airbase). | any |

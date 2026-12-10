@@ -285,6 +285,13 @@ CTD.config = {
     search = "RLS_19J6",
     launcher = "S-200_Launcher",
     truck = "Ural-375",
+    -- SA-15 Tor. Its own group, inside the zone, not part of the SA-5 battery.
+    tor = "Tor 9A331",
+    -- Every unit in the SA-5 group. The Tor is Average.
+    skill = "Excellent",
+    torSkill = "Average",
+    -- Meters the Tor keeps from the battery pieces.
+    guardGap = 40,
     -- Launchers sit this far out, as a fraction of the zone radius, so they ring the border.
     edgeFraction = 0.95,
     -- Meters between the Square Pair and the Tin Shield when the zone can hold it. A 2000 lb bomb
@@ -296,8 +303,8 @@ CTD.config = {
   -- with only its living units, which come back full. A DCS supply truck takes far longer.
   -- Blue is not refilled by the script.
   redRearm = {
-    -- Testing. 120 is 2 minutes. Raise it later.
-    seconds = 120,
+    -- 1800 is 30 minutes.
+    seconds = 1800,
     -- A group with a missile still in the air waits, up to this long, so the missile keeps guiding.
     inFlightSeconds = 180,
     tickSeconds = 10,

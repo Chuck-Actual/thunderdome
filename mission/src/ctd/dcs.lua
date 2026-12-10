@@ -647,7 +647,7 @@ function dcs.spawnBattery(alias, units)
     placed[i] = {
       type = src.type,
       name = string.format("%s-%02d", groupName, i),
-      skill = "High",
+      skill = src.skill or "Excellent",
       x = p.x,
       y = p.y,
       heading = math.rad(math.floor(src.heading or 0) % 360),

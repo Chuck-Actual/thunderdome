@@ -2,10 +2,11 @@ CTD = CTD or {}
 
 local util = CTD.util
 
--- A CTD_SA5 zone is one S-200 / SA-5 Gammon battery. DCS fires it only when the Square Pair
--- track radar and the launchers are in the same group. The Tin Shield is the search radar.
--- Nothing is drawn on the F10 map. A wiped radar stays down until the next launch.
--- Every launch removes the saved battery and places a full one.
+-- A CTD_SA5 zone is one S-200 / SA-5 Gammon battery plus one SA-15 Tor. DCS fires the SA-5
+-- only when the Square Pair track radar and the launchers are in the same group. The Tor is
+-- its own group, so it keeps fighting after that radar is dead. The Tin Shield is the search
+-- radar. Nothing is drawn on the F10 map. A wiped radar stays down until the next launch.
+-- Every launch removes the saved battery and the Tor and places both again.
 local sa5 = { list = {} }
 CTD.sa5 = sa5
 
@@ -27,6 +28,10 @@ end
 
 function sa5.groupPrefix(label)
   return "SA-5 " .. label .. "#"
+end
+
+function sa5.guardPrefix(label)
+  return "SA-15 " .. label .. "#"
 end
 
 -- Face the nearest blue FARP. 0 is north. With no FARP, face north.
@@ -53,6 +58,7 @@ function sa5.pieces(center, radius, facingDeg)
     return util.offset(center, math.rad(facing + offDeg), meters)
   end
   radius = math.max(tonumber(radius) or 0, 40)
+  local skill = spec.skill or "Excellent"
   local edge = radius * (spec.edgeFraction or 0.95)
   local splash = spec.radarSpacing or 150
   local minGap = 35
@@ -61,8 +67,8 @@ function sa5.pieces(center, radius, facingDeg)
   local radarR = math.min(splash / 2, radius * 0.30)
   if radarR > edge - minGap then radarR = math.max(minGap / 2, (edge - minGap) / 2) end
   if radarR < minGap / 2 then radarR = minGap / 2 end
-  local track = { role = "track", type = spec.track, point = at(180, radarR), heading = facing }
-  local search = { role = "search", type = spec.search, point = at(0, radarR), heading = facing }
+  local track = { role = "track", type = spec.track, point = at(180, radarR), heading = facing, skill = skill }
+  local search = { role = "search", type = spec.search, point = at(0, radarR), heading = facing, skill = skill }
   local want = math.min(splash, math.max(minGap, edge * 0.45))
   local truckR = radarR
   local truck = at(90, truckR)
@@ -79,14 +85,46 @@ function sa5.pieces(center, radius, facingDeg)
   local units = {
     track,
     search,
-    { role = "truck", type = spec.truck, point = truck, heading = facing },
+    { role = "truck", type = spec.truck, point = truck, heading = facing, skill = skill },
   }
   local n = spec.launchers or 6
   for i = 1, n do
     local off = (i - 1) * (360 / n)
-    units[#units + 1] = { role = "launcher", type = spec.launcher, point = at(off, edge), heading = facing }
+    units[#units + 1] = { role = "launcher", type = spec.launcher, point = at(off, edge), heading = facing, skill = skill }
   end
   return units
+end
+
+-- The SA-15 stands on the open flank, opposite the ammo truck, inside the launcher ring.
+-- A large zone keeps it with the radars. A small zone pulls it in until it clears them.
+function sa5.guard(center, radius, facingDeg, battery)
+  local spec = cfg()
+  local facing = tonumber(facingDeg) or 0
+  radius = math.max(tonumber(radius) or 0, 40)
+  local edge = radius * (spec.edgeFraction or 0.95)
+  local gap = spec.guardGap or 40
+  local cap = math.min(spec.radarSpacing or 150, math.max(gap, edge - gap))
+  local function at(off, meters)
+    return util.offset(center, math.rad(facing + off), meters)
+  end
+  local function clear(p)
+    if util.distance(p, center) > radius - 2 then return false end
+    for _, u in ipairs(battery or {}) do
+      if u.point and util.distance(p, u.point) < gap then return false end
+    end
+    return true
+  end
+  for _, off in ipairs({ 270, 225, 315, 200, 160, 135, 45, 90 }) do
+    local meters = cap
+    while meters >= gap / 2 do
+      local p = at(off, meters)
+      if clear(p) then
+        return { role = "guard", type = spec.tor or "Tor 9A331", point = p, heading = facing, skill = spec.torSkill or "Average" }
+      end
+      meters = meters - 8
+    end
+  end
+  return { role = "guard", type = spec.tor or "Tor 9A331", point = at(270, math.min(cap, radius * 0.4)), heading = facing, skill = spec.torSkill or "Average" }
 end
 
 local function trackAlive(groupName, trackType)
@@ -106,12 +144,16 @@ function sa5.seed()
     local st = siteState(zone.name)
     local label = sa5.label(zone.name)
     local site = { name = zone.name, point = zone.point, radius = zone.radius or 0, label = label, groups = {} }
-    local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(sa5.groupPrefix(label)) or {}
-    -- Every launch places a full battery. A site that was damaged last mission does not come back that way.
-    for _, name in ipairs(existing) do
-      if CTD.outposts and CTD.outposts.suppress then CTD.outposts.suppress(name) end
-      if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(name) end
+    -- Every launch places a full battery and a new Tor. A site that was damaged last mission does not come back that way.
+    local function retire(prefix)
+      local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(prefix) or {}
+      for _, name in ipairs(existing) do
+        if CTD.outposts and CTD.outposts.suppress then CTD.outposts.suppress(name) end
+        if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(name) end
+      end
     end
+    retire(sa5.groupPrefix(label))
+    retire(sa5.guardPrefix(label))
     st.cleared = nil
     st.persistent = nil
     st.seeded = nil
@@ -122,8 +164,11 @@ function sa5.seed()
     local pieces = sa5.pieces(zone.point, zone.radius, facing)
     local name = CTD.dcs.spawnBattery and CTD.dcs.spawnBattery("SA-5 " .. label, pieces)
     if name then site.groups[#site.groups + 1] = name end
+    local guard = sa5.guard(zone.point, zone.radius, facing, pieces)
+    local guardName = CTD.dcs.spawnBattery and CTD.dcs.spawnBattery("SA-15 " .. label, { guard })
+    site.guard = guardName
     st.seeded = #site.groups > 0
-    util.log("sa5 %s spawned %s", label, tostring(name))
+    util.log("sa5 %s spawned %s, guard %s", label, tostring(name), tostring(guardName))
     sa5.list[#sa5.list + 1] = site
   end
   util.log("sa5: %d zones", #sa5.list)

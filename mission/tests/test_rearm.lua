@@ -20,21 +20,22 @@ local function shot(name, group, weaponType, weapon)
     initiatorCategory = "ground", weaponType = weaponType, weapon = weapon })
 end
 
-T.test("a red unit out of one weapon is refilled in place after 2 minutes", function()
+T.test("a red unit out of one weapon is refilled in place after 30 minutes", function()
   local w = T.fresh()
+  local wait = CTD.config.redRearm.seconds
   local u = tank(w, "Tank", "red", { shell = 40, mg = 2000 })
   CTD.rearm.tick()
   u.rounds = { shell = 0, mg = 1500 }
   CTD.rearm.tick()
   T.eq(w.refills.Tank, nil, "the wait starts at winchester")
-  w.t = 119
+  w.t = wait - 1
   CTD.rearm.tick()
   T.eq(w.refills.Tank, nil)
-  w.t = 120
+  w.t = wait
   CTD.rearm.tick()
   T.eq(w.refills.Tank, 1, "put back full")
   T.eq(u.rounds.shell, 40)
-  w.t = 400
+  w.t = wait + 400
   CTD.rearm.tick()
   T.eq(w.refills.Tank, 1, "full again, so nothing more")
 end)
@@ -56,7 +57,7 @@ T.test("blue is never refilled", function()
   CTD.rearm.tick()
   u.rounds = { shell = 0 }
   CTD.rearm.onShot({ initiatorName = "Blue", initiatorCoalition = "blue", initiatorCategory = "ground", weaponType = "shell" })
-  w.t = 600
+  w.t = CTD.config.redRearm.seconds + 60
   CTD.rearm.tick()
   T.eq(w.refills.Blue, nil)
 end)
@@ -68,26 +69,27 @@ T.test("a launcher whose ammo count never drops is winchester from its own shot"
   CTD.rearm.tick()
   shot("Rail", nil, "SA5V28")
   CTD.rearm.tick()
-  w.t = 120
+  w.t = CTD.config.redRearm.seconds
   CTD.rearm.tick()
   T.eq(w.refills.Rail, 1, "refilled although getAmmo still shows the missile")
-  w.t = 500
+  w.t = CTD.config.redRearm.seconds + 500
   CTD.rearm.tick()
   T.eq(w.refills.Rail, 1, "the shot count was cleared by the refill")
 end)
 
 T.test("a unit with several rounds is not winchester until it fires them all", function()
   local w = T.fresh()
+  local wait = CTD.config.redRearm.seconds
   tank(w, "Tor", "red", { SA9M330 = 8 })
   CTD.rearm.tick()
   for _ = 1, 7 do shot("Tor", nil, "SA9M330") end
   CTD.rearm.tick()
-  w.t = 300
+  w.t = wait + 60
   CTD.rearm.tick()
   T.eq(w.refills.Tor, nil, "one left")
   shot("Tor", nil, "SA9M330")
   CTD.rearm.tick()
-  w.t = 420
+  w.t = w.t + wait
   CTD.rearm.tick()
   T.eq(w.refills.Tor, 1)
 end)
@@ -98,28 +100,30 @@ T.test("a unit DCS gives no ammo table for is refilled after it fires", function
   CTD.rearm.tick()
   shot("Odd", nil, "x")
   CTD.rearm.tick()
-  w.t = 120
+  w.t = CTD.config.redRearm.seconds
   CTD.rearm.tick()
   T.eq(w.refills.Odd, 1)
 end)
 
 T.test("a group waits while its missile is in the air, but not forever", function()
   local w = T.fresh()
+  local wait = CTD.config.redRearm.seconds
+  local cap = CTD.config.redRearm.inFlightSeconds
   tank(w, "Rail", "red", { SA5V28 = 1 })
   CTD.rearm.tick()
   local missile = { flying = true }
   shot("Rail", nil, "SA5V28", missile)
   CTD.rearm.tick()
-  w.t = 130
+  w.t = wait + 10
   CTD.rearm.tick()
   T.eq(w.refills.Rail, nil, "missile still guiding")
   missile.flying = false
-  w.t = 140
+  w.t = wait + 20
   CTD.rearm.tick()
   T.eq(w.refills.Rail, 1)
   shot("Rail", nil, "SA5V28", { flying = true })
   CTD.rearm.tick()
-  w.t = 140 + 10 + 120 + 180
+  w.t = w.t + wait + cap
   CTD.rearm.tick()
   T.eq(w.refills.Rail, 2, "refilled after the cap even if the weapon never reports gone")
 end)
@@ -138,7 +142,7 @@ T.test("one refill covers every dry unit in the group, and a dead unit stays dea
   w.groups.Pair.units[1].rounds = { shell = 0 }
   w.groups.Pair.units[2].rounds = { shell = 0 }
   CTD.rearm.tick()
-  w.t = 120
+  w.t = CTD.config.redRearm.seconds
   CTD.rearm.tick()
   T.eq(w.refills.Pair, 1, "one respawn for the group")
   T.eq(w.groups.Pair.units[2].rounds.shell, 40)
@@ -152,7 +156,7 @@ T.test("hidden templates and prisoners are left alone", function()
   CTD.rearm.tick()
   u.rounds = { shell = 0 }
   p.rounds = { shell = 0 }
-  w.t = 600
+  w.t = CTD.config.redRearm.seconds + 60
   CTD.rearm.tick()
   T.eq(w.refills["CTD_TPL_Tank"], nil)
   T.eq(w.refills["CTD Prisoner 001"], nil)

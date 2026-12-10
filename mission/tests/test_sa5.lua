@@ -7,6 +7,18 @@ local function setup()
   return w
 end
 
+local function batteryOf(w)
+  for name, g in pairs(w.groups) do
+    if g.units and (g.alive or 0) > 0 and type(name) == "string" and name:sub(1, 5) == "SA-5 " then return name, g end
+  end
+end
+
+local function guardOf(w)
+  for name, g in pairs(w.groups) do
+    if g.units and (g.alive or 0) > 0 and type(name) == "string" and name:sub(1, 6) == "SA-15 " then return name, g end
+  end
+end
+
 local function counts(units)
   local n = { track = 0, search = 0, launcher = 0, truck = 0 }
   for _, u in ipairs(units) do
@@ -52,6 +64,16 @@ T.test("an SA-5 zone is one group: Square Pair, Tin Shield, six launchers, and a
     end
   end
   T.eq(rim, 6)
+  for _, u in ipairs(g.units) do T.eq(u.skill, "Excellent", u.type) end
+  local _, tor = guardOf(w)
+  T.eq(#tor.units, 1)
+  T.eq(tor.units[1].type, "Tor 9A331")
+  T.eq(tor.units[1].skill, "Average")
+  local torD = CTD.util.distance(tor.units[1].point, center)
+  T.ok(torD <= 160 and torD < 220, "the Tor stays near the middle " .. torD)
+  for _, u in ipairs(g.units) do
+    T.ok(CTD.util.distance(tor.units[1].point, u.point) >= 40, "the Tor is clear of " .. u.type)
+  end
   T.ok(CTD.util.distance(track.point, center) <= 90, "Square Pair stays near the middle")
   T.ok(CTD.util.distance(search.point, center) <= 90, "Tin Shield stays near the middle")
   T.ok(CTD.util.distance(track.point, search.point) >= 140, "one bomb does not reach both radars")
@@ -62,23 +84,23 @@ T.test("an SA-5 zone is one group: Square Pair, Tin Shield, six launchers, and a
   local before = w.spawnCount
   CTD.sa5.seed()
   T.ok(w.spawnCount > before, "a later launch places a full battery again")
-  local alive = 0
-  for _, g in pairs(w.groups) do
-    if g.units and g.alive > 0 then
-      alive = alive + 1
-      T.eq(#g.units, 9)
-    end
-  end
-  T.eq(alive, 1)
+  local _, again = batteryOf(w)
+  local _, torAgain = guardOf(w)
+  T.eq(#again.units, 9)
+  T.eq(torAgain.units[1].type, "Tor 9A331")
 end)
 
 T.test("a tight SA-5 zone still holds the whole battery", function()
   local w = T.fresh()
   table.insert(w.zones, { name = "CTD_SA5", point = { x = 0, y = 0 }, radius = 120 })
   CTD.sa5.seed()
-  local g
-  for _, group in pairs(w.groups) do if group.units then g = group end end
+  local _, g = batteryOf(w)
+  local _, tor = guardOf(w)
   T.eq(#g.units, 9)
+  T.ok(CTD.util.distance(tor.units[1].point, { x = 0, y = 0 }) <= 120, "the Tor stays inside a 120 m zone")
+  for _, u in ipairs(g.units) do
+    T.ok(CTD.util.distance(tor.units[1].point, u.point) >= 40, "the Tor is clear of " .. u.type)
+  end
   local center = { x = 0, y = 0 }
   local radarNear, launcherNear = 999, 999
   for _, u in ipairs(g.units) do
@@ -112,6 +134,9 @@ T.test("a large SA-5 zone puts the launchers on that zone's border and leaves th
   T.ok(CTD.util.distance(track.point, { x = 0, y = 0 }) <= 80)
   T.ok(CTD.util.distance(search.point, { x = 0, y = 0 }) <= 80)
   T.ok(CTD.util.distance(track.point, search.point) >= 140)
+  local _, tor = guardOf(w)
+  local torD = CTD.util.distance(tor.units[1].point, { x = 0, y = 0 })
+  T.ok(torD <= 160, "the Tor stays with the radars on a large zone " .. torD)
 end)
 
 T.test("killing the Square Pair takes the SA-5 down until the next launch", function()
@@ -146,16 +171,14 @@ T.test("killing the Square Pair takes the SA-5 down until the next launch", func
   T.eq(w.spawnCount, before, "it stays down during the mission")
   CTD.sa5.seed()
   T.ok(w.spawnCount > before, "a restart places the whole site again")
-  local full, radar = 0, false
-  for _, g in pairs(w.groups) do
-    if g.units and g.alive > 0 then
-      full = full + 1
-      for _, u in ipairs(g.units) do
-        if u.type == "RPC_5N62V" and u.alive then radar = true end
-      end
-    end
+  local _, fresh = batteryOf(w)
+  local _, tor = guardOf(w)
+  local radar = false
+  for _, u in ipairs(fresh.units) do
+    if u.type == "RPC_5N62V" and u.alive then radar = true end
   end
-  T.eq(full, 1)
+  T.eq(#fresh.units, 9)
+  T.eq(tor.units[1].alive, true, "the Tor is placed again too")
   T.ok(radar, "the Square Pair is back")
   T.eq(CTD.state.sa5.CTD_SA5_Petra.cleared, nil)
   T.eq(w.groups[name].alive, 0, "the damaged group is gone")
@@ -184,7 +207,7 @@ T.test("a restart throws the saved battery away and places one full site", funct
   T.eq(again, 1)
 end)
 
-T.test("a fired SA-5 rail is refilled in place 2 minutes later, without a new battery", function()
+T.test("a fired SA-5 rail is refilled in place after the rearm wait, without a new battery", function()
   local w = setup()
   CTD.sa5.seed()
   local groupName, rails = nil, {}
@@ -198,12 +221,14 @@ T.test("a fired SA-5 rail is refilled in place 2 minutes later, without a new ba
   CTD.rearm.onShot({ initiatorName = rail.name, groupName = groupName, initiatorCoalition = "red",
     initiatorCategory = "ground", weaponType = "5V28" })
   local before = w.spawnCount
+  local guardName = guardOf(w)
   CTD.rearm.tick()
-  w.t = w.t + 120
+  w.t = w.t + CTD.config.redRearm.seconds
   CTD.rearm.tick()
   T.eq(w.spawnCount, before, "no new battery")
   T.eq(w.groups[groupName].alive, 9, "the same group, every piece still there")
   T.eq(w.refills[groupName], 1, "the group was put back in place")
+  T.eq(w.refills[guardName], nil, "the Tor was not dry")
   w.t = w.t + 300
   CTD.rearm.tick()
   T.eq(w.refills[groupName], 1, "once")

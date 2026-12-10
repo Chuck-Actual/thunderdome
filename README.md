@@ -85,6 +85,26 @@ optionally [SRS](http://dcssimpleradio.com/) for radios.
 Tune any number (lives, restart time, crate counts, capture radii, airframe capacities) in
 `mission/src/ctd/config.lua`, or override it from the mission with `CTD_CONFIG_OVERRIDES` without rebuilding.
 
+## Discord factory guess
+
+The mission reads grids from `Saved Games\DCS\thunderdome\intel_inbox.jsonl`. A small bot on the same PC copies one Discord channel into that file and posts the mission's replies back. It does not decide whether a grid is close to a factory.
+
+On the host PC, in PowerShell:
+
+```powershell
+cd tools\intel-bot
+copy .env.example .env
+npm install
+```
+
+Put the three values in `.env`, or set them in the shell. Leave the token out of git.
+
+- `DISCORD_TOKEN` is the bot token. In the Discord developer portal, turn on the Message Content intent or the bot cannot read the grid.
+- `DISCORD_CHANNEL_ID` is the one channel it watches.
+- `THUNDERDOME_DIR` is `C:\Users\Hill\Saved Games\DCS\thunderdome`.
+
+Then run `node index.js` and leave the window open. The bot and the mission each wait 180 seconds before the same Discord user can send another grid. Quit is closing that window. Do not run the bot on a different computer.
+
 ## Develop the scripts
 
 The campaign logic is plain Lua 5.1 (the DCS scripting version). All DCS and MOOSE calls go through

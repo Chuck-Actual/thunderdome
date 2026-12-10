@@ -261,4 +261,123 @@ function util.toJSON(value)
   return "null"
 end
 
+local function jsonUtf8(code)
+  if code < 0 then return nil end
+  if code < 0x80 then return string.char(code) end
+  if code < 0x800 then
+    return string.char(0xC0 + math.floor(code / 0x40), 0x80 + (code % 0x40))
+  end
+  if code < 0x10000 then
+    return string.char(0xE0 + math.floor(code / 0x1000), 0x80 + (math.floor(code / 0x40) % 0x40), 0x80 + (code % 0x40))
+  end
+  return nil
+end
+
+-- One JSON value. Used for the Discord inbox, which is one object per line.
+function util.fromJSON(s)
+  if type(s) ~= "string" then return nil end
+  local i, n = 1, #s
+  local function peek() return s:sub(i, i) end
+  local function skip()
+    while i <= n and s:sub(i, i):match("%s") do i = i + 1 end
+  end
+  local parseValue
+  local function parseString()
+    if peek() ~= '"' then return nil, false end
+    i = i + 1
+    local out = {}
+    while i <= n do
+      local c = peek()
+      if c == '"' then i = i + 1 return table.concat(out), true end
+      if c == "\\" then
+        local e = s:sub(i + 1, i + 1)
+        local map = { ['"'] = '"', ["\\"] = "\\", ["/"] = "/", n = "\n", r = "\r", t = "\t" }
+        if map[e] then
+          out[#out + 1] = map[e]
+          i = i + 2
+        elseif e == "u" then
+          local hex = s:sub(i + 2, i + 5)
+          local code = hex:match("^%x%x%x%x$") and tonumber(hex, 16)
+          local ch = code and jsonUtf8(code)
+          if not ch then return nil, false end
+          out[#out + 1] = ch
+          i = i + 6
+        else
+          return nil, false
+        end
+      else
+        out[#out + 1] = c
+        i = i + 1
+      end
+    end
+    return nil, false
+  end
+  local function parseNumber()
+    local start = i
+    if peek() == "-" then i = i + 1 end
+    if not peek():match("%d") then return nil, false end
+    while peek():match("%d") do i = i + 1 end
+    if peek() == "." then
+      i = i + 1
+      if not peek():match("%d") then return nil, false end
+      while peek():match("%d") do i = i + 1 end
+    end
+    local v = tonumber(s:sub(start, i - 1))
+    if not v then return nil, false end
+    return v, true
+  end
+  function parseValue()
+    skip()
+    local c = peek()
+    if c == '"' then return parseString() end
+    if c == "{" then
+      i = i + 1
+      local obj = {}
+      skip()
+      if peek() == "}" then i = i + 1 return obj, true end
+      while true do
+        skip()
+        local key, okKey = parseString()
+        if not okKey then return nil, false end
+        skip()
+        if peek() ~= ":" then return nil, false end
+        i = i + 1
+        local val, okVal = parseValue()
+        if not okVal then return nil, false end
+        obj[key] = val
+        skip()
+        local sep = peek()
+        if sep == "," then i = i + 1
+        elseif sep == "}" then i = i + 1 return obj, true
+        else return nil, false end
+      end
+    end
+    if c == "[" then
+      i = i + 1
+      local arr = {}
+      skip()
+      if peek() == "]" then i = i + 1 return arr, true end
+      while true do
+        local val, okVal = parseValue()
+        if not okVal then return nil, false end
+        arr[#arr + 1] = val
+        skip()
+        local sep = peek()
+        if sep == "," then i = i + 1
+        elseif sep == "]" then i = i + 1 return arr, true
+        else return nil, false end
+      end
+    end
+    if s:sub(i, i + 3) == "true" then i = i + 4 return true, true end
+    if s:sub(i, i + 4) == "false" then i = i + 5 return false, true end
+    if s:sub(i, i + 3) == "null" then i = i + 4 return nil, true end
+    if c == "-" or c:match("%d") then return parseNumber() end
+    return nil, false
+  end
+  local value, ok = parseValue()
+  skip()
+  if not ok or i <= n then return nil end
+  return value
+end
+
 return util

@@ -266,6 +266,125 @@ function util.toJSON(value)
   return "null"
 end
 
+local function jsonUtf8(code)
+  if code < 0 then return nil end
+  if code < 0x80 then return string.char(code) end
+  if code < 0x800 then
+    return string.char(0xC0 + math.floor(code / 0x40), 0x80 + (code % 0x40))
+  end
+  if code < 0x10000 then
+    return string.char(0xE0 + math.floor(code / 0x1000), 0x80 + (math.floor(code / 0x40) % 0x40), 0x80 + (code % 0x40))
+  end
+  return nil
+end
+
+-- One JSON value. Used for the Discord inbox, which is one object per line.
+function util.fromJSON(s)
+  if type(s) ~= "string" then return nil end
+  local i, n = 1, #s
+  local function peek() return s:sub(i, i) end
+  local function skip()
+    while i <= n and s:sub(i, i):match("%s") do i = i + 1 end
+  end
+  local parseValue
+  local function parseString()
+    if peek() ~= '"' then return nil, false end
+    i = i + 1
+    local out = {}
+    while i <= n do
+      local c = peek()
+      if c == '"' then i = i + 1 return table.concat(out), true end
+      if c == "\\" then
+        local e = s:sub(i + 1, i + 1)
+        local map = { ['"'] = '"', ["\\"] = "\\", ["/"] = "/", n = "\n", r = "\r", t = "\t" }
+        if map[e] then
+          out[#out + 1] = map[e]
+          i = i + 2
+        elseif e == "u" then
+          local hex = s:sub(i + 2, i + 5)
+          local code = hex:match("^%x%x%x%x$") and tonumber(hex, 16)
+          local ch = code and jsonUtf8(code)
+          if not ch then return nil, false end
+          out[#out + 1] = ch
+          i = i + 6
+        else
+          return nil, false
+        end
+      else
+        out[#out + 1] = c
+        i = i + 1
+      end
+    end
+    return nil, false
+  end
+  local function parseNumber()
+    local start = i
+    if peek() == "-" then i = i + 1 end
+    if not peek():match("%d") then return nil, false end
+    while peek():match("%d") do i = i + 1 end
+    if peek() == "." then
+      i = i + 1
+      if not peek():match("%d") then return nil, false end
+      while peek():match("%d") do i = i + 1 end
+    end
+    local v = tonumber(s:sub(start, i - 1))
+    if not v then return nil, false end
+    return v, true
+  end
+  function parseValue()
+    skip()
+    local c = peek()
+    if c == '"' then return parseString() end
+    if c == "{" then
+      i = i + 1
+      local obj = {}
+      skip()
+      if peek() == "}" then i = i + 1 return obj, true end
+      while true do
+        skip()
+        local key, okKey = parseString()
+        if not okKey then return nil, false end
+        skip()
+        if peek() ~= ":" then return nil, false end
+        i = i + 1
+        local val, okVal = parseValue()
+        if not okVal then return nil, false end
+        obj[key] = val
+        skip()
+        local sep = peek()
+        if sep == "," then i = i + 1
+        elseif sep == "}" then i = i + 1 return obj, true
+        else return nil, false end
+      end
+    end
+    if c == "[" then
+      i = i + 1
+      local arr = {}
+      skip()
+      if peek() == "]" then i = i + 1 return arr, true end
+      while true do
+        local val, okVal = parseValue()
+        if not okVal then return nil, false end
+        arr[#arr + 1] = val
+        skip()
+        local sep = peek()
+        if sep == "," then i = i + 1
+        elseif sep == "]" then i = i + 1 return arr, true
+        else return nil, false end
+      end
+    end
+    if s:sub(i, i + 3) == "true" then i = i + 4 return true, true end
+    if s:sub(i, i + 4) == "false" then i = i + 5 return false, true end
+    if s:sub(i, i + 3) == "null" then i = i + 4 return nil, true end
+    if c == "-" or c:match("%d") then return parseNumber() end
+    return nil, false
+  end
+  local value, ok = parseValue()
+  skip()
+  if not ok or i <= n then return nil end
+  return value
+end
+
 return util
 
 end)
@@ -404,6 +523,12 @@ CTD.config = {
     offset = 0.6,
     -- Half the side of the black square drawn on an exact location.
     squareHalf = 100,
+    -- A Discord grid this close to a live factory marks that factory exactly.
+    guessRadius = 500,
+    -- Seconds before the same Discord user can send another grid.
+    guessCooldown = 180,
+    -- How often the mission reads thunderdome/intel_inbox.jsonl.
+    guessInterval = 5,
   },
 
   prisoners = {
@@ -2554,6 +2679,40 @@ function dcs.mgrsGrid(point)
   local converted, mgrs = pcall(coord.LLtoMGRS, lat, lon)
   if not converted then return nil end
   return util.mgrsSquare(mgrs)
+end
+
+-- A numeric surface type means the point is inside the loaded map. A failed call is off the map.
+function dcs.onMap(point)
+  if type(point) ~= "table" or type(point.x) ~= "number" then return false end
+  if not land or not land.getSurfaceType then return true end
+  local p = util.toVec2(point)
+  local ok, surface = pcall(land.getSurfaceType, { x = p.x, y = p.y })
+  return ok and type(surface) == "number"
+end
+
+-- coord.LLtoLO(latitude, longitude, altitude) returns the vec3. y on that vec3 is up, so the
+-- ground point keeps x and z.
+function dcs.pointFromLatLon(lat, lon)
+  if not coord or not coord.LLtoLO or type(lat) ~= "number" or type(lon) ~= "number" then return nil end
+  if lat < -90 or lat > 90 or lon < -180 or lon > 180 then return nil end
+  local ok, point = pcall(coord.LLtoLO, lat, lon, 0)
+  if not ok or type(point) ~= "table" or type(point.x) ~= "number" then return nil end
+  local vec = { x = point.x, y = point.z }
+  if type(vec.y) ~= "number" or not dcs.onMap(vec) then return nil end
+  return vec
+end
+
+-- coord.MGRStoLL takes { UTMZone, MGRSDigraph, Easting, Northing } and returns latitude, longitude.
+-- Easting and Northing are meters inside the 100 km square.
+function dcs.pointFromMGRS(utmZone, digraph, easting, northing)
+  if not coord or not coord.MGRStoLL then return nil end
+  if type(utmZone) ~= "string" or type(digraph) ~= "string" then return nil end
+  if type(easting) ~= "number" or type(northing) ~= "number" then return nil end
+  local ok, lat, lon = pcall(coord.MGRStoLL, {
+    UTMZone = utmZone, MGRSDigraph = digraph, Easting = easting, Northing = northing,
+  })
+  if not ok or type(lat) ~= "number" or type(lon) ~= "number" then return nil end
+  return dcs.pointFromLatLon(lat, lon)
 end
 
 -- 37S BV 12345 67890, the 1 m grid.
@@ -9043,6 +9202,200 @@ function intel.nextFromPrisoner(source)
   return nil
 end
 
+local REPLIES = {
+  hit = "Marked. The black square is on the blue map until that factory is destroyed.",
+  already = "That factory is already marked.",
+  miss = "No factory there.",
+  bad = "Send one MGRS grid or one latitude and longitude.",
+  wait = "Wait before the next grid.",
+}
+local LOG_KIND = { hit = "hit", already = "hit", miss = "miss", bad = "miss", wait = "cooldown" }
+
+local function zoneLetter(c)
+  c = c:upper()
+  if c:match("^[C-HJ-NP-X]$") then return c end
+  return nil
+end
+
+local function digraphOk(s)
+  s = s:upper()
+  if s:match("^[A-HJ-NP-Z][A-HJ-NP-Z]$") then return s end
+  return nil
+end
+
+-- 3, 4, or 5 digits are 100 m, 10 m, and 1 m. The number handed to MGRStoLL is meters.
+local function meters(digits)
+  local n = #digits
+  if n < 3 or n > 5 or not digits:match("^%d+$") then return nil end
+  local v = tonumber(digits)
+  if n == 3 then return v * 100 end
+  if n == 4 then return v * 10 end
+  return v
+end
+
+local function cover(used, a, b)
+  for i = a, b do if used[i] then return false end end
+  for i = a, b do used[i] = true end
+  return true
+end
+
+-- One grid, or nil when the text has none or more than one. Extra words around a single grid stay.
+function intel.parseGrid(text)
+  if type(text) ~= "string" or text == "" then return nil end
+  local found, used = {}, {}
+  local function add(a, b, item)
+    if cover(used, a, b) then found[#found + 1] = item end
+  end
+
+  local i = 1
+  while true do
+    local s, e, zn, zl, dg, d1, d2 = text:find("(%d%d)%s*([A-Za-z])%s*([A-Za-z][A-Za-z])%s*(%d+)%s*(%d*)", i)
+    if not s then break end
+    local east, north
+    if d2 ~= "" and #d1 == #d2 then east, north = meters(d1), meters(d2)
+    elseif d2 == "" and (#d1 == 6 or #d1 == 8 or #d1 == 10) then
+      local h = #d1 / 2
+      east, north = meters(d1:sub(1, h)), meters(d1:sub(h + 1))
+    end
+    local letter, digraph = zoneLetter(zl), digraphOk(dg)
+    local prev = s > 1 and text:sub(s - 1, s - 1) or ""
+    local nxt = text:sub(e + 1, e + 1)
+    if east and north and letter and digraph and not prev:match("%d") and not nxt:match("%d") then
+      add(s, e, { kind = "mgrs", zone = zn .. letter, digraph = digraph, easting = east, northing = north })
+      i = e + 1
+    else
+      i = s + 1
+    end
+  end
+
+  i = 1
+  while true do
+    local s, e, dg, d1, d2 = text:find("([A-Za-z][A-Za-z])%s+(%d%d%d%d?%d?)%s+(%d%d%d%d?%d?)", i)
+    if not s then break end
+    local digraph = digraphOk(dg)
+    local prev = s > 1 and text:sub(s - 1, s - 1) or ""
+    local nxt = text:sub(e + 1, e + 1)
+    if digraph and #d1 == #d2 and not prev:match("[%w]") and not nxt:match("%d") then
+      add(s, e, { kind = "mgrs", digraph = digraph, easting = meters(d1), northing = meters(d2) })
+      i = e + 1
+    else
+      i = s + 1
+    end
+  end
+
+  i = 1
+  while true do
+    local s, e, ns, latDeg, latMin, ew, lonDeg, lonMin =
+      text:find("([NnSs])%s+(%d%d?)%s+(%d+%.%d+)%s+([EeWw])%s+(%d%d?%d?)%s+(%d+%.%d+)", i)
+    if not s then break end
+    local latD, lonD = tonumber(latDeg), tonumber(lonDeg)
+    local latM, lonM = tonumber(latMin), tonumber(lonMin)
+    if latD and lonD and latM and lonM and latD <= 90 and lonD <= 180 and latM < 60 and lonM < 60 then
+      local lat = latD + latM / 60
+      local lon = lonD + lonM / 60
+      if ns:upper() == "S" then lat = -lat end
+      if ew:upper() == "W" then lon = -lon end
+      add(s, e, { kind = "ll", lat = lat, lon = lon })
+      i = e + 1
+    else
+      i = s + 1
+    end
+  end
+
+  i = 1
+  while true do
+    local s, e, lat, lon = text:find("(-?%d+%.%d+)%s*,?%s*(-?%d+%.%d+)", i)
+    if not s then break end
+    local prev = s > 1 and text:sub(s - 1, s - 1) or ""
+    local nxt = text:sub(e + 1, e + 1)
+    local la, lo = tonumber(lat), tonumber(lon)
+    if la and lo and not prev:match("[%d%.]") and not nxt:match("[%d%.]") and math.abs(la) <= 90 and math.abs(lo) <= 180 then
+      add(s, e, { kind = "ll", lat = la, lon = lo })
+      i = e + 1
+    else
+      i = s + 1
+    end
+  end
+
+  if #found ~= 1 then return nil end
+  return found[1]
+end
+
+-- A grid with no zone is tried as 37S, then 36S. The first one that lands on the map is kept.
+function intel.pointOf(parsed)
+  if parsed.kind == "ll" then return CTD.dcs.pointFromLatLon(parsed.lat, parsed.lon) end
+  if parsed.zone then return CTD.dcs.pointFromMGRS(parsed.zone, parsed.digraph, parsed.easting, parsed.northing) end
+  local first = CTD.dcs.pointFromMGRS("37S", parsed.digraph, parsed.easting, parsed.northing)
+  if first then return first end
+  return CTD.dcs.pointFromMGRS("36S", parsed.digraph, parsed.easting, parsed.northing)
+end
+
+function intel.judge(entry)
+  local user = type(entry.user) == "string" and entry.user or ""
+  local now = CTD.dcs.now()
+  intel.guessAt = intel.guessAt or {}
+  if user ~= "" and intel.guessAt[user] and now - intel.guessAt[user] < cfg().guessCooldown then return "wait" end
+  if user ~= "" then intel.guessAt[user] = now end
+  local parsed = intel.parseGrid(entry.text or "")
+  if not parsed then return "bad" end
+  local point = intel.pointOf(parsed)
+  if not point then return "miss" end
+  local best, bestDist
+  for _, site in ipairs(intel.sites()) do
+    if site.kind == "factory" and not site.gone then
+      local d = util.distance(point, site.point)
+      if d <= cfg().guessRadius and (not bestDist or d < bestDist) then best, bestDist = site, d end
+    end
+  end
+  if not best then return "miss" end
+  if intel.exactSaved()[best.name] then return "already" end
+  intel.pinpoint(best, "Discord intel")
+  return "hit"
+end
+
+local function inboxLines(raw)
+  local lines = {}
+  if type(raw) ~= "string" or raw == "" then return lines end
+  for line in (raw .. "\n"):gmatch("([^\r\n]*)\r?\n") do
+    if line ~= "" then lines[#lines + 1] = line end
+  end
+  return lines
+end
+
+-- Read the Discord inbox. A missing file means the bot is not running, which is normal.
+function intel.readInbox()
+  local path = CTD.persistence.path("intel_inbox.jsonl")
+  if not path or not CTD.dcs.readFile then return end
+  local raw = CTD.dcs.readFile(path)
+  if not raw or raw == "" then return end
+  local handled, drop, replies = {}, {}, {}
+  for _, line in ipairs(inboxLines(raw)) do
+    local entry = util.fromJSON(line)
+    if type(entry) == "table" and type(entry.id) == "string" and entry.id ~= "" then
+      local kind = intel.judge(entry)
+      handled[entry.id] = true
+      replies[#replies + 1] = util.toJSON({ id = entry.id, text = REPLIES[kind] })
+      util.log("intel: guess %s %s", entry.id, LOG_KIND[kind])
+    else
+      drop[line] = true
+    end
+  end
+  if not next(handled) and not next(drop) then return end
+  local keep = {}
+  for _, line in ipairs(inboxLines(CTD.dcs.readFile(path))) do
+    local entry = util.fromJSON(line)
+    local id = type(entry) == "table" and entry.id
+    if not drop[line] and not (id and handled[id]) then keep[#keep + 1] = line end
+  end
+  local body = #keep > 0 and (table.concat(keep, "\n") .. "\n") or ""
+  CTD.dcs.writeFile(path, body)
+  if #replies == 0 then return end
+  local replyPath = CTD.persistence.path("intel_replies.jsonl")
+  local prev = CTD.dcs.readFile(replyPath) or ""
+  if prev ~= "" and prev:sub(-1) ~= "\n" then prev = prev .. "\n" end
+  CTD.dcs.writeFile(replyPath, prev .. table.concat(replies, "\n") .. "\n")
+end
+
 function intel.tick()
   local saved = intel.saved()
   local exact = intel.exactSaved()
@@ -9087,13 +9440,15 @@ end
 
 -- A failure here must not stop the rest of the campaign from starting.
 function intel.start()
-  drawn, drawnExact = {}, {}
+  drawn, drawnExact, intel.guessAt = {}, {}, {}
   local ok, err = pcall(function()
     intel.tick()
     intel.report()
+    intel.readInbox()
   end)
   if not ok then util.log("intel: first check failed: %s", tostring(err)) end
   CTD.every(cfg().interval, intel.tick, cfg().interval)
+  CTD.every(cfg().guessInterval, intel.readInbox, cfg().guessInterval)
 end
 
 return intel

@@ -1,0 +1,11 @@
+{
+  "name": "ctd-intel-bot",
+  "private": true,
+  "description": "Copies one Discord channel into the Thunderdome intel inbox.",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "discord.js": "14.26.4"
+  }
+}

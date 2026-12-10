@@ -126,6 +126,12 @@ CTD.config = {
     offset = 0.6,
     -- Half the side of the black square drawn on an exact location.
     squareHalf = 100,
+    -- A Discord grid this close to a live factory marks that factory exactly.
+    guessRadius = 500,
+    -- Seconds before the same Discord user can send another grid.
+    guessCooldown = 180,
+    -- How often the mission reads thunderdome/intel_inbox.jsonl.
+    guessInterval = 5,
   },
 
   prisoners = {

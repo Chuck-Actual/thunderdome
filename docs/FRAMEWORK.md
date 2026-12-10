@@ -233,7 +233,25 @@ The zone size is read from `zoneRadius` or `radius`, because the host's installe
 
 History, 2026-12-08: the first ring aimed at a point 2 m off the ground at the zone centre and a Humvee 3 miles from a factory never located it. The same day, locating was limited to blue ground units after a check that any blue aircraft would mark every site in a valley it flew over. Infantry stays in that ground list. DCS files an infantry squad as a ground group, the same call that returns the vehicles, so a squad marks a site and a plane or helicopter does not. A version that labelled every red unit and static blue could see was tried and removed at the host's request; DCS fog of war (turned on in the editor) does the per-unit spotting, and the script cannot change how DCS fog of war detects. An earlier attempt that also ringed big SAM sites was walked back before it was installed.
 
-Spotting gives only the ring, never the exact spot. That holds for every ground unit, an infantry team on a ridge included, however long it watches: the spotting check runs only for sites with no ring and only calls `intel.locate`. The host decided this on 2026-12-09 so a team overlooking every site cannot win the whole map. Exact spots come only from prisoners and document cases, below.
+Spotting gives only the ring, never the exact spot. That holds for every ground unit, an infantry team on a ridge included, however long it watches: the spotting check runs only for sites with no ring and only calls `intel.locate`. The host decided this on 2026-12-09 so a team overlooking every site cannot win the whole map. Exact spots come from prisoners and document cases, below, and from a Discord grid within 500 m of a live factory.
+
+#### Discord factory guess
+
+A player posts one MGRS grid or one latitude and longitude in a Discord channel. `tools/intel-bot` runs on the host PC, the same machine as DCS, because a bot on another machine cannot see `Saved Games`. It watches one channel. It ignores other channels, DMs, and messages from bots. It appends one JSON line, `{"id","user","name","text"}`, to `Saved Games\DCS\thunderdome\intel_inbox.jsonl` and posts each new line of `intel_replies.jsonl` back into that channel. It does not decide whether the grid is close. The mission does. The bot keeps the same 180 second cooldown per Discord user, so a pasted list of grids never fills the inbox. Configuration is `DISCORD_TOKEN`, `DISCORD_CHANNEL_ID`, and `THUNDERDOME_DIR`. The token is not committed. The README says how to start it.
+
+Every 5 seconds (`config.intel.guessInterval`) `intel.readInbox` reads the inbox through `CTD.persistence.path` and `dcs.readFile`. A missing inbox is normal and the mission keeps running with the bot shut down. The text is parsed in the mission. Accepted forms, and nothing else: `37S BV 12345 67890`, `37SBV1234567890`, and the same with 6, 8, or 10 digits; `BV 12345 67890` with no zone, tried as UTM zone 37S and then 36S, keeping the first that `dcs.pointFromMGRS` places on the map (`coord.MGRStoLL`, then `coord.LLtoLO`); `35.1234, 36.0789` or `35.1234 36.0789`; and `N 35 12.345 E 36 07.890`. Extra words around one grid are fine. Two grids in one message are not one grid.
+
+The point is compared with `util.distance` to every factory from `intel.sites` whose kind is factory and whose gone flag is false. `config.intel.guessRadius` is 500. The closest factory inside that radius is the only candidate. A hit that is not already in `CTD.state.intelExact` calls `intel.pinpoint(site, "Discord intel")`, the same black square as a prisoner pinpoint (`dcs.drawIntelSquare`, `squareHalf` 100 m). The square sits on the factory building, not on the typed coordinate. `intel.tick` takes it off when the factory is no longer active, and a red rebuild clears it, so a new guess can mark the rebuilt factory. A factory that is already exact is not pinpointed again. A destroyed, captured, or missing factory is not a hit. Outposts, roadblocks, and SA-5 sites are never a hit. Ground spotting still gives only the dotted ring. Prisoners and document cases stay on their own ladder in `intel.nextFromPrisoner`.
+
+Handled lines are removed from the inbox and one reply line is written to `intel_replies.jsonl` through `dcs.writeFile`. The reply is one of these sentences and nothing else:
+
+- `Marked. The black square is on the blue map until that factory is destroyed.`
+- `That factory is already marked.`
+- `No factory there.`
+- `Send one MGRS grid or one latitude and longitude.`
+- `Wait before the next grid.`
+
+The third sentence is a miss, a destroyed factory, or a point that did not convert. The fourth is text that is not one grid. The fifth is the same Discord user id again before `config.intel.guessCooldown` (180 seconds). Each handled id is logged as `intel: guess <id> hit|miss|cooldown`. A miss does not log the factory coordinate.
 
 ### Prisoners and document cases
 

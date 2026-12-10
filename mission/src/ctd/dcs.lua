@@ -1602,6 +1602,40 @@ function dcs.mgrsGrid(point)
   return util.mgrsSquare(mgrs)
 end
 
+-- A numeric surface type means the point is inside the loaded map. A failed call is off the map.
+function dcs.onMap(point)
+  if type(point) ~= "table" or type(point.x) ~= "number" then return false end
+  if not land or not land.getSurfaceType then return true end
+  local p = util.toVec2(point)
+  local ok, surface = pcall(land.getSurfaceType, { x = p.x, y = p.y })
+  return ok and type(surface) == "number"
+end
+
+-- coord.LLtoLO(latitude, longitude, altitude) returns the vec3. y on that vec3 is up, so the
+-- ground point keeps x and z.
+function dcs.pointFromLatLon(lat, lon)
+  if not coord or not coord.LLtoLO or type(lat) ~= "number" or type(lon) ~= "number" then return nil end
+  if lat < -90 or lat > 90 or lon < -180 or lon > 180 then return nil end
+  local ok, point = pcall(coord.LLtoLO, lat, lon, 0)
+  if not ok or type(point) ~= "table" or type(point.x) ~= "number" then return nil end
+  local vec = { x = point.x, y = point.z }
+  if type(vec.y) ~= "number" or not dcs.onMap(vec) then return nil end
+  return vec
+end
+
+-- coord.MGRStoLL takes { UTMZone, MGRSDigraph, Easting, Northing } and returns latitude, longitude.
+-- Easting and Northing are meters inside the 100 km square.
+function dcs.pointFromMGRS(utmZone, digraph, easting, northing)
+  if not coord or not coord.MGRStoLL then return nil end
+  if type(utmZone) ~= "string" or type(digraph) ~= "string" then return nil end
+  if type(easting) ~= "number" or type(northing) ~= "number" then return nil end
+  local ok, lat, lon = pcall(coord.MGRStoLL, {
+    UTMZone = utmZone, MGRSDigraph = digraph, Easting = easting, Northing = northing,
+  })
+  if not ok or type(lat) ~= "number" or type(lon) ~= "number" then return nil end
+  return dcs.pointFromLatLon(lat, lon)
+end
+
 -- 37S BV 12345 67890, the 1 m grid.
 function dcs.mgrsFull(point)
   if not coord or not coord.LOtoLL or not coord.LLtoMGRS or not point then return nil end

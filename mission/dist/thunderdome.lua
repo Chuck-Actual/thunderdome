@@ -675,6 +675,22 @@ CTD.config = {
     { unit = "Theodore Roosevelt", length = 330, width = 76 },
   },
 
+  -- Ground JTAC. MOOSE DESIGNATE lasers for these groups. The troop and vehicle entries below
+  -- stay cargo only; this table is what makes a dropped squad or a built Humvee lase.
+  -- CTLD names the live group "<template>-<random>#001". The template group itself does not lase.
+  -- laserCodes: 1688, and 1113 for the Su-25T. DESIGNATE takes that list.
+  -- seeDistance is meters. smokeColor is the mark to call; the F10 list still shows every MOOSE color.
+  jtac = {
+    laserCodes = { 1688, 1113 },
+    seeDistance = 8000,
+    smokeColor = "green",
+    templates = {
+      "CTD_TPL_BLUE_INF_JTAC_6",
+      "CTD_TPL_BLUE_INF_JTAC_2",
+      "CTD_TPL_BLUE_HMMWV_JTAC",
+    },
+  },
+
   -- Troop squads. Bigger squads only appear usable to airframes that can carry them (CTLD enforces trooplimit).
   -- Each entry needs a late-activated blue infantry group in the Mission Editor with the template name.
   troops = {
@@ -3292,6 +3308,213 @@ function dcs.spawnOutpost(name, point)
   -- The MASH stays on Tent04 in spawnMash.
   if dcs.objectExists(name) then return end
   dcs.spawnVehicle(name, "outpost", point, 0)
+end
+
+-- JTAC laser -------------------------------------------------------------------
+-- MOOSE 435e663: DESIGNATE:New(CC, Detection, AttackSet). CC is unused.
+-- DETECTION_UNITS:New takes the recce SET_GROUP. SetLaserCodes accepts one code or a list.
+-- Each recce lasers one target (a unit that is already lasing is skipped). A dead recce
+-- is taken out of the set here; the unit's spot goes with it.
+
+local jtacRuntime = { designate = nil, recce = nil }
+
+local function jtacSideName(id)
+  if id == "red" or id == "blue" or id == "neutral" then return id end
+  if id == 1 then return "red" end
+  if id == 2 then return "blue" end
+  if id == 0 then return "neutral" end
+  if coalition and coalition.side then
+    if id == coalition.side.RED then return "red" end
+    if id == coalition.side.BLUE then return "blue" end
+    if id == coalition.side.NEUTRAL then return "neutral" end
+  end
+end
+
+local function jtacCategoryName(unit)
+  if not unit or not Unit or not Unit.Category then return nil end
+  local cat = nil
+  if unit.GetDesc then
+    local ok, desc = pcall(unit.GetDesc, unit)
+    if ok and type(desc) == "table" then cat = desc.category end
+  end
+  if cat == nil and unit.GetCategory then
+    local ok, value = pcall(unit.GetCategory, unit)
+    if ok then cat = value end
+  end
+  if cat == Unit.Category.GROUND_UNIT then return "ground" end
+  if cat == Unit.Category.AIRPLANE or cat == Unit.Category.HELICOPTER then return "air" end
+  if cat == Unit.Category.SHIP then return "ship" end
+  if cat ~= nil then return "other" end
+end
+
+function dcs.skipJtacTarget(unitName)
+  local groupName, side, category
+  if UNIT and UNIT.FindByName then
+    local ok, unit = pcall(UNIT.FindByName, UNIT, unitName)
+    if ok and unit then
+      if unit.GetCoalition then
+        local got, id = pcall(unit.GetCoalition, unit)
+        if got then side = jtacSideName(id) end
+      end
+      category = jtacCategoryName(unit)
+      if unit.GetGroup then
+        local got, group = pcall(unit.GetGroup, unit)
+        if got and group and group.GetName then
+          local named, value = pcall(group.GetName, group)
+          if named then groupName = value end
+        end
+      end
+    end
+  end
+  return CTD.jtac and CTD.jtac.rejectedTarget(unitName, groupName, side, category) or false
+end
+
+-- Blue player aircraft only. The factory Mi-26 is AI and does not get the menu.
+function dcs.playerAircraft(group)
+  if not group or not group.IsAlive then return false end
+  local ok, live = pcall(group.IsAlive, group)
+  if not ok or live ~= true then return false end
+  if group.GetPlayerName then
+    local named, player = pcall(group.GetPlayerName, group)
+    if named and player then return true end
+  end
+  if not group.GetUnits then return false end
+  local got, units = pcall(group.GetUnits, group)
+  if not got or type(units) ~= "table" then return false end
+  for _, unit in pairs(units) do
+    if unit and unit.GetPlayerName then
+      local named, player = pcall(unit.GetPlayerName, unit)
+      if named and player then return true end
+    end
+  end
+  return false
+end
+
+function dcs.jtacGroups()
+  local out = {}
+  if not coalition or not coalition.getGroups or not Group or not Group.Category or not GROUP or not GROUP.FindByName then
+    return out
+  end
+  if not CTD.jtac or not CTD.jtac.qualifies then return out end
+  for _, sideId in ipairs({ 0, 1, 2 }) do
+    local okG, groups = pcall(coalition.getGroups, sideId, Group.Category.GROUND)
+    if okG and type(groups) == "table" then
+      for _, g in ipairs(groups) do
+        local ok, name = pcall(function()
+          if not g:isExist() then return nil end
+          return g:getName()
+        end)
+        if ok and CTD.jtac.qualifies(name) then
+          local found, moose = pcall(GROUP.FindByName, GROUP, name)
+          if found and moose then out[#out + 1] = moose end
+        end
+      end
+    end
+  end
+  return out
+end
+
+local function jtacSmokeColor(name)
+  if not SMOKECOLOR then return nil end
+  local key = type(name) == "string" and (name:sub(1, 1):upper() .. name:sub(2):lower()) or "Green"
+  return SMOKECOLOR[key] or SMOKECOLOR.Green
+end
+
+function dcs.ensureJtac(cfg)
+  cfg = cfg or {}
+  if jtacRuntime.designate then return jtacRuntime.designate end
+  if not (SET_GROUP and DETECTION_UNITS and DESIGNATE) then
+    util.log("jtac: MOOSE DESIGNATE is not loaded")
+    return nil
+  end
+  local recce = SET_GROUP:New()
+  local detection = DETECTION_UNITS:New(recce)
+  if Unit and Unit.Category and detection.FilterCategories then
+    detection:FilterCategories(Unit.Category.GROUND_UNIT)
+  end
+  local see = tonumber(cfg.seeDistance) or 8000
+  if detection.SetAcceptRange then detection:SetAcceptRange(see) end
+  local createItems = detection.CreateDetectionItems
+  if createItems then
+    function detection:CreateDetectionItems(...)
+      for name in pairs(self.DetectedObjects or {}) do
+        if dcs.skipJtacTarget(name) then self.DetectedObjects[name] = nil end
+      end
+      return createItems(self, ...)
+    end
+  end
+  local attack = SET_GROUP:New()
+    :FilterCoalitions("blue")
+    :FilterCategories({ "plane", "helicopter" })
+    :FilterFunction(dcs.playerAircraft)
+    :FilterStart()
+  -- The first argument is a command-center stand-in. This MOOSE build does not read it.
+  local designate = DESIGNATE:New(nil, detection, attack)
+  local codes = cfg.laserCodes or { 1688, 1113 }
+  designate:SetDesignateName("JTAC")
+  designate:SetLaserCodes(codes)
+  for _, code in ipairs(codes) do
+    local text = (code == 1113) and "Lase with %d for Su-25T" or "Lase with %d"
+    designate:AddMenuLaserCode(code, text)
+  end
+  designate:SetMaximumDistanceDesignations(see)
+  designate:SetMaximumDistanceGroundDesignation(see)
+  designate:SetMaximumMarkings(1)
+  designate:SetFlashDetectionMessages(false)
+  designate:SetAutoLase(true, false)
+  jtacRuntime.smokeColor = jtacSmokeColor(cfg.smokeColor or "green")
+  jtacRuntime.smokeName = cfg.smokeColor or "green"
+  jtacRuntime.designate = designate
+  jtacRuntime.recce = recce
+  local listed = {}
+  for _, code in ipairs(codes) do listed[#listed + 1] = tostring(code) end
+  util.log("jtac: DESIGNATE ready, laser %s, see %d m, smoke %s", table.concat(listed, "/"), see, jtacRuntime.smokeName)
+  return designate
+end
+
+function dcs.addJtac(group, name)
+  if not dcs.ensureJtac(CTD.config and CTD.config.jtac) or not jtacRuntime.recce then return false end
+  if not group or not name then return false end
+  if jtacRuntime.recce.FindGroup and jtacRuntime.recce:FindGroup(name) then return true end
+  jtacRuntime.recce:AddGroup(group, true)
+  return true
+end
+
+function dcs.removeJtac(group, name)
+  local designate = jtacRuntime.designate
+  if type(group) == "table" and group.GetUnits then
+    local ok, units = pcall(group.GetUnits, group)
+    if ok and type(units) == "table" then
+      for _, unit in pairs(units) do
+        pcall(function()
+          if unit and unit.IsLasing and unit:IsLasing() and unit.LaseOff then unit:LaseOff() end
+        end)
+      end
+    end
+  end
+  -- A dead unit may still be holding a laser code. Drop that code so the next JTAC can use it.
+  if designate and designate.Recces then
+    for target, recce in pairs(designate.Recces) do
+      local drop = false
+      local code = nil
+      pcall(function()
+        if recce.GetLaserCode then code = recce:GetLaserCode() end
+        if not recce:IsAlive() then drop = true end
+        if not drop and name and recce.GetGroup then
+          local owner = recce:GetGroup()
+          drop = owner and owner.GetName and owner:GetName() == name
+        end
+      end)
+      if drop then
+        if code and designate.LaserCodesUsed then designate.LaserCodesUsed[code] = nil end
+        pcall(function() if recce.LaseOff then recce:LaseOff() end end)
+        designate.Recces[target] = nil
+      end
+    end
+  end
+  if jtacRuntime.recce and name and jtacRuntime.recce.Remove then
+    jtacRuntime.recce:Remove(name)
+  end
 end
 
 return dcs
@@ -9685,6 +9908,142 @@ if not __ok then
   trigger.action.outText("THUNDERDOME failed while loading livemap.lua: " .. tostring(__err), 60)
   return
 end end
+-- ===== jtac.lua =====
+do local __ok, __err = pcall(function()
+CTD = CTD or {}
+
+local util = CTD.util
+
+-- Blue ground JTAC. MOOSE DESIGNATE (Functional.Designate, class DESIGNATE) does the lasing.
+-- DETECTION_UNITS supplies the targets. Ciribob CTLD and JTACAutoLase are not used.
+-- dcs.lua is the only file that constructs those MOOSE objects. This module decides who qualifies.
+local jtac = { active = {} }
+CTD.jtac = jtac
+
+local function cfg()
+  return CTD.config.jtac or {}
+end
+
+-- CTLD's live group is "<template>-<random>#001" (SPAWN:NewWithAlias, then SPAWN appends #001).
+-- The late-activated template name has neither marker, so the editor group does not lase.
+function jtac.qualifies(name)
+  if type(name) ~= "string" or name == "" then return false end
+  for _, template in ipairs(cfg().templates or {}) do
+    if type(template) == "string" and template ~= "" and name:sub(1, #template) == template then
+      local mark = name:sub(#template + 1, #template + 1)
+      if mark == "-" or mark == "#" then return true end
+    end
+  end
+  return false
+end
+
+function jtac.groupName(group)
+  if type(group) == "string" then return group end
+  if type(group) ~= "table" or not group.GetName then return nil end
+  local ok, name = pcall(group.GetName, group)
+  if ok and type(name) == "string" then return name end
+  return nil
+end
+
+function jtac.alive(group)
+  if type(group) ~= "table" then return false end
+  if group.IsAlive then
+    local ok, live = pcall(group.IsAlive, group)
+    return ok and live == true
+  end
+  if group.isExist then
+    local ok, live = pcall(group.isExist, group)
+    return ok and live == true
+  end
+  return false
+end
+
+-- Red ground only. Prisoners and downed pilots are named so the check works without a live unit.
+function jtac.isPrisonerName(name)
+  return type(name) == "string" and name:sub(1, 13) == "CTD Prisoner "
+end
+
+function jtac.isPilotName(name)
+  if CTD.csar and CTD.csar.isPilotGroupName and CTD.csar.isPilotGroupName(name) then return true end
+  if type(name) ~= "string" then return false end
+  if name == "CTD_TPL_DOWNED_PILOT" then return false end
+  return name:sub(1, 10) == "CTD Pilot " or name:sub(1, 12) == "Downed Pilot"
+end
+
+function jtac.isRearmName(name)
+  return type(name) == "string" and name:sub(1, 10) == "CTD Rearm "
+end
+
+function jtac.isBlueTemplate(name)
+  return type(name) == "string" and name:sub(1, 12) == "CTD_TPL_BLUE"
+end
+
+-- coalitionName is "red", "blue", or "neutral". category is "ground", "air", "ship", or "other".
+-- A nil coalition or category is left to MOOSE's ground filter rather than guessed.
+function jtac.rejectedTarget(unitName, groupName, coalitionName, category)
+  if jtac.isPrisonerName(unitName) or jtac.isPrisonerName(groupName) then return true end
+  if jtac.isPilotName(unitName) or jtac.isPilotName(groupName) then return true end
+  if jtac.isRearmName(unitName) or jtac.isRearmName(groupName) then return true end
+  if jtac.isBlueTemplate(unitName) or jtac.isBlueTemplate(groupName) then return true end
+  if coalitionName and coalitionName ~= "red" then return true end
+  if category and category ~= "ground" then return true end
+  return false
+end
+
+function jtac.drop(name, why)
+  local group = jtac.active[name]
+  if not group then return false end
+  jtac.active[name] = nil
+  if CTD.dcs.removeJtac then CTD.dcs.removeJtac(group, name) end
+  util.log("jtac: %s dropped its laser (%s)", name, why or "gone")
+  return true
+end
+
+-- Start designation for a group that is already on the ground. A second call does not add it again.
+function jtac.adopt(group)
+  local name = jtac.groupName(group)
+  if not jtac.qualifies(name) then return false end
+  if not jtac.alive(group) then
+    if jtac.active[name] then jtac.drop(name, "dead") end
+    return false
+  end
+  if jtac.active[name] then return true end
+  if CTD.dcs.addJtac and CTD.dcs.addJtac(group, name) == false then return false end
+  jtac.active[name] = group
+  util.log("jtac: %s is lasing", name)
+  return true
+end
+
+function jtac.sweep()
+  local removed = {}
+  for name, group in pairs(jtac.active) do
+    if not jtac.alive(group) then
+      jtac.drop(name, "dead")
+      removed[#removed + 1] = name
+    end
+  end
+  return removed
+end
+
+function jtac.start()
+  if CTD.dcs.ensureJtac then CTD.dcs.ensureJtac(cfg()) end
+  local found = CTD.dcs.jtacGroups and CTD.dcs.jtacGroups() or {}
+  for _, group in ipairs(found) do jtac.adopt(group) end
+  if not jtac.watching and CTD.every then
+    jtac.watching = true
+    CTD.every(5, jtac.sweep)
+  end
+  util.log("jtac: watching, %d already on the ground", util.count(jtac.active))
+end
+
+return jtac
+
+end)
+if not __ok then
+  env.error("[CTD] failed while loading jtac.lua: " .. tostring(__err))
+  trigger.action.outText("THUNDERDOME failed while loading jtac.lua: " .. tostring(__err), 60)
+  return
+end end
 -- ===== ctld.lua =====
 do local __ok, __err = pcall(function()
 CTD = CTD or {}
@@ -9692,7 +10051,7 @@ CTD = CTD or {}
 local util = CTD.util
 
 -- MOOSE CTLD setup: troop transport, crates, sling loading, CH-47 dynamic cargo, repacking, persistence.
--- Campaign-specific rules (per-FARP crate stock, FARP/MASH/outpost construction, -wpzone) hook in here.
+-- Campaign-specific rules (per-FARP crate stock, FARP/MASH/outpost construction, -wpzone, JTAC) hook in here.
 local ctld = { instance = nil, fatCows = {} }
 CTD.ctld = ctld
 
@@ -10598,6 +10957,9 @@ function ctld.installHooks(inst)
     if not Troops or not Troops:IsAlive() then return end
     local wp = CTD.markers.wpzoneFor(Troops:GetVec2())
     if wp then Troops:RouteGroundTo(COORDINATE:NewFromVec2(wp), 15, "Off Road", 2) end
+    -- MOOSE CTLD (435e663) passes the GROUP SpawnFromVec2 returned. Its name is
+    -- "<template>-<random>#001", not the template. A JTAC squad lasers from that group.
+    if CTD.jtac and CTD.jtac.adopt then CTD.jtac.adopt(Troops) end
   end
 
   -- Mark the FARP when the countdown starts. The placeholder vehicle spawn can fail, and
@@ -10641,6 +11003,8 @@ function ctld.installHooks(inst)
     end
     if not kit then
       if ctld.isNasamsGroup(Vehicle) then ctld.rebuildNasams() end
+      -- Vehicle is the spawned GROUP, named "<template>-<random>#001". A JTAC Humvee lasers here.
+      if CTD.jtac and CTD.jtac.adopt then CTD.jtac.adopt(Vehicle) end
       return
     end
     local point = Vehicle:GetVec2()
@@ -12375,13 +12739,14 @@ function CTD.start()
   CTD.lives.start()
   CTD.markers.start()
   CTD.convoy.start()
+  if CTD.jtac and CTD.jtac.start then CTD.jtac.start() end
   CTD.ctld.create()
   CTD.csar.start()
   CTD.livemap.start()
   CTD.persistence.start()
 
   CTD.persistence.save()
-  CTD.dcs.message("all", CTD.config.campaignName .. " is live. F10 > CSAR > Report on duty to hear downed pilots. Chat: -lives, -farps, -mash", 30)
+  CTD.dcs.message("all", CTD.config.campaignName .. " is live. F10 > CSAR > Report on duty to hear downed pilots. F10 > Designation for JTAC lases once a JTAC squad or Humvee is on the ground. Chat: -lives, -farps, -mash", 30)
 end
 
 return CTD

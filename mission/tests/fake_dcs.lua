@@ -10,6 +10,7 @@ function fake.new()
     messages = {}, unitMessages = {}, drawings = {}, files = {}, notifications = {}, smokes = {},
     illuminations = {}, destroyedUnits = {}, destroyedWeapons = {}, farpsSpawned = {}, mashesSpawned = {},
     outpostsSpawned = {},
+    jtacAdded = {}, jtacRemoved = {}, jtacOnGround = {},
     jobs = {}, spawnCount = 0, missingTemplates = {},
   }
   local dcs = {}
@@ -373,6 +374,13 @@ function fake.new()
     return true
   end
   function dcs.spawnMash(name) table.insert(w.mashesSpawned, name) end
+  function dcs.ensureJtac(cfg) w.jtacConfig = cfg return { cfg = cfg } end
+  function dcs.addJtac(group, name)
+    table.insert(w.jtacAdded, name)
+    return true
+  end
+  function dcs.removeJtac(group, name) table.insert(w.jtacRemoved, name) end
+  function dcs.jtacGroups() return w.jtacOnGround end
   function dcs.spawnOutpost(name, point)
     table.insert(w.outpostsSpawned, name)
     w.statics[name] = {

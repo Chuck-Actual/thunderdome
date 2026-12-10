@@ -2361,4 +2361,211 @@ function dcs.spawnOutpost(name, point)
   dcs.spawnVehicle(name, "outpost", point, 0)
 end
 
+-- JTAC laser -------------------------------------------------------------------
+-- MOOSE 435e663: DESIGNATE:New(CC, Detection, AttackSet). CC is unused.
+-- DETECTION_UNITS:New takes the recce SET_GROUP. SetLaserCodes accepts one code or a list.
+-- Each recce lasers one target (a unit that is already lasing is skipped). A dead recce
+-- is taken out of the set here; the unit's spot goes with it.
+
+local jtacRuntime = { designate = nil, recce = nil }
+
+local function jtacSideName(id)
+  if id == "red" or id == "blue" or id == "neutral" then return id end
+  if id == 1 then return "red" end
+  if id == 2 then return "blue" end
+  if id == 0 then return "neutral" end
+  if coalition and coalition.side then
+    if id == coalition.side.RED then return "red" end
+    if id == coalition.side.BLUE then return "blue" end
+    if id == coalition.side.NEUTRAL then return "neutral" end
+  end
+end
+
+local function jtacCategoryName(unit)
+  if not unit or not Unit or not Unit.Category then return nil end
+  local cat = nil
+  if unit.GetDesc then
+    local ok, desc = pcall(unit.GetDesc, unit)
+    if ok and type(desc) == "table" then cat = desc.category end
+  end
+  if cat == nil and unit.GetCategory then
+    local ok, value = pcall(unit.GetCategory, unit)
+    if ok then cat = value end
+  end
+  if cat == Unit.Category.GROUND_UNIT then return "ground" end
+  if cat == Unit.Category.AIRPLANE or cat == Unit.Category.HELICOPTER then return "air" end
+  if cat == Unit.Category.SHIP then return "ship" end
+  if cat ~= nil then return "other" end
+end
+
+function dcs.skipJtacTarget(unitName)
+  local groupName, side, category
+  if UNIT and UNIT.FindByName then
+    local ok, unit = pcall(UNIT.FindByName, UNIT, unitName)
+    if ok and unit then
+      if unit.GetCoalition then
+        local got, id = pcall(unit.GetCoalition, unit)
+        if got then side = jtacSideName(id) end
+      end
+      category = jtacCategoryName(unit)
+      if unit.GetGroup then
+        local got, group = pcall(unit.GetGroup, unit)
+        if got and group and group.GetName then
+          local named, value = pcall(group.GetName, group)
+          if named then groupName = value end
+        end
+      end
+    end
+  end
+  return CTD.jtac and CTD.jtac.rejectedTarget(unitName, groupName, side, category) or false
+end
+
+-- Blue player aircraft only. The factory Mi-26 is AI and does not get the menu.
+function dcs.playerAircraft(group)
+  if not group or not group.IsAlive then return false end
+  local ok, live = pcall(group.IsAlive, group)
+  if not ok or live ~= true then return false end
+  if group.GetPlayerName then
+    local named, player = pcall(group.GetPlayerName, group)
+    if named and player then return true end
+  end
+  if not group.GetUnits then return false end
+  local got, units = pcall(group.GetUnits, group)
+  if not got or type(units) ~= "table" then return false end
+  for _, unit in pairs(units) do
+    if unit and unit.GetPlayerName then
+      local named, player = pcall(unit.GetPlayerName, unit)
+      if named and player then return true end
+    end
+  end
+  return false
+end
+
+function dcs.jtacGroups()
+  local out = {}
+  if not coalition or not coalition.getGroups or not Group or not Group.Category or not GROUP or not GROUP.FindByName then
+    return out
+  end
+  if not CTD.jtac or not CTD.jtac.qualifies then return out end
+  for _, sideId in ipairs({ 0, 1, 2 }) do
+    local okG, groups = pcall(coalition.getGroups, sideId, Group.Category.GROUND)
+    if okG and type(groups) == "table" then
+      for _, g in ipairs(groups) do
+        local ok, name = pcall(function()
+          if not g:isExist() then return nil end
+          return g:getName()
+        end)
+        if ok and CTD.jtac.qualifies(name) then
+          local found, moose = pcall(GROUP.FindByName, GROUP, name)
+          if found and moose then out[#out + 1] = moose end
+        end
+      end
+    end
+  end
+  return out
+end
+
+local function jtacSmokeColor(name)
+  if not SMOKECOLOR then return nil end
+  local key = type(name) == "string" and (name:sub(1, 1):upper() .. name:sub(2):lower()) or "Green"
+  return SMOKECOLOR[key] or SMOKECOLOR.Green
+end
+
+function dcs.ensureJtac(cfg)
+  cfg = cfg or {}
+  if jtacRuntime.designate then return jtacRuntime.designate end
+  if not (SET_GROUP and DETECTION_UNITS and DESIGNATE) then
+    util.log("jtac: MOOSE DESIGNATE is not loaded")
+    return nil
+  end
+  local recce = SET_GROUP:New()
+  local detection = DETECTION_UNITS:New(recce)
+  if Unit and Unit.Category and detection.FilterCategories then
+    detection:FilterCategories(Unit.Category.GROUND_UNIT)
+  end
+  local see = tonumber(cfg.seeDistance) or 8000
+  if detection.SetAcceptRange then detection:SetAcceptRange(see) end
+  local createItems = detection.CreateDetectionItems
+  if createItems then
+    function detection:CreateDetectionItems(...)
+      for name in pairs(self.DetectedObjects or {}) do
+        if dcs.skipJtacTarget(name) then self.DetectedObjects[name] = nil end
+      end
+      return createItems(self, ...)
+    end
+  end
+  local attack = SET_GROUP:New()
+    :FilterCoalitions("blue")
+    :FilterCategories({ "plane", "helicopter" })
+    :FilterFunction(dcs.playerAircraft)
+    :FilterStart()
+  -- The first argument is a command-center stand-in. This MOOSE build does not read it.
+  local designate = DESIGNATE:New(nil, detection, attack)
+  local codes = cfg.laserCodes or { 1688, 1113 }
+  designate:SetDesignateName("JTAC")
+  designate:SetLaserCodes(codes)
+  for _, code in ipairs(codes) do
+    local text = (code == 1113) and "Lase with %d for Su-25T" or "Lase with %d"
+    designate:AddMenuLaserCode(code, text)
+  end
+  designate:SetMaximumDistanceDesignations(see)
+  designate:SetMaximumDistanceGroundDesignation(see)
+  designate:SetMaximumMarkings(1)
+  designate:SetFlashDetectionMessages(false)
+  designate:SetAutoLase(true, false)
+  jtacRuntime.smokeColor = jtacSmokeColor(cfg.smokeColor or "green")
+  jtacRuntime.smokeName = cfg.smokeColor or "green"
+  jtacRuntime.designate = designate
+  jtacRuntime.recce = recce
+  local listed = {}
+  for _, code in ipairs(codes) do listed[#listed + 1] = tostring(code) end
+  util.log("jtac: DESIGNATE ready, laser %s, see %d m, smoke %s", table.concat(listed, "/"), see, jtacRuntime.smokeName)
+  return designate
+end
+
+function dcs.addJtac(group, name)
+  if not dcs.ensureJtac(CTD.config and CTD.config.jtac) or not jtacRuntime.recce then return false end
+  if not group or not name then return false end
+  if jtacRuntime.recce.FindGroup and jtacRuntime.recce:FindGroup(name) then return true end
+  jtacRuntime.recce:AddGroup(group, true)
+  return true
+end
+
+function dcs.removeJtac(group, name)
+  local designate = jtacRuntime.designate
+  if type(group) == "table" and group.GetUnits then
+    local ok, units = pcall(group.GetUnits, group)
+    if ok and type(units) == "table" then
+      for _, unit in pairs(units) do
+        pcall(function()
+          if unit and unit.IsLasing and unit:IsLasing() and unit.LaseOff then unit:LaseOff() end
+        end)
+      end
+    end
+  end
+  -- A dead unit may still be holding a laser code. Drop that code so the next JTAC can use it.
+  if designate and designate.Recces then
+    for target, recce in pairs(designate.Recces) do
+      local drop = false
+      local code = nil
+      pcall(function()
+        if recce.GetLaserCode then code = recce:GetLaserCode() end
+        if not recce:IsAlive() then drop = true end
+        if not drop and name and recce.GetGroup then
+          local owner = recce:GetGroup()
+          drop = owner and owner.GetName and owner:GetName() == name
+        end
+      end)
+      if drop then
+        if code and designate.LaserCodesUsed then designate.LaserCodesUsed[code] = nil end
+        pcall(function() if recce.LaseOff then recce:LaseOff() end end)
+        designate.Recces[target] = nil
+      end
+    end
+  end
+  if jtacRuntime.recce and name and jtacRuntime.recce.Remove then
+    jtacRuntime.recce:Remove(name)
+  end
+end
+
 return dcs

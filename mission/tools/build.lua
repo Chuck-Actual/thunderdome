@@ -4,7 +4,7 @@
 local MODULES = {
   "util", "config", "core", "dcs", "world",
   "logistics", "outposts", "factories", "airfields", "sa5", "rearm", "intel", "prisoners", "redair", "lives",
-  "markers", "convoy", "livemap", "ctld", "csar", "main",
+  "markers", "convoy", "livemap", "jtac", "ctld", "csar", "main",
 }
 
 local function read(path)

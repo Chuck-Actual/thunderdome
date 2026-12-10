@@ -111,6 +111,6 @@ lua5.1 tools/build.lua    # bundles src/ctd/*.lua into dist/thunderdome.lua
 
 - The DCS side has only been tested against the fake, not inside DCS. Expect a round of in-game fixes.
   Check `dcs.log` for lines starting with `[CTD]`.
-- Patreon slots, Discord registration codes, Combined Arms unit-control menus and the JTAC menu from the
-  original server are not included. JTAC squads are plain troops; add a JTAC script if you want lasing.
+- Patreon slots, Discord registration codes, and Combined Arms unit-control menus from the original
+  server are not included.
 - FARPs damaged by REDFOR cannot be repaired with repair crates yet.

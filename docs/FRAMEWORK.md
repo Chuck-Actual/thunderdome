@@ -74,9 +74,9 @@ It never overwrites a new-name file or folder that already exists, and it leaves
 
 `ctd_loader.lua` loads MOOSE, then `thunderdome.lua`. `tools/build.lua` concatenates the modules in this order, each inside its own `pcall`:
 
-`util`, `config`, `core`, `dcs`, `world`, `logistics`, `outposts`, `factories`, `airfields`, `sa5`, `rearm`, `intel`, `prisoners`, `redair`, `lives`, `markers`, `convoy`, `livemap`, `ctld`, `csar`, `main`
+`util`, `config`, `core`, `dcs`, `world`, `logistics`, `outposts`, `factories`, `airfields`, `sa5`, `rearm`, `intel`, `prisoners`, `redair`, `lives`, `markers`, `convoy`, `livemap`, `jtac`, `ctld`, `csar`, `main`
 
-`CTD.start` in `main.lua` loads the save, restores the world, then starts logistics, outposts, factories, SA-5 sites, red rearm, intel, prisoners, airfields, red air, paratroopers, lives, markers, convoy, CTLD, CSAR, and the live map. `CTD.persistence.save` writes `Saved Games\DCS\thunderdome\campaign.lua`. Everything under `CTD.state` is that file.
+`CTD.start` in `main.lua` loads the save, restores the world, then starts logistics, outposts, factories, SA-5 sites, red rearm, intel, prisoners, airfields, red air, paratroopers, lives, markers, convoy, JTAC, CTLD, CSAR, and the live map. `CTD.persistence.save` writes `Saved Games\DCS\thunderdome\campaign.lua`. Everything under `CTD.state` is that file.
 
 `server/Hooks/ctd_hooks.lua` is the server hook. It cannot see mission globals through `net.dostring_in`. Mission calls go through `a_do_script`.
 
@@ -132,6 +132,28 @@ A troop entry such as **Anti-Air (12)** or **Standard (6)** loads one squad when
 Crates left on the ground come back with the world snapshot as plain statics. CTLD builds only from its own `Spawned_Cargo` list, so a restored crate made Build answer "No crates within 50 meters". Five seconds after CTLD is created, `ctld.adoptCrates` enters every static whose name is a crate name into that list as a dropped crate. The MOOSE build in use (2026-10-11, 435e663) names a dropped crate `<cargo>-<n>`, such as `M1126 Stryker ICV-76718`, and a crate loaded from its csv `<cargo>-Container-<n>`. `ctld.crateCargoFor` accepts both and matches `<cargo>` against `Cargo_Crates`. `loadSavedCrates` is `false`, so `ctld.csv` does not add a second crate beside each restored one. Read MOOSE at that commit, not the develop branch, before relying on a CTLD detail.
 
 Not in this build, and not to be assumed: an "all crates or one crate" menu.
+
+### JTAC
+
+A blue JTAC on the ground lasers red ground units for blue players. `jtac.lua` decides which groups qualify. `dcs.lua` is the only file that calls MOOSE. The class is `DESIGNATE`, on a `DETECTION_UNITS` set of those groups (`DESIGNATE:New` in MOOSE 435e663; the first argument is unused). Ciribob's CTLD and `JTACAutoLase` are not loaded. `Moose_.lua` already defines `DESIGNATE` before the campaign script runs.
+
+Three templates qualify. The live group does not keep the template name. MOOSE CTLD builds the alias `<template>-<random>` and `SPAWN` appends `#001`, so the group is `CTD_TPL_BLUE_INF_JTAC_6-48291#001`. A match is that template followed by `-` or `#`. The late-activated template group itself does not lase. Standard infantry, mortars, anti-tank, anti-air, special ops, and every other vehicle do not.
+
+| Template | Cargo name |
+| --- | --- |
+| `CTD_TPL_BLUE_INF_JTAC_6` | JTAC (6) |
+| `CTD_TPL_BLUE_INF_JTAC_2` | JTAC (2) |
+| `CTD_TPL_BLUE_HMMWV_JTAC` | HMMWV M1025 JTAC |
+
+A squad starts lasing from `OnAfterTroopsDeployed`, after that same hook walks it to a `-wpzone` mark. The Humvee starts when CTLD finishes building it (`OnAfterCratesBuild`). A JTAC already in the mission at launch, including one the campaign file brought back, starts too. The group stays mortal and visible. Nothing here calls `SetImmortal` or `SetInvisible`.
+
+One JTAC lasers one target. MOOSE skips a recce that is already lasing, and `SetMaximumMarkings(1)` keeps a second laser off that same target. A dead or missing group is removed from the recce set and its laser is dropped, including the laser code, so another JTAC can use it. The check runs every 5 seconds.
+
+Laser codes are `config.jtac.laserCodes`: 1688, and 1113 for the Su-25T. `SetLaserCodes` takes that list. Autolase is on, so a free JTAC picks one of the two. MOOSE will not use a code twice at the same time, so two JTACs can lase at once. See distance is `config.jtac.seeDistance` (8000 m), applied as the designation distance and as the detection accept range. Smoke color is `config.jtac.smokeColor` (green).
+
+Blue player aircraft, planes and helicopters, get a root F10 menu named `Designation for JTAC`. It is not under CTLD. The entries are lase (1688, and 1113 for the Su-25T), smoke, and status. The smoke list is MOOSE's: red, blue, green, white, and orange. Green is the color set for this campaign. AI aircraft do not get the menu. That includes the Mi-26 that flies in to repair a factory.
+
+Targets are red ground units inside the see distance. Aircraft, ships, blue and neutral units, groups named `CTD Prisoner`, downed pilots named `CTD Pilot` or `Downed Pilot`, and the hidden `CTD Rearm` trucks are left out. The laser does not mark the F10 map.
 
 ### FARPs and logistics
 
@@ -199,7 +221,7 @@ A located site gets a dotted black ring on the blue F10 map only (`dcs.drawIntel
 
 The offset is saved in `CTD.state.intel`, keyed by zone name, so the ring comes back in the same place on every launch and follows the zone if it is moved in the editor. Leaving the area does not remove it. The ring comes down, and the saved entry is deleted, when the site is destroyed: a factory that is no longer active, an outpost that is no longer intact, or a roadblock or an SA-5 marked cleared. A factory or outpost that red rebuilds has to be located again. The capture circles and the `Factory destroyed` and `Outpost destroyed` marks are separate and unchanged. Launch writes `intel: watching 33 factories, outposts, roadblocks, and SA-5 sites, 0 already located` to `dcs.log`, and each find writes `intel: CTD_FACTORY_1 located`.
 
-The red unit icons on F10 are DCS fog of war, not this script. No CTD module calls `knowTarget` or any detection function, or changes a red group's `hidden` flag after spawn. Fog of war is forced in the campaign files (`forcedOptions.optionsView = "optview_allies"`). Eagle Dynamics treats an AI aircraft's sightings differently from a ground unit's: they stay on the map until that aircraft is about 60 nm away, lands, or dies, even without line of sight. Icons for stationary units can take several more minutes to fade after that. A player-flown aircraft does not put contacts on F10. On 2026-12-09 the icons that stayed up came from AI AH-1W helicopters spawned with DCS Olympus (`Olympus-1`, `Olympus-3` in `dcs.log`). Test fog of war with a player in the aircraft, or expect AI aircraft to keep what they saw.
+The red unit icons on F10 are DCS fog of war, not this script. No CTD module calls `knowTarget` or changes a red group's `hidden` flag after spawn. The JTAC laser reads what DCS already sees, through MOOSE DETECTION, and does not put icons on the map. Fog of war is forced in the campaign files (`forcedOptions.optionsView = "optview_allies"`). Eagle Dynamics treats an AI aircraft's sightings differently from a ground unit's: they stay on the map until that aircraft is about 60 nm away, lands, or dies, even without line of sight. Icons for stationary units can take several more minutes to fade after that. A player-flown aircraft does not put contacts on F10. On 2026-12-09 the icons that stayed up came from AI AH-1W helicopters spawned with DCS Olympus (`Olympus-1`, `Olympus-3` in `dcs.log`). Test fog of war with a player in the aircraft, or expect AI aircraft to keep what they saw.
 
 The zone size is read from `zoneRadius` or `radius`, because the host's installed build keeps it under a different field than this branch. The first check at launch runs inside `pcall`, and a failure there logs `intel: first check failed` and leaves the rest of `CTD.start` running. Before that guard, `attempt to compare number with nil` in the intel module stopped startup after the red FARPs, so airfields, red air, CTLD, CSAR, and the autosave never started.
 

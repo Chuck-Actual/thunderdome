@@ -3,7 +3,7 @@ CTD = CTD or {}
 local util = CTD.util
 
 -- MOOSE CTLD setup: troop transport, crates, sling loading, CH-47 dynamic cargo, repacking, persistence.
--- Campaign-specific rules (per-FARP crate stock, FARP/MASH/outpost construction, -wpzone) hook in here.
+-- Campaign-specific rules (per-FARP crate stock, FARP/MASH/outpost construction, -wpzone, JTAC) hook in here.
 local ctld = { instance = nil, fatCows = {} }
 CTD.ctld = ctld
 
@@ -909,6 +909,9 @@ function ctld.installHooks(inst)
     if not Troops or not Troops:IsAlive() then return end
     local wp = CTD.markers.wpzoneFor(Troops:GetVec2())
     if wp then Troops:RouteGroundTo(COORDINATE:NewFromVec2(wp), 15, "Off Road", 2) end
+    -- MOOSE CTLD (435e663) passes the GROUP SpawnFromVec2 returned. Its name is
+    -- "<template>-<random>#001", not the template. A JTAC squad lasers from that group.
+    if CTD.jtac and CTD.jtac.adopt then CTD.jtac.adopt(Troops) end
   end
 
   -- Mark the FARP when the countdown starts. The placeholder vehicle spawn can fail, and
@@ -952,6 +955,8 @@ function ctld.installHooks(inst)
     end
     if not kit then
       if ctld.isNasamsGroup(Vehicle) then ctld.rebuildNasams() end
+      -- Vehicle is the spawned GROUP, named "<template>-<random>#001". A JTAC Humvee lasers here.
+      if CTD.jtac and CTD.jtac.adopt then CTD.jtac.adopt(Vehicle) end
       return
     end
     local point = Vehicle:GetVec2()

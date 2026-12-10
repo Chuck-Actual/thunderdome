@@ -78,13 +78,14 @@ function CTD.start()
   CTD.lives.start()
   CTD.markers.start()
   CTD.convoy.start()
+  if CTD.jtac and CTD.jtac.start then CTD.jtac.start() end
   CTD.ctld.create()
   CTD.csar.start()
   CTD.livemap.start()
   CTD.persistence.start()
 
   CTD.persistence.save()
-  CTD.dcs.message("all", CTD.config.campaignName .. " is live. F10 > CSAR > Report on duty to hear downed pilots. Chat: -lives, -farps, -mash", 30)
+  CTD.dcs.message("all", CTD.config.campaignName .. " is live. F10 > CSAR > Report on duty to hear downed pilots. F10 > Designation for JTAC lases once a JTAC squad or Humvee is on the ground. Chat: -lives, -farps, -mash", 30)
 end
 
 return CTD

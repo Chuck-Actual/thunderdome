@@ -92,25 +92,41 @@ local EVENT_NAMES = {
   [world.event.S_EVENT_MARK_CHANGE] = "markChanged",
   [world.event.S_EVENT_MARK_REMOVED] = "markRemoved",
 }
+if world.event.S_EVENT_HIT then EVENT_NAMES[world.event.S_EVENT_HIT] = "hit" end
 
 local UNIT_CATEGORIES = { [0] = "plane", [1] = "helicopter", [2] = "ground", [3] = "ship", [4] = "structure" }
 
+local function call(obj, method)
+  if not obj or type(obj[method]) ~= "function" then return nil end
+  local ok, value = pcall(obj[method], obj)
+  if ok then return value end
+end
+
+-- A unit in S_EVENT_DEAD has usually already failed isExist. The name, side, and last point
+-- are still readable, and the convoy needs them.
 local function describe(obj)
-  if not obj or not obj.isExist or not obj:isExist() then return nil end
-  local info = { name = obj:getName(), typeName = obj:getTypeName(), coalition = SIDES[obj:getCoalition()] }
-  local cat = Object.getCategory(obj)
-  if cat == Object.Category.UNIT then
-    info.category = UNIT_CATEGORIES[obj:getDesc().category]
-    info.playerName = obj.getPlayerName and obj:getPlayerName() or nil
-    local g = obj:getGroup()
-    info.groupName = g and g:getName()
-    info.groupId = g and g:getID()
-    info.inAir = obj:inAir()
-  elseif cat == Object.Category.STATIC then
+  if not obj then return nil end
+  local name = call(obj, "getName")
+  if type(name) ~= "string" or name == "" then return nil end
+  local info = { name = name, typeName = call(obj, "getTypeName") }
+  info.coalition = SIDES[call(obj, "getCoalition")]
+  local okCat, cat = pcall(Object.getCategory, obj)
+  if okCat and cat == Object.Category.UNIT then
+    local desc = call(obj, "getDesc")
+    if desc then info.category = UNIT_CATEGORIES[desc.category] end
+    info.playerName = call(obj, "getPlayerName")
+    local g = call(obj, "getGroup")
+    if g then
+      info.groupName = call(g, "getName")
+      info.groupId = call(g, "getID")
+    end
+    local inAir = call(obj, "inAir")
+    if inAir ~= nil then info.inAir = inAir end
+  elseif okCat and cat == Object.Category.STATIC then
     info.category = "static"
   end
-  local ok, p = pcall(obj.getPoint, obj)
-  if ok and p then info.pos = p end
+  local p = call(obj, "getPoint")
+  if type(p) == "table" then info.pos = p end
   return info
 end
 
@@ -122,7 +138,7 @@ function dcs.normalize(event)
   init = ok and init or nil
   if init then
     e.initiatorName, e.initiatorType, e.initiatorCoalition = init.name, init.typeName, init.coalition
-    e.initiatorCategory, e.playerName, e.groupId = init.category, init.playerName, init.groupId
+    e.initiatorCategory, e.playerName, e.groupId, e.groupName = init.category, init.playerName, init.groupId, init.groupName
     e.pos, e.initiatorPos, e.onGround = init.pos, init.pos, init.inAir == false
   elseif event.initiator and event.initiator.getName then
     local okName, name = pcall(event.initiator.getName, event.initiator)
@@ -132,7 +148,19 @@ function dcs.normalize(event)
     local okT, target = pcall(describe, event.target)
     if okT and target then
       e.targetName, e.targetType, e.targetCoalition, e.targetCategory = target.name, target.typeName, target.coalition, target.category
+      e.targetPos, e.targetGroupName = target.pos, target.groupName
       e.targetIsCsarPilot = CTD.csar and CTD.csar.isDownedPilot and CTD.csar.isDownedPilot(target.groupName) or false
+    end
+  elseif id == "hit" then
+    local okT, target = pcall(describe, event.target)
+    if okT and target then
+      e.targetName, e.targetType, e.targetCoalition, e.targetCategory = target.name, target.typeName, target.coalition, target.category
+      e.targetPos, e.targetGroupName = target.pos, target.groupName
+    end
+    if type(event.weapon_name) == "string" and event.weapon_name ~= "" then
+      e.weaponName = event.weapon_name
+    else
+      e.weaponName = call(event.weapon, "getTypeName")
     end
   elseif id == "shot" then
     e.weapon = event.weapon
@@ -256,6 +284,155 @@ function dcs.destroyStatic(name)
   if s and s:isExist() then s:destroy() end
 end
 
+-- A red building the factory or outpost seeder places. The descriptor is what respawnStatic uses later.
+function dcs.spawnStatic(name, typeName, point, headingDeg, shapeName)
+  if not coalition or not coalition.addStaticObject or type(name) ~= "string" or name == "" then return nil end
+  local vec = util.toVec2(point)
+  local countryId = country and country.id and country.id.RUSSIA or 0
+  local data = {
+    name = name,
+    type = typeName,
+    category = "Fortifications",
+    x = vec.x,
+    y = vec.y,
+    heading = math.rad(headingDeg or 0),
+    dead = false,
+  }
+  if shapeName then data.shape_name = shapeName end
+  local ok, result = pcall(coalition.addStaticObject, countryId, data)
+  if not ok then
+    util.log("static %s failed: %s", name, tostring(result))
+    return nil
+  end
+  local function appeared(obj)
+    return obj and obj.isExist and obj:isExist()
+  end
+  if StaticObject and StaticObject.getByName then
+    local okS, obj = pcall(StaticObject.getByName, name)
+    if okS and appeared(obj) then return { name = name, country = countryId, data = data } end
+  end
+  if appeared(result) then return { name = name, country = countryId, data = data } end
+  if not StaticObject or not StaticObject.getByName then return { name = name, country = countryId, data = data } end
+  util.log("static %s did not appear", name)
+  return nil
+end
+
+-- A red or blue ground object, visible on the map. The road outpost is a unit of type "outpost".
+function dcs.spawnGround(name, typeName, point, side, headingDeg)
+  if type(name) ~= "string" or name == "" or not coalition or not coalition.addGroup then return nil end
+  if dcs.unitExists(name) then return name end
+  if dcs.groupAliveCount and dcs.groupAliveCount(name) > 0 then return name end
+  local vec = util.toVec2(point)
+  local countryId = country and country.id and (side == "blue" and country.id.USA or country.id.RUSSIA) or 0
+  local groupData = {
+    visible = true,
+    hidden = false,
+    task = "Ground Nothing",
+    name = name,
+    x = vec.x,
+    y = vec.y,
+    start_time = 0,
+    route = { points = { { x = vec.x, y = vec.y, type = "Off Road", action = "Off Road", speed = 0 } } },
+    units = {
+      {
+        type = typeName,
+        name = name,
+        skill = "Average",
+        x = vec.x,
+        y = vec.y,
+        heading = math.rad(headingDeg or 0),
+        playerCanDrive = false,
+        transportable = { randomTransportable = false },
+      },
+    },
+  }
+  local ok, err = pcall(coalition.addGroup, countryId, Group.Category.GROUND, groupData)
+  if not ok then
+    util.log("ground %s failed: %s", name, tostring(err))
+    return nil
+  end
+  if dcs.unitExists(name) or (dcs.groupAliveCount and dcs.groupAliveCount(name) > 0) then return name end
+  util.log("ground %s did not appear", name)
+  return nil
+end
+
+function dcs.unitAttributes(typeName)
+  if type(typeName) ~= "string" or not Unit or not Unit.getDescByName then return nil end
+  local ok, desc = pcall(Unit.getDescByName, typeName)
+  if ok and type(desc) == "table" and type(desc.attributes) == "table" then return desc.attributes end
+  return nil
+end
+
+-- Survivors of a destroyed red vehicle. Red so they have a country, holding fire, and invisible
+-- to AI so nobody shoots them before a helicopter lands.
+function dcs.spawnPrisoners(name, typeName, point, count, headingDeg)
+  if type(name) ~= "string" or name == "" or not coalition or not coalition.addGroup then return nil end
+  local vec = util.toVec2(point)
+  local heading = math.rad(headingDeg or 0)
+  local units = {}
+  for i = 1, count do
+    local a = heading + (i - 1) * 2 * math.pi / count
+    units[i] = {
+      type = typeName,
+      name = string.format("%s-%d", name, i),
+      skill = "Average",
+      x = vec.x + math.cos(a) * 2,
+      y = vec.y + math.sin(a) * 2,
+      heading = heading,
+      playerCanDrive = false,
+    }
+  end
+  local groupData = {
+    visible = false,
+    hidden = false,
+    task = "Ground Nothing",
+    name = name,
+    x = vec.x,
+    y = vec.y,
+    start_time = 0,
+    route = { points = { { x = vec.x, y = vec.y, type = "Off Road", action = "Off Road", speed = 0 } } },
+    units = units,
+  }
+  local countryId = country and country.id and country.id.RUSSIA or 0
+  local ok, err = pcall(coalition.addGroup, countryId, Group.Category.GROUND, groupData)
+  if not ok then
+    util.log("prisoners %s failed: %s", name, tostring(err))
+    return nil
+  end
+  local function calm()
+    local g = Group.getByName(name)
+    if not g or not g:isExist() then return end
+    local c = g:getController()
+    if not c then return end
+    if AI and AI.Option and AI.Option.Ground then
+      pcall(c.setOption, c, AI.Option.Ground.id.ROE, AI.Option.Ground.val.ROE.WEAPON_HOLD)
+      pcall(c.setOption, c, AI.Option.Ground.id.ALARM_STATE, AI.Option.Ground.val.ALARM_STATE.GREEN)
+    end
+    pcall(c.setCommand, c, { id = "SetInvisible", params = { value = true } })
+    pcall(c.setCommand, c, { id = "SetImmortal", params = { value = true } })
+  end
+  calm()
+  CTD.after(1, calm)
+  return name
+end
+
+-- A document case: a small cargo box that cannot be slung. Red, because every campaign file has a red country.
+function dcs.spawnDocuments(name, point)
+  if not coalition or not coalition.addStaticObject then return nil end
+  local vec = util.toVec2(point)
+  local countryId = country and country.id and country.id.RUSSIA or 0
+  local data = {
+    name = name, type = "ammo_cargo", category = "Cargos", shape_name = "ammo_box_cargo",
+    canCargo = false, mass = 50, x = vec.x, y = vec.y, heading = 0, dead = false,
+  }
+  local ok, err = pcall(coalition.addStaticObject, countryId, data)
+  if not ok then
+    util.log("documents %s failed: %s", name, tostring(err))
+    return nil
+  end
+  return name
+end
+
 -- DCS does not remove a FARP model or its airbase when the static is destroyed. The call still
 -- drops dynamic slots on some builds. Neutral keeps it from being used as a blue spawn until
 -- the next mission file, which is what actually leaves the pad out.
@@ -271,6 +448,11 @@ function dcs.silenceFarp(name)
 end
 
 -- Units and groups ---------------------------------------------------------------
+
+-- Prisoners are red units only so DCS has a country for them. Nothing counts them as red.
+function dcs.isPrisoner(name)
+  return type(name) == "string" and name:sub(1, 13) == "CTD Prisoner "
+end
 
 local function unitInfo(u)
   local p = u:getPoint()
@@ -293,17 +475,22 @@ local function collect(side, point, radius, groundOnly)
         -- getGroups can return a group whose getUnits throws "Group doesn't exist".
         local ok, units = pcall(g.getUnits, g)
         for _, u in ipairs(ok and units or {}) do
-          if u:isExist() and u:getLife() > 0 then table.insert(out, unitInfo(u)) end
+          if u:isExist() and u:getLife() > 0 and not dcs.isPrisoner(u:getName()) then table.insert(out, unitInfo(u)) end
         end
       end
     end
     return out
   end
+  -- A sphere search returns the square around the circle. The corners sit outside the
+  -- circle drawn on the map, far enough that a unit still short of the line is counted.
   local volume = { id = world.VolumeType.SPHERE, params = { point = vec3(point), radius = radius } }
   world.searchObjects(Object.Category.UNIT, volume, function(u)
-    if u:getCoalition() == sideId and u:getLife() > 0 then
+    if u:getCoalition() == sideId and u:getLife() > 0 and not dcs.isPrisoner(u:getName()) then
       local cat = u:getDesc().category
-      if not groundOnly or cat == Unit.Category.GROUND_UNIT then table.insert(out, unitInfo(u)) end
+      if not groundOnly or cat == Unit.Category.GROUND_UNIT then
+        local info = unitInfo(u)
+        if util.distance(info.pos, point) <= radius then table.insert(out, info) end
+      end
     end
     return true
   end)
@@ -325,24 +512,185 @@ local function spawner(template, alias)
   return dcs.spawners[key]
 end
 
-function dcs.spawnGroup(template, point, alias)
-  local sp = spawner(template, alias)
-  if not sp then return nil end
-  local g = sp:SpawnFromVec2(util.toVec2(point))
-  return g and g:GetName()
+-- Ground groups are placed here, not through SPAWN:SpawnFromVec2. MOOSE then randomizes the
+-- template route with math.random(radius, radius) when that radius is 0, and DCS rejects the
+-- empty interval. That error stops every zone after the one that threw.
+function dcs.roadPoint(point)
+  if not land or not land.getClosestPointOnRoads or not point then return nil end
+  local p = util.toVec2(point)
+  local ok, x, y = pcall(land.getClosestPointOnRoads, "roads", p.x, p.y)
+  if ok and type(x) == "number" and type(y) == "number" then return { x = x, y = y } end
+  return nil
+end
+
+local function routeSpeed(speedKmh)
+  local kmh = speedKmh or 80
+  if kmh > 80 then kmh = 80 end
+  if kmh < 10 then kmh = 10 end
+  return kmh / 3.6
+end
+
+function dcs.spawnGroup(template, point, alias, headingDeg, routeTo, onRoad, taskName)
+  local record = _DATABASE and _DATABASE.Templates and _DATABASE.Templates.Groups and _DATABASE.Templates.Groups[template]
+  local tpl = record and record.Template
+  local srcUnits = tpl and tpl.units
+  if not srcUnits or #srcUnits == 0 then
+    util.log("missing template group %s", tostring(template))
+    return nil
+  end
+  local vec = util.toVec2(point)
+  local origin = srcUnits[1]
+  local ox, oy = origin.x or 0, origin.y or 0
+  local want = nil
+  if headingDeg then want = math.rad(math.floor(headingDeg) % 360) end
+  local delta = want and (want - (origin.heading or 0)) or 0
+  local c, s = math.cos(delta), math.sin(delta)
+  -- A saved mission already holds Red outpost 1 #1#001. Reusing that name makes addGroup
+  -- hand back the old group, and the removal list then ignores every shot on it.
+  local groupName
+  for _ = 1, 40 do
+    dcs.spawnSerial = (dcs.spawnSerial or 0) + 1
+    groupName = string.format("%s#%03d", alias, dcs.spawnSerial)
+    local taken = false
+    if Group and Group.getByName then
+      local ok, existing = pcall(Group.getByName, groupName)
+      taken = ok and existing ~= nil
+    end
+    if not taken then break end
+  end
+  local placed = {}
+  for i, src in ipairs(srcUnits) do
+    local dx, dy = (src.x or 0) - ox, (src.y or 0) - oy
+    local rx = dx * c - dy * s
+    local ry = dx * s + dy * c
+    placed[i] = {
+      type = src.type,
+      name = string.format("%s-%02d", groupName, i),
+      skill = src.skill or "Average",
+      x = vec.x + rx,
+      y = vec.y + ry,
+      heading = (src.heading or 0) + delta,
+      playerCanDrive = false,
+      transportable = src.transportable or { randomTransportable = false },
+      payload = src.payload,
+      livery_id = src.livery_id,
+      AddPropVehicle = src.AddPropVehicle,
+    }
+  end
+  local action = onRoad and "On Road" or "Off Road"
+  local speed = onRoad and routeSpeed(80) or 0
+  local dest = routeTo and util.toVec2(routeTo) or nil
+  if dest and onRoad then
+    local road = dcs.roadPoint(dest)
+    if road and util.distance(road, dest) < 2000 then dest = road end
+  end
+  local points = { { x = vec.x, y = vec.y, type = action, action = action, speed = speed, speed_locked = false } }
+  if dest then
+    points[#points + 1] = { x = dest.x, y = dest.y, type = action, action = action, speed = onRoad and routeSpeed(80) or 8, speed_locked = false }
+  end
+  local groupData = {
+    visible = true,
+    lateActivation = false,
+    hidden = false,
+    task = taskName or (onRoad and "Ground Nothing") or tpl.task or "Ground Nothing",
+    name = groupName,
+    x = vec.x,
+    y = vec.y,
+    start_time = 0,
+    route = { points = points },
+    units = placed,
+  }
+  local countryId = record.CountryID or (country and country.id and country.id.RUSSIA)
+  local category = record.CategoryID or (Group and Group.Category and Group.Category.GROUND)
+  local ok, g = pcall(coalition.addGroup, countryId, category, groupData)
+  if not ok then
+    util.log("spawn %s failed: %s", tostring(alias), tostring(g))
+    return nil
+  end
+  local spawned = (g and g.getName and g:getName()) or (Group and Group.getByName and Group.getByName(groupName) and groupName)
+  if spawned and dest and CTD.world and CTD.world.rememberRoute then
+    CTD.world.rememberRoute(spawned, dest, onRoad == true, onRoad and 80 or 20)
+  end
+  if spawned then return spawned end
+  util.log("spawn %s failed", tostring(alias))
+  return nil
+end
+
+-- land.getHeight reads x and the map's other horizontal. That horizontal is y on a Vec2 and z on a Vec3.
+function dcs.terrainHeight(point)
+  if not land or not land.getHeight then return 0 end
+  local v = util.toVec2(point)
+  local h = land.getHeight({ x = v.x, y = v.y, z = v.y })
+  if type(h) ~= "number" or h < 0 then return 0 end
+  return h
+end
+
+-- The Mi-26 template is TakeOffGround at altitude 0. Spawning that on a slope births the aircraft in the hill.
+function dcs.prepareAirTemplate(tpl, alt)
+  if type(tpl) ~= "table" then return tpl end
+  local point = tpl.route and tpl.route.points and tpl.route.points[1]
+  if type(point) == "table" then
+    if point.type == "TakeOffGround" or point.type == "TakeOffParking" or point.action == "From Ground Area" or point.action == "From Parking Area" then
+      point.type = "Turning Point"
+      point.action = "Turning Point"
+    end
+    point.alt_type = "BARO"
+    if (tonumber(point.speed) or 0) < 40 then point.speed = 60 end
+    if alt then point.alt = alt end
+  end
+  for _, u in pairs(tpl.units or {}) do
+    if type(u) == "table" then
+      u.alt_type = "BARO"
+      if (tonumber(u.speed) or 0) < 40 then u.speed = 60 end
+      if alt then u.alt = alt end
+    end
+  end
+  return tpl
 end
 
 local function airSpawn(template, alias, from, altitude)
   local sp = spawner(template, alias)
   if not sp then return nil end
-  return sp:SpawnFromVec3(vec3(from, land.getHeight(util.toVec2(from)) + altitude))
+  local ground = dcs.terrainHeight(from)
+  local msl = ground + altitude
+  if sp.SpawnTemplate then dcs.prepareAirTemplate(sp.SpawnTemplate, msl) end
+  return sp:SpawnFromVec3(vec3(from, msl))
 end
 
-function dcs.routeGroup(groupName, point, onRoad)
-  local g = GROUP:FindByName(groupName)
-  if not g or not g:IsAlive() then return end
-  local to = COORDINATE:NewFromVec2(util.toVec2(point))
-  if onRoad then g:RouteGroundOnRoad(to, 40, 1, "Off Road") else g:RouteGroundTo(to, 20, "Off Road", 1) end
+function dcs.routeGroup(groupName, point, onRoad, speedKmh)
+  local dest = util.toVec2(point)
+  if onRoad then
+    local road = dcs.roadPoint(dest)
+    if road and util.distance(road, dest) < 2000 then dest = road end
+  end
+  local action = onRoad and "On Road" or "Off Road"
+  local speed = routeSpeed(speedKmh or (onRoad and 80 or 20))
+  if CTD.world and CTD.world.rememberRoute then
+    CTD.world.rememberRoute(groupName, dest, onRoad == true, speedKmh or (onRoad and 80 or 20))
+  end
+  local from = dcs.groupPosition(groupName) or dest
+  local task = {
+    id = "Mission",
+    params = {
+      route = {
+        points = {
+          { x = from.x, y = from.y, type = action, action = action, speed = speed, speed_locked = false },
+          { x = dest.x, y = dest.y, type = action, action = action, speed = speed, speed_locked = false },
+        },
+      },
+    },
+  }
+  local g = Group and Group.getByName and Group.getByName(groupName)
+  if g and g.isExist and g:isExist() and g.getController then
+    local controller = g:getController()
+    if controller and controller.setTask and pcall(controller.setTask, controller, task) then return end
+  end
+  if not GROUP or not COORDINATE then return end
+  local moose = GROUP:FindByName(groupName)
+  if not moose or not moose:IsAlive() then return end
+  local to = COORDINATE:NewFromVec2(dest)
+  local kmh = math.floor(speed * 3.6)
+  if onRoad then moose:RouteGroundOnRoad(to, kmh, 0, "On Road") else moose:RouteGroundTo(to, kmh, "Off Road", 0) end
 end
 
 function dcs.holdGroup(groupName)
@@ -378,6 +726,25 @@ end
 function dcs.destroyGroup(groupName)
   local g = Group.getByName(groupName)
   if g and g:isExist() then g:destroy() end
+end
+
+function dcs.groupNamesWithPrefix(prefix)
+  local out = {}
+  if type(prefix) ~= "string" or prefix == "" or not coalition or not coalition.getGroups then return out end
+  for _, sideId in ipairs({ 0, 1, 2 }) do
+    for _, g in ipairs(coalition.getGroups(sideId, Group.Category.GROUND) or {}) do
+      -- getGroups can return a group DCS has already removed. getName then throws
+      -- "Group doesn't exist" and that abort stops the rest of startup.
+      local ok, name = pcall(function()
+        if not g:isExist() then return nil end
+        return g:getName()
+      end)
+      if ok and type(name) == "string" and name:sub(1, #prefix) == prefix then
+        out[#out + 1] = name
+      end
+    end
+  end
+  return out
 end
 
 -- A built outpost is the CTLD group (unit type "outpost"), not a static tent.
@@ -434,16 +801,372 @@ function dcs.destroyWeapon(weapon)
   if weapon and weapon.isExist and weapon:isExist() then weapon:destroy() end
 end
 
-function dcs.spawnHeloLanding(template, from, to, alias)
-  local g = airSpawn(template, alias, from, 150)
-  if not g then return nil end
-  local dest = COORDINATE:NewFromVec2(util.toVec2(to))
-  local route = {
-    COORDINATE:NewFromVec2(util.toVec2(from)):SetAltitude(150):WaypointAirTurningPoint("RADIO", 220, {}, "Depart"),
-    dest:SetAltitude(150):WaypointAirTurningPoint("RADIO", 220, { g:TaskLandAtVec2(util.toVec2(to), 900) }, "Land"),
+local HELO_AGL = 304.8 -- 1000 ft above the ground, not above the sea
+local HELO_CRUISE = 60
+local HELO_FINAL = 25
+-- Mi-26 top speed is about 295 km/h (82 m/s, 159 kt).
+local HELO_FULL = 80
+local HELO_APPROACH = 35
+
+-- The highest ground within radius. A single sample in a valley is how an aircraft ends up in the next hill.
+local function highGround(center, radius)
+  local c = util.toVec2(center)
+  local top = dcs.terrainHeight(c)
+  for i = 0, 7 do
+    local a = i * math.pi / 4
+    local h = dcs.terrainHeight({ x = c.x + math.cos(a) * radius, y = c.y + math.sin(a) * radius })
+    if h > top then top = h end
+  end
+  return top
+end
+
+-- Radio altitude is height above the ground. A barometric 1000 ft is 1000 ft above the sea, which is inside these hills.
+function dcs.altitudeAboveGround(point, meters)
+  local agl = tonumber(meters) or HELO_AGL
+  if agl < 50 then agl = 50 end
+  return { agl = agl, alt_type = "RADIO", ground = highGround(point, 300) }
+end
+
+local function freshGroupName(alias)
+  local name
+  for _ = 1, 99 do
+    dcs.spawnSerial = (dcs.spawnSerial or 0) + 1
+    name = string.format("%s#%03d", alias, dcs.spawnSerial)
+    if not Group or not Group.getByName then return name end
+    local ok, existing = pcall(Group.getByName, name)
+    if not (ok and existing) then return name end
+  end
+  return name
+end
+
+local function heloTemplate(template)
+  local info = {
+    type = "Mi-26",
+    skill = "High",
+    country = country and country.id and country.id.RUSSIA or 0,
+    payload = { pylons = {}, fuel = 9600, flare = 192, chaff = 192, gun = 100 },
+    livery = "Russia",
+    onboard = "020",
+    callsign = 101,
   }
-  g:Route(route, 1)
-  return g:GetName()
+  local record = _DATABASE and _DATABASE.Templates and _DATABASE.Templates.Groups and _DATABASE.Templates.Groups[template]
+  local src = record and record.Template and record.Template.units and record.Template.units[1]
+  if type(src) == "table" then
+    if type(src.type) == "string" and src.type ~= "" then info.type = src.type end
+    if type(src.skill) == "string" then info.skill = src.skill end
+    if src.livery_id then info.livery = src.livery_id end
+    if src.onboard_num then info.onboard = src.onboard_num end
+    if src.callsign then info.callsign = src.callsign end
+    if type(src.payload) == "table" then info.payload = src.payload end
+  end
+  if record and type(record.CountryID) == "number" then info.country = record.CountryID end
+  if Group and Group.getByName then
+    local okG, g = pcall(Group.getByName, template)
+    if okG and g and g.getUnit then
+      local okU, u = pcall(g.getUnit, g, 1)
+      if okU and u then
+        local okT, t = pcall(u.getTypeName, u)
+        if okT and type(t) == "string" and t ~= "" then info.type = t end
+        local okC, c = pcall(u.getCountry, u)
+        if okC and type(c) == "number" then info.country = c end
+      end
+    end
+  end
+  return info
+end
+
+local function airPoint(p, alt, altType, speed)
+  return {
+    type = "Turning Point",
+    action = "Turning Point",
+    x = p.x,
+    y = p.y,
+    alt = alt,
+    alt_type = altType,
+    speed = speed,
+    speed_locked = true,
+    ETA = 0,
+    ETA_locked = false,
+    formation_template = "",
+    task = { id = "ComboTask", params = { tasks = {} } },
+  }
+end
+
+-- The Mi-26 template is TakeOffGround. MOOSE copies that template again on every spawn and DCS
+-- starts it on the surface, so the altitude never matters. This writes an airborne group directly.
+function dcs.spawnHeloLanding(template, from, to, alias)
+  if not coalition or not coalition.addGroup or not Group or not Group.Category then return nil end
+  local fromV, toV = util.toVec2(from), util.toVec2(to)
+  local info = heloTemplate(template)
+  local spawnAlt = dcs.altitudeAboveGround(fromV, HELO_AGL)
+  local dx, dy = toV.x - fromV.x, toV.y - fromV.y
+  local dist = math.sqrt(dx * dx + dy * dy)
+  local heading = math.atan2(dx, dy)
+  if heading < 0 then heading = heading + 2 * math.pi end
+  local function leg(p, speed)
+    local alt = dcs.altitudeAboveGround(p, HELO_AGL)
+    return airPoint(p, alt.agl, alt.alt_type, speed), alt
+  end
+  local first, _ = leg(fromV, HELO_CRUISE)
+  first.ETA_locked = true
+  local points = { first }
+  if dist > 3000 then
+    local t = (dist - 2000) / dist
+    local mid = leg({ x = fromV.x + dx * t, y = fromV.y + dy * t }, HELO_CRUISE)
+    points[#points + 1] = mid
+  end
+  local last = leg(toV, HELO_FINAL)
+  points[#points + 1] = last
+  local name = freshGroupName(alias)
+  local groupData = {
+    name = name,
+    task = "Transport",
+    tasks = {},
+    uncontrolled = false,
+    lateActivation = false,
+    visible = false,
+    hidden = false,
+    communication = true,
+    start_time = 0,
+    modulation = 0,
+    frequency = 251,
+    x = fromV.x,
+    y = fromV.y,
+    route = { points = points },
+    units = {
+      {
+        name = name .. "-01",
+        type = info.type,
+        skill = info.skill,
+        x = fromV.x,
+        y = fromV.y,
+        alt = spawnAlt.agl,
+        alt_type = spawnAlt.alt_type,
+        speed = HELO_CRUISE,
+        heading = heading,
+        psi = -heading,
+        livery_id = info.livery,
+        onboard_num = info.onboard,
+        callsign = info.callsign,
+        payload = info.payload,
+      },
+    },
+  }
+  local function add(data)
+    local okAdd, spawned = pcall(coalition.addGroup, info.country, Group.Category.HELICOPTER, data)
+    if not okAdd then
+      util.log("%s spawn failed: %s", data.name, tostring(spawned))
+      return nil
+    end
+    if not spawned and Group.getByName then
+      local okG, found = pcall(Group.getByName, data.name)
+      spawned = okG and found or nil
+    end
+    return spawned
+  end
+  local g = add(groupData)
+  if g and g.getUnit then
+    local okU, u = pcall(g.getUnit, g, 1)
+    local okP, p
+    if okU and u and u.getPoint then okP, p = pcall(u.getPoint, u) end
+    if okP and type(p) == "table" and type(p.y) == "number" then
+      local ground = dcs.terrainHeight(p)
+      local aglNow = p.y - ground
+      -- Radio was ignored and the aircraft is at a sea-level height, inside the hill. Place it again
+      -- at the ground we just measured plus 1000 ft.
+      if aglNow < spawnAlt.agl - 30 then
+        if g.destroy then pcall(g.destroy, g) end
+        local raised = ground + spawnAlt.agl
+        name = freshGroupName(alias)
+        groupData.name = name
+        groupData.units[1].name = name .. "-01"
+        groupData.units[1].alt = raised
+        groupData.units[1].alt_type = "BARO"
+        groupData.route.points[1].alt = raised
+        groupData.route.points[1].alt_type = "BARO"
+        util.log("%s was %.0f m above ground %.0f, raising to %.0f", groupData.units[1].type, aglNow, ground, raised)
+        g = add(groupData)
+      end
+    end
+  end
+  if g and g.getController and AI and AI.Option and AI.Option.Air and AI.Option.Air.id then
+    local okC, controller = pcall(g.getController, g)
+    if okC and controller and controller.setOption and AI.Option.Air.val and AI.Option.Air.val.REACTION_ON_THREAT then
+      pcall(controller.setOption, controller, AI.Option.Air.id.REACTION_ON_THREAT, AI.Option.Air.val.REACTION_ON_THREAT.NO_REACTION)
+    end
+  end
+  if not g then
+    util.log("%s did not appear", name)
+    return nil
+  end
+  util.log("%s spawn x=%.0f z=%.0f ground=%.0f agl=%.0f type=%s alt_type=%s", name, fromV.x, fromV.y, spawnAlt.ground, groupData.units[1].alt, info.type, groupData.units[1].alt_type)
+  return name
+end
+
+-- The Mi-26 sits on the red FARP pad with the engines running and lifts off toward the factory.
+-- Nothing is spawned here until a factory is destroyed. The cruise after takeoff is 1000 ft above the ground.
+function dcs.spawnHeloHot(template, pad, dest, alias)
+  if not coalition or not coalition.addGroup or not Group or not Group.Category then return nil end
+  local fromV, toV = util.toVec2(pad), util.toVec2(dest)
+  local info = heloTemplate(template)
+  local dx, dy = toV.x - fromV.x, toV.y - fromV.y
+  local dist = math.sqrt(dx * dx + dy * dy)
+  local heading = math.atan2(dx, dy)
+  if heading < 0 then heading = heading + 2 * math.pi end
+  local function leg(p, speed)
+    local alt = dcs.altitudeAboveGround(p, HELO_AGL)
+    return airPoint(p, alt.agl, alt.alt_type, speed)
+  end
+  local depart = {
+    type = "TakeOffGroundHot",
+    action = "From Ground Area Hot",
+    x = fromV.x,
+    y = fromV.y,
+    alt = 0,
+    alt_type = "RADIO",
+    speed = 0,
+    speed_locked = true,
+    ETA = 0,
+    ETA_locked = true,
+    formation_template = "",
+    task = { id = "ComboTask", params = { tasks = {} } },
+  }
+  -- A waypoint's speed is the speed flown to reach it. Full speed to 2 km short, then slow for the landing.
+  local fcfg = CTD.config.factory or {}
+  local full = fcfg.repairSpeed or HELO_FULL
+  local approach = fcfg.repairApproachSpeed or HELO_APPROACH
+  local slowFrom = fcfg.repairSlowdownMeters or 2000
+  local points = { depart }
+  if dist > 2500 then
+    local t = 1500 / dist
+    points[#points + 1] = leg({ x = fromV.x + dx * t, y = fromV.y + dy * t }, full)
+  end
+  if dist > 1500 + slowFrom + 500 then
+    local t = (dist - slowFrom) / dist
+    points[#points + 1] = leg({ x = fromV.x + dx * t, y = fromV.y + dy * t }, full)
+  end
+  points[#points + 1] = leg(toV, approach)
+  local name = freshGroupName(alias)
+  local groupData = {
+    name = name,
+    task = "Transport",
+    tasks = {},
+    uncontrolled = false,
+    lateActivation = false,
+    visible = false,
+    hidden = false,
+    communication = true,
+    start_time = 0,
+    modulation = 0,
+    frequency = 251,
+    x = fromV.x,
+    y = fromV.y,
+    route = { points = points },
+    units = {
+      {
+        name = name .. "-01",
+        type = info.type,
+        skill = info.skill,
+        x = fromV.x,
+        y = fromV.y,
+        alt = 0,
+        alt_type = "RADIO",
+        speed = 0,
+        heading = heading,
+        psi = -heading,
+        livery_id = info.livery,
+        onboard_num = info.onboard,
+        callsign = info.callsign,
+        payload = info.payload,
+      },
+    },
+  }
+  local ok, g = pcall(coalition.addGroup, info.country, Group.Category.HELICOPTER, groupData)
+  if not ok then
+    util.log("%s hot spawn failed: %s", name, tostring(g))
+    return nil
+  end
+  if not g and Group.getByName then
+    local okG, found = pcall(Group.getByName, name)
+    g = okG and found or nil
+  end
+  if not g then
+    util.log("%s did not appear", name)
+    return nil
+  end
+  util.log("%s hot pad x=%.0f z=%.0f heading toward factory", name, fromV.x, fromV.y)
+  return name
+end
+
+-- The blue FARP layout, placed for red. The pad is the zone center. The truck is a UAZ.
+function dcs.spawnRedFarp(site)
+  if type(site) ~= "table" or not site.point or type(site.name) ~= "string" or site.name == "" then return nil end
+  local origin = util.toVec2(site.point)
+  local function missing(name)
+    if dcs.objectExists and dcs.objectExists(name) then return false end
+    if dcs.isStaticAlive and dcs.isStaticAlive(name) then return false end
+    if dcs.unitExists and dcs.unitExists(name) then return false end
+    return true
+  end
+  if missing(site.name) then
+    local countryId = country and country.id and country.id.RUSSIA or 0
+    local data = {
+      name = site.name,
+      type = "FARP",
+      category = "Heliports",
+      shape_name = "FARPS",
+      x = origin.x,
+      y = origin.y,
+      heading = 0,
+      dead = false,
+    }
+    if coalition and coalition.addStaticObject then
+      local ok, err = pcall(coalition.addStaticObject, countryId, data)
+      if not ok then util.log("red FARP pad %s failed: %s", site.name, tostring(err)) end
+    end
+  end
+  local utility = CTD.config.redFarp and CTD.config.redFarp.utility or "UAZ-469"
+  for _, piece in ipairs((CTD.config.farp and CTD.config.farp.services) or {}) do
+    local spot = util.offset(origin, math.rad(piece.bearing or 0), piece.dist or 40)
+    -- "<name> Humvee" is a blue service vehicle to logistics. The red one is the Truck.
+    local objectName = site.name .. " " .. (piece.kind == "vehicle" and "Truck" or piece.label)
+    if piece.kind == "vehicle" and dcs.destroyGroup then
+      for _, stale in ipairs({ site.name .. " Humvee", site.name .. " Tent Humvee" }) do
+        if (dcs.unitExists and dcs.unitExists(stale)) or (dcs.groupAliveCount and dcs.groupAliveCount(stale) > 0) then
+          dcs.destroyGroup(stale)
+        end
+      end
+    end
+    if missing(objectName) then
+      if piece.kind == "vehicle" then
+        if dcs.spawnGround then dcs.spawnGround(objectName, utility, spot, "red", piece.heading or 90) end
+      elseif dcs.spawnStatic then
+        dcs.spawnStatic(objectName, piece.typeName, spot, piece.heading or 0, piece.shape)
+      end
+    end
+  end
+  return site.name
+end
+
+-- A Land waypoint is for an airfield or a pad. The field landing is the Land task, sent only overhead.
+function dcs.orderLanding(groupName, point)
+  if not Group or not Group.getByName then return false end
+  local ok, g = pcall(Group.getByName, groupName)
+  if not ok or not g or not g.isExist or not g:isExist() then return false end
+  local controller = g:getController()
+  if not controller or not controller.setTask then return false end
+  local dest = util.toVec2(point)
+  local landTask = {
+    id = "Land",
+    params = {
+      point = { x = dest.x, y = dest.y },
+      durationFlag = true,
+      duration = 3600,
+    },
+  }
+  local okSet, err = pcall(controller.setTask, controller, landTask)
+  if not okSet then util.log("%s land order failed: %s", groupName, tostring(err)) end
+  return okSet
 end
 
 function dcs.spawnAttackHelo(template, from, target, alias)
@@ -528,7 +1251,10 @@ end
 
 function dcs.airbases()
   local out = {}
-  for _, ab in ipairs(world.getAirbases()) do
+  if not world or not world.getAirbases then return out end
+  local okList, list = pcall(world.getAirbases)
+  if not okList or type(list) ~= "table" then return out end
+  for _, ab in ipairs(list) do
     -- A decommissioned FARP pad stays in the airbase list after its static is destroyed, with no desc.
     local ok, row = pcall(function()
       local desc = ab:getDesc()
@@ -541,8 +1267,10 @@ function dcs.airbases()
       local runway = longestRunway(ab)
       if runway > 0 and runway < 1000 then logistics = false end
       if string.match(name, "^HS%d") then logistics = false end
+      local okId, id = pcall(function() return ab:getID() end)
       return {
         name = name,
+        id = okId and tonumber(id) or nil,
         point = { x = p.x, y = p.z },
         kind = kind,
         coalition = SIDES[ab:getCoalition()],
@@ -552,6 +1280,93 @@ function dcs.airbases()
     if ok and row then table.insert(out, row) end
   end
   return out
+end
+
+-- DCS reports runways, taxiways, aprons, and ramps all as the RUNWAY surface.
+function dcs.isPaved(point)
+  if not land or not land.getSurfaceType or not land.SurfaceType or not point then return false end
+  local p = util.toVec2(point)
+  local ok, kind = pcall(land.getSurfaceType, { x = p.x, y = p.y })
+  return ok and kind == land.SurfaceType.RUNWAY
+end
+
+-- getRunways gives a course whose sign differs between maps. The direction that lies on paved
+-- surface is the runway axis.
+local function runwayAxis(cx, cy, course, length)
+  local best, bestHits
+  for _, h in ipairs({ -course, course }) do
+    local ux, uy = math.cos(h), math.sin(h)
+    local hits = 0
+    for _, f in ipairs({ -0.4, -0.25, 0.25, 0.4 }) do
+      if dcs.isPaved({ x = cx + ux * length * f, y = cy + uy * length * f }) then hits = hits + 1 end
+    end
+    if not bestHits or hits > bestHits then best, bestHits = { ux, uy }, hits end
+  end
+  return best
+end
+
+-- Every airdrome within reach of a point: its center, coalition, runways as rectangles, and parking spots.
+function dcs.airfieldLayout(point, reach)
+  local out = { bases = {}, runways = {}, parking = {} }
+  if not world or not world.getAirbases or not point then return out end
+  local origin = util.toVec2(point)
+  local okList, list = pcall(world.getAirbases)
+  if not okList or type(list) ~= "table" then return out end
+  for _, ab in ipairs(list) do
+    pcall(function()
+      local desc = ab:getDesc()
+      if type(desc) ~= "table" or desc.category ~= 0 then return end
+      local p = ab:getPoint()
+      local center = { x = p.x, y = p.z }
+      if util.distance(center, origin) > reach then return end
+      out.bases[#out.bases + 1] = { name = ab:getName(), point = center, side = SIDES[ab:getCoalition()] or "neutral" }
+      local okR, runways = pcall(function() return ab:getRunways() end)
+      for _, rw in ipairs(okR and type(runways) == "table" and runways or {}) do
+        local pos = rw.position or {}
+        local length = rw.length or rw.Length or 0
+        if type(pos.x) == "number" and type(pos.z) == "number" and type(rw.course) == "number" and length > 0 then
+          local axis = runwayAxis(pos.x, pos.z, rw.course, length)
+          out.runways[#out.runways + 1] = {
+            x = pos.x, y = pos.z, ux = axis[1], uy = axis[2],
+            length = length, width = rw.width or rw.Width or 60, base = ab:getName(),
+          }
+        end
+      end
+      local okP, spots = pcall(function() return ab:getParking() end)
+      for _, spot in ipairs(okP and type(spots) == "table" and spots or {}) do
+        local v = spot.vTerminalPos
+        if v and type(v.x) == "number" and type(v.z) == "number" then out.parking[#out.parking + 1] = { x = v.x, y = v.z } end
+      end
+    end)
+  end
+  return out
+end
+
+-- True when a building, static, or unit is within radius of the point.
+function dcs.objectNear(point, radius)
+  if not world or not world.searchObjects or not Object or not Object.Category then return false end
+  local found = false
+  local volume = { id = world.VolumeType.SPHERE, params = { point = vec3(point), radius = radius } }
+  local cats = { Object.Category.SCENERY, Object.Category.STATIC, Object.Category.UNIT }
+  pcall(world.searchObjects, cats, volume, function()
+    found = true
+    return false
+  end)
+  return found
+end
+
+-- Highest height difference between the point and four spots around it, in meters.
+function dcs.groundRise(point, step)
+  if not land or not land.getHeight or not point then return 0 end
+  local p = util.toVec2(point)
+  local ok, h0 = pcall(land.getHeight, { x = p.x, y = p.y })
+  if not ok then return 0 end
+  local rise = 0
+  for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+    local okH, h = pcall(land.getHeight, { x = p.x + d[1] * step, y = p.y + d[2] * step })
+    if okH and math.abs(h - h0) > rise then rise = math.abs(h - h0) end
+  end
+  return rise
 end
 
 -- FARP pads. DCS returns a pad from world.getAirbases with the helipad category; the static
@@ -582,16 +1397,6 @@ function dcs.padExists(name)
   return okDesc and desc ~= nil
 end
 
-function dcs.nearBase(pos, radius)
-  for _, ab in ipairs(dcs.airbases()) do
-    if ab.coalition ~= "red" and util.distance(ab.point, pos) <= (ab.kind == "airdrome" and radius * 4 or radius) then return true end
-  end
-  for _, farp in pairs(CTD.state.farps) do
-    if util.distance(farp, pos) <= radius then return true end
-  end
-  return false
-end
-
 function dcs.lineOfSight(a, b)
   local p = a.z and a or vec3(a, land.getHeight(util.toVec2(a)) + 2)
   local q = b.z and b or vec3(b, land.getHeight(util.toVec2(b)) + 2)
@@ -610,6 +1415,16 @@ function dcs.mgrsGrid(point)
   local converted, mgrs = pcall(coord.LLtoMGRS, lat, lon)
   if not converted then return nil end
   return util.mgrsSquare(mgrs)
+end
+
+-- 37S BV 12345 67890, the 1 m grid.
+function dcs.mgrsFull(point)
+  if not coord or not coord.LOtoLL or not coord.LLtoMGRS or not point then return nil end
+  local ok, lat, lon = pcall(coord.LOtoLL, vec3(point, 0))
+  if not ok or not lat then return nil end
+  local converted, m = pcall(coord.LLtoMGRS, lat, lon)
+  if not converted or type(m) ~= "table" then return nil end
+  return util.mgrsText(m)
 end
 
 function dcs.marks()
@@ -682,6 +1497,30 @@ function dcs.drawCircle(id, side, point, radius, lineColor, fillColor, text, lin
   dcs.drawIds[id] = ids
 end
 
+-- Intel ring: a dotted circle with black text and no box. circleToAll lineType 3 is dotted.
+function dcs.drawIntelRing(id, side, point, radius, text)
+  dcs.removeDrawing(id)
+  local sideId = SIDE_IDS[side] or -1
+  local circleId, textId = dcs.nextDrawId, dcs.nextDrawId + 1
+  dcs.nextDrawId = dcs.nextDrawId + 2
+  trigger.action.circleToAll(sideId, circleId, vec3(point), radius, { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 3, true, "")
+  trigger.action.textToAll(sideId, textId, vec3(point), { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 14, true, text)
+  dcs.drawIds[id] = { circleId, textId }
+end
+
+-- Exact intel: a small black square on the object, with the grid in black beside it.
+function dcs.drawIntelSquare(id, side, point, half, text)
+  dcs.removeDrawing(id)
+  local sideId = SIDE_IDS[side] or -1
+  local p = util.toVec2(point)
+  local rectId, textId = dcs.nextDrawId, dcs.nextDrawId + 1
+  dcs.nextDrawId = dcs.nextDrawId + 2
+  trigger.action.rectToAll(sideId, rectId, vec3({ x = p.x - half, y = p.y - half }), vec3({ x = p.x + half, y = p.y + half }),
+    { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 1, true, "")
+  trigger.action.textToAll(sideId, textId, vec3({ x = p.x, y = p.y + half * 1.5 }), { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 12, true, text)
+  dcs.drawIds[id] = { rectId, textId }
+end
+
 -- Closed or open chain. Hoggit DCS_func_lineToAll: one mark per segment, lineType 2 dashed.
 function dcs.drawPolyline(id, side, points, color, closed)
   dcs.removeDrawing(id)
@@ -722,18 +1561,34 @@ function dcs.drawRect(id, side, corner, opposite, lineColor, fillColor, text)
   dcs.drawIds[id] = ids
 end
 
-function dcs.message(side, text, duration)
+function dcs.message(side, text, duration, clear)
+  duration = duration or 10
   if side == "all" then
-    trigger.action.outText(text, duration or 10)
+    if clear then
+      local ok = pcall(trigger.action.outText, text, duration, true)
+      if ok then return end
+    end
+    trigger.action.outText(text, duration)
   else
-    trigger.action.outTextForCoalition(SIDE_IDS[side], text, duration or 10)
+    trigger.action.outTextForCoalition(SIDE_IDS[side], text, duration)
   end
 end
 
-function dcs.messageToUnit(unitName, text, duration)
+function dcs.inWater(point)
+  if not land or not land.getSurfaceType or not land.SurfaceType or not point then return false end
+  local p = util.toVec2(point)
+  local ok, kind = pcall(land.getSurfaceType, { x = p.x, y = p.y })
+  if not ok or type(kind) ~= "number" then return false end
+  return kind == land.SurfaceType.WATER or kind == land.SurfaceType.SHALLOW_WATER
+end
+
+function dcs.messageToUnit(unitName, text, duration, clearView)
   local u = Unit.getByName(unitName)
   if u and u:isExist() then
-    trigger.action.outTextForUnit(u:getID(), text, duration or 10)
+    -- clearView replaces the previous line. The Fat Cow countdown uses that so the minutes do not stack.
+    -- outTextForUnit draws in the top-right message area.
+    -- https://wiki.hoggitworld.com/view/DCS_func_outTextForUnit
+    trigger.action.outTextForUnit(u:getID(), text, duration or 10, clearView == true)
   end
 end
 
@@ -816,11 +1671,11 @@ function dcs.snapshotGround()
   end
   for _, sideId in ipairs({ 0, 1, 2 }) do
     for _, g in ipairs(coalition.getGroups(sideId, Group.Category.GROUND) or {}) do
-      pushGroup(g, "vehicle")
+      pcall(pushGroup, g, "vehicle")
     end
     if Group.Category.SHIP then
       for _, g in ipairs(coalition.getGroups(sideId, Group.Category.SHIP) or {}) do
-        pushGroup(g, "ship")
+        pcall(pushGroup, g, "ship")
       end
     end
     for _, s in ipairs(coalition.getStaticObjects(sideId) or {}) do
@@ -905,13 +1760,26 @@ function dcs.spawnSnapshot(obj)
     }
   end
   if #units == 0 then return false end
+  local x, y = obj.x or units[1].x, obj.y or units[1].y
+  local dest = obj.route
+  local points
+  if type(dest) == "table" and dest.x and dest.y and not dest.hold then
+    local action = dest.onRoad and "On Road" or "Off Road"
+    local speed = routeSpeed(dest.speed or (dest.onRoad and 80 or 20))
+    points = {
+      { x = x, y = y, type = action, action = action, speed = speed, speed_locked = false },
+      { x = dest.x, y = dest.y, type = action, action = action, speed = speed, speed_locked = false },
+    }
+  else
+    points = { { x = x, y = y, type = "Off Road", action = "Off Road", speed = 0 } }
+  end
   local groupData = {
     visible = true,
     task = "Ground Nothing",
     name = obj.name,
-    x = obj.x or units[1].x,
-    y = obj.y or units[1].y,
-    route = { points = { { x = obj.x or units[1].x, y = obj.y or units[1].y, type = "Off Road", action = "Off Road", speed = 0 } } },
+    x = x,
+    y = y,
+    route = { points = points },
     units = units,
   }
   local category = obj.kind == "ship" and Group.Category.SHIP or Group.Category.GROUND
@@ -947,7 +1815,143 @@ function dcs.spawnVehicle(name, typeName, point, headingDeg)
   return coalition.addGroup(country.id.USA, Group.Category.GROUND, groupData)
 end
 
+-- The logistics tent sits on the zone center. A FARP tent sits 70 m off its pad, so this is separate.
+function dcs.spawnFarpTent(name, point)
+  if type(name) ~= "string" or name == "" or dcs.objectExists(name) then return false end
+  local spot = COORDINATE:NewFromVec2(util.toVec2(point))
+  local obj = SPAWNSTATIC:NewFromType("FARP Tent", "Fortifications", country.id.USA)
+  obj:InitShape("PalatkaB")
+  obj:SpawnFromCoordinate(spot, 90, name)
+  return true
+end
+
+-- `point` is the building aircraft. The tent, fuel, ammo, and windsock are placed from that point.
+-- The invisible pad is 10 m to the right so its F10 icon is not under the player. Rearm reaches about 100 m.
+-- Type and shape: ENUMS.FARPObjectTypeNamesAndShape[INVISIBLE] is "Invisible FARP" / "invisiblefarp".
+-- InitFARP registers the ATC frequency the rearm radio calls. Dynamic spawn stays off.
+-- A script-spawned FARP warehouse starts empty. This pad is not given the normal FARP shelf.
+function dcs.spawnFatcow(name, point, headingDeg, freq)
+  if type(name) ~= "string" or name == "" or not SPAWNSTATIC or not COORDINATE then return nil end
+  local vec = util.toVec2(point)
+  local heading = headingDeg or 0
+  local ahead = (CTD.config.kits and CTD.config.kits.uhRepair and CTD.config.kits.uhRepair.ahead) or 25
+  local padSide = (CTD.config.kits and CTD.config.kits.uhRepair and CTD.config.kits.uhRepair.padSide) or 10
+  local padVec = util.offset(vec, math.rad(heading + 90), padSide)
+  local pad = COORDINATE:NewFromVec2(padVec)
+  local helipad = SPAWNSTATIC:NewFromType("Invisible FARP", "Heliports", country.id.USA)
+  helipad:InitShape("invisiblefarp")
+  if CALLSIGN and CALLSIGN.FARP and radio and radio.modulation then
+    helipad:InitFARP(CALLSIGN.FARP.Berlin, freq or 132.5, radio.modulation.AM, false, false)
+  end
+  -- MOOSE registers the new pad by walking every airbase. A leftover FARP makes getID() throw
+  -- "Airbase doesn't exist" from inside this spawn. The pad is already in the world by then.
+  -- Catch that and still place the tent, fuel, ammo, and windsock.
+  local okPad, errPad = pcall(function() helipad:SpawnFromCoordinate(pad, heading, name) end)
+  if not okPad then util.log("Fat Cow pad %s spawn reported: %s", name, tostring(errPad)) end
+  local pieces = { name }
+  local services = {
+    { label = "Tent", typeName = "FARP Tent", shape = "PalatkaB", category = "Fortifications", dist = ahead + 5, bearing = 0, face = 90 },
+    { label = "Fuel", typeName = "FARP Fuel Depot", shape = "GSM Rus", category = "Fortifications", dist = ahead + 11, bearing = 35, face = 180 },
+    { label = "Ammo", typeName = "FARP Ammo Dump Coating", shape = "SetkaKP", category = "Fortifications", dist = ahead + 11, bearing = -35, face = 180 },
+    { label = "Windsock", typeName = "Windsock", shape = "H-Windsock_RW", category = "Fortifications", dist = 40, bearing = 180, face = 0 },
+  }
+  for _, piece in ipairs(services) do
+    local spot = util.offset(vec, math.rad(heading + piece.bearing), piece.dist)
+    local objectName = name .. " " .. piece.label
+    pieces[#pieces + 1] = objectName
+    if not dcs.objectExists(objectName) then
+      dcs.spawnFatcowPiece(objectName, piece, spot, heading)
+    end
+  end
+  local function clear()
+    if dcs.emptyFatcow then dcs.emptyFatcow(name) end
+  end
+  clear()
+  -- The airbase sometimes appears a moment after the pad is created.
+  if CTD.after then CTD.after(2, clear) end
+  return pieces
+end
+
+-- SPAWNSTATIC registers the piece with MOOSE. coalition.addStaticObject is the fallback when that
+-- spawn does not leave an object, which is what happened on a later Fat Cow in flight.
+function dcs.spawnFatcowPiece(objectName, piece, spot, headingDeg)
+  local face = (headingDeg or 0) + (piece.face or 0)
+  if SPAWNSTATIC and COORDINATE and country and country.id then
+    local ok, err = pcall(function()
+      local obj = SPAWNSTATIC:NewFromType(piece.typeName, piece.category, country.id.USA)
+      if piece.shape then obj:InitShape(piece.shape) end
+      obj:SpawnFromCoordinate(COORDINATE:NewFromVec2(spot), face, objectName)
+    end)
+    if ok and dcs.objectExists(objectName) then return true end
+    if not ok then util.log("Fat Cow piece %s failed: %s", objectName, tostring(err)) end
+  end
+  if not (coalition and coalition.addStaticObject and country and country.id) then return false end
+  local data = {
+    name = objectName,
+    type = piece.typeName,
+    category = piece.category or "Fortifications",
+    shape_name = piece.shape,
+    x = spot.x,
+    y = spot.y,
+    heading = math.rad(face),
+    dead = false,
+  }
+  local ok, result = pcall(coalition.addStaticObject, country.id.USA, data)
+  if ok and (result or dcs.objectExists(objectName)) then return true end
+  util.log("Fat Cow piece %s was not created: %s", objectName, tostring(result))
+  return false
+end
+
+-- Jet fuel, gasoline, MW50, and diesel, plus any weapons already delivered.
+function dcs.emptyFatcow(name)
+  local wh = dcs.farpWarehouse(name)
+  if not wh then return false end
+  if wh.setLiquidAmount then
+    for liquid = 0, 3 do
+      pcall(function() wh:setLiquidAmount(liquid, 0) end)
+    end
+  end
+  if wh.getInventory and wh.setItem then
+    local ok, inv = pcall(function() return wh:getInventory() end)
+    if ok and type(inv) == "table" then
+      local function zero(item)
+        if type(item) == "string" then pcall(function() wh:setItem(item, 0) end) end
+      end
+      for item, amount in pairs(inv.weapon or inv.weapons or {}) do
+        zero(item)
+        if type(amount) == "table" then
+          for nested in pairs(amount) do zero(nested) end
+        end
+      end
+    end
+  end
+  return true
+end
+
+-- DCS does not remove a FARP from the F10 map. StaticObject:destroy() leaves the icon, then
+-- getDesc() is nil and getID() throws "Airbase doesn't exist".
+-- https://forum.dcs.world/topic/376502-farps-cannot-be-destroyed-by-any-means-neither-explosionany-bombs-nor-scriptsobjectdestroy/
+-- Do not set the coalition to neutral. That is what turned the leftover icon white on the last flight.
+-- Empty the warehouse so the leftover icon cannot rearm, then try the destroy calls anyway.
+function dcs.destroyFatcowPad(name)
+  dcs.emptyFatcow(name)
+  if Airbase and Airbase.getByName then
+    local ok, ab = pcall(Airbase.getByName, name)
+    if ok and ab and ab.destroy then pcall(function() ab:destroy() end) end
+  end
+  if Object and Object.destroy then
+    local okS, static = pcall(StaticObject.getByName, name)
+    if okS and static then pcall(Object.destroy, static) end
+  end
+  dcs.destroyNamed(name)
+  dcs.destroyStatic(name)
+  local still = dcs.objectExists(name)
+  if still then util.log("Fat Cow pad %s is still on the map. DCS did not remove the FARP. Its warehouse is empty.", name) end
+  return not still
+end
+
 function dcs.spawnFarp(farp)
+  if farp.lc then return end
   local pad = COORDINATE:NewFromVec2(util.toVec2(farp))
   -- A pad restored from the editor copy is already there. Fill its warehouse instead of building a second one.
   if not dcs.objectExists(farp.name) then

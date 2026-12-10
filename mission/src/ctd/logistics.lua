@@ -173,7 +173,7 @@ function logistics.editorPads()
   if not CTD.dcs.staticObjects then return pads end
   for _, static in ipairs(CTD.dcs.staticObjects()) do
     local kind = static.typeName or ""
-    if (kind == "FARP" or kind == "Invisible FARP" or kind == "SINGLE_HELIPAD") and static.side ~= "red" then
+    if (kind == "FARP" or kind == "Invisible FARP" or kind == "SINGLE_HELIPAD") and static.side ~= "red" and not logistics.isFatCow(static.name) then
       table.insert(pads, static)
     end
   end
@@ -181,7 +181,23 @@ function logistics.editorPads()
   return pads
 end
 
+-- The UH Repair kit is a FARP Tent parked with the other templates. It is not a FARP.
+-- A built copy has a # in the name and is left alone.
+-- A deployed Fat Cow is a temporary repair point. It is not a FARP and it does not get a load zone.
+function logistics.isFatCow(name)
+  return type(name) == "string" and string.find(string.lower(name), "fat cow", 1, true) ~= nil
+end
+
+function logistics.isRepairKit(name)
+  local kit = CTD.config.kits and CTD.config.kits.uhRepair
+  local template = kit and kit.template
+  if type(name) ~= "string" or type(template) ~= "string" or template == "" then return false end
+  if string.find(name, "#", 1, true) then return false end
+  return name == template or name:sub(1, #template + 1) == template .. "-"
+end
+
 function logistics.isTent(static)
+  if logistics.isRepairKit(static.name) or logistics.isFatCow(static.name) then return false end
   local name = string.lower(static.name or "")
   local kind = string.lower((static.typeName or "") .. " " .. (static.display or ""))
   if string.find(kind, "tent04", 1, true) or string.find(kind, "m92", 1, true) then return false end
@@ -189,6 +205,27 @@ function logistics.isTent(static)
   if string.find(kind, "farp tent", 1, true) or string.find(kind, "palatka", 1, true) then return true end
   if string.sub(name, -5) == " tent" then return true end
   return false
+end
+
+function logistics.lcTentName(farp)
+  return (farp.name or "LC") .. " Tent"
+end
+
+-- A logistics center is a zone, not a pad. The tent has to be on the zone center.
+function logistics.ensureCenterTent(farp)
+  if not farp or not farp.lc or farp.editor or not farp.x or not farp.y then return false end
+  if logistics.nearestTent(farp, 40) then return false end
+  if not CTD.dcs.spawnFarpTent then return false end
+  return CTD.dcs.spawnFarpTent(logistics.lcTentName(farp), farp) and true or false
+end
+
+function logistics.ensureLcTents()
+  local spawned = {}
+  for _, farp in pairs(CTD.state.farps or {}) do
+    if logistics.ensureCenterTent(farp) then spawned[#spawned + 1] = farp.name end
+  end
+  table.sort(spawned)
+  return spawned
 end
 
 function logistics.nearestTent(point, radius)
@@ -223,6 +260,44 @@ local function registerEditorSite(name, point, index)
   })
 end
 
+-- A CTD_REDFARP site is the Mi-26 base. Its tent is red and is never a blue FARP with a bank name and crates.
+function logistics.isRedFarpPiece(static)
+  if type(static) ~= "table" then return false end
+  if static.side == "red" then return true end
+  local name = static.name or ""
+  return name:sub(1, #"Red FARP ") == "Red FARP "
+end
+
+local function nearRedFarpZone(point)
+  local prefix = CTD.config.prefixes and CTD.config.prefixes.redFarp
+  if not prefix or not point or not CTD.dcs.zonesWithPrefix then return false end
+  for _, zone in ipairs(CTD.dcs.zonesWithPrefix(prefix)) do
+    if util.distance(zone.point, point) <= math.max(200, zone.radius or 0) then return true end
+  end
+  return false
+end
+
+-- A red FARP tent was once registered as a blue FARP (FARP LONGBOW and FARP DAGGER, 2026-12-07).
+-- That record, its crate label, and the "<tent> Humvee" it spawned are removed.
+function logistics.dropRedFarps()
+  local removed = {}
+  for name, farp in pairs(CTD.state.farps) do
+    if type(farp) == "table" and not farp.lc
+      and (name:sub(1, #"Red FARP ") == "Red FARP " or (farp.editor and nearRedFarpZone(farp))) then
+      removed[#removed + 1] = name
+    end
+  end
+  table.sort(removed)
+  for _, name in ipairs(removed) do
+    CTD.state.farps[name] = nil
+    if CTD.state.padStock then CTD.state.padStock[name] = nil end
+    if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(name .. " Humvee") end
+    if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("farp-stock-" .. name) end
+    util.log("%s is a red FARP piece, not a blue FARP", name)
+  end
+  return removed
+end
+
 -- A pad or tent with no CTD_FARP_ zone still holds crate stock. It is already in the mission, so it is not rebuilt.
 function logistics.discoverEditorPads()
   local removed = logistics.removedPieces or {}
@@ -234,7 +309,9 @@ function logistics.discoverEditorPads()
   if not CTD.dcs.staticObjects then return end
   local tents = {}
   for _, static in ipairs(CTD.dcs.staticObjects()) do
-    if logistics.isTent(static) and not removed[static.name or ""] then tents[#tents + 1] = static end
+    if logistics.isTent(static) and not removed[static.name or ""] and not logistics.isRedFarpPiece(static) then
+      tents[#tents + 1] = static
+    end
   end
   table.sort(tents, function(a, b) return (a.name or "") < (b.name or "") end)
   for _, tent in ipairs(tents) do
@@ -313,6 +390,7 @@ end
 
 function logistics.isServiceHumvee(unit)
   local name = unit.name or ""
+  if logistics.isFatCow(name) then return false end
   if string.find(name, "CTD_TPL_", 1, true) or string.find(name, "#", 1, true) then return false end
   local kind = unit.typeName or ""
   if kind == "Hummer" or kind == "M1025 HMMWV" then return true end
@@ -555,10 +633,15 @@ function logistics.buildFarp(point, builtBy)
   })
   CTD.dcs.drawCircle("pending-" .. name, "blue", farp, 600, { 0, 0.7, 1, 1 }, { 0, 0.7, 1, 0.15 }, name .. " (next restart)")
   CTD.dcs.smoke(farp, CTD.config.markers.smokeColors.green)
+  local note
+  if kind == "lc" then
+    logistics.ensureCenterTent(farp)
+    note = "%s marked %s. The logistics tent is at the center of the zone. Crates there are unlimited. It is not a FARP pad."
+  else
+    note = "%s marked %s and saved it. It is written into the next campaign file as a real FARP: pad, tent, Humvee, fuel depot, and ammo dump. It is up after the next restart."
+  end
   if CTD.persistence and CTD.persistence.save then CTD.persistence.save() end
-  CTD.dcs.message("blue", string.format(
-    "%s marked %s and saved it. It is written into the next campaign file as a real FARP: pad, tent, Humvee, fuel depot, and ammo dump. It is up after the next restart.",
-    builtBy or "A pilot", name), 30)
+  CTD.dcs.message("blue", string.format(note, builtBy or "A pilot", name), 30)
   CTD.dcs.notify("farp_marked", { farp = name, kind = kind })
   return farp
 end
@@ -757,6 +840,7 @@ end
 
 -- In a save copy every built FARP is already a pad in the file. One that is missing was deleted in the editor.
 -- A marked FARP with no pad still spawns, so a crash before the next export does not lose it.
+-- A logistics center has no pad. Its tent is the object in the file (LC Akrotiri Tent, 2026-12-07).
 function logistics.dropDeletedFarps()
   if not (CTD.world and CTD.world.hostingSaveCopy) or not CTD.dcs.objectExists then return {} end
   local removed = {}
@@ -766,9 +850,10 @@ function logistics.dropDeletedFarps()
   end
   for name, farp in pairs(CTD.state.farps) do
     if farp.built and not farp.pending and not farp.editor then
-      if not CTD.dcs.objectExists(name) then
+      local tent = farp.lc and logistics.lcTentName(farp) or nil
+      if not CTD.dcs.objectExists(name) and not (tent and CTD.dcs.objectExists(tent)) then
         removed[#removed + 1] = name
-      elseif where[name] and where[name].x and where[name].y then
+      elseif not farp.lc and where[name] and where[name].x and where[name].y then
         -- A pad moved in the editor takes its load zone and map label with it.
         farp.x, farp.y = where[name].x, where[name].y
       end
@@ -831,14 +916,18 @@ function logistics.spawnBuilt()
     return
   end
   for _, farp in ipairs(marked) do
-    local ok, err = pcall(CTD.dcs.spawnFarp, farp)
+    if farp.lc then logistics.ensureCenterTent(farp) end
+    local ok, err = true, nil
+    if not farp.lc then ok, err = pcall(CTD.dcs.spawnFarp, farp) end
     if ok then
       logistics.sessionSpawned[farp.name] = true
       farp.pending = false
       farp.built = true
       CTD.dcs.removeDrawing("pending-" .. farp.name)
       local stock = logistics.hasWarehouseStock(farp) and "Fuel and ammo restored from the save." or "No fuel or ammo yet."
-      CTD.dcs.message("blue", farp.name .. " is up. Dynamic spawn. " .. stock, 25)
+      local text = farp.lc and (farp.name .. " is a logistics center. The tent is at the zone center. Crates are unlimited.")
+        or (farp.name .. " is up. Dynamic spawn. " .. stock)
+      CTD.dcs.message("blue", text, 25)
     else
       util.log("spawn %s failed: %s", farp.name, tostring(err))
       CTD.dcs.message("blue", string.format("%s is in the save but did not spawn: %s", farp.name, tostring(err)), 30)
@@ -963,6 +1052,26 @@ function logistics.limitedPads()
   end
   table.sort(names)
   return names
+end
+
+
+-- A named credit lands once. Spending it is kept. Raising its id in config grants that FARP again.
+function logistics.applyCredits()
+  CTD.state.farpCredits = CTD.state.farpCredits or {}
+  for name, credit in pairs(fcfg().credits or {}) do
+    if type(credit) == "table" and CTD.state.farpCredits[name] ~= credit.id then
+      local farp = CTD.state.farps and CTD.state.farps[name]
+      if farp and not farp.lc then
+        local room = (fcfg().maxCrates or 80) - (farp.crates or 0)
+        local crates = math.max(0, math.min(room, math.floor(credit.crates or 0)))
+        farp.crates = (farp.crates or 0) + crates
+        local stock = logistics.ensurePadStock(name)
+        stock.fuelKg = math.min(999999, (stock.fuelKg or 0) + math.max(0, credit.fuelKg or 0))
+        CTD.state.farpCredits[name] = credit.id
+        util.log("%s credited %d kg of fuel and %d crates", name, credit.fuelKg or 0, crates)
+      end
+    end
+  end
 end
 
 function logistics.syncPads()
@@ -1832,10 +1941,114 @@ function logistics.retireOrphanPads()
   return retired
 end
 
+-- Take the parked repair-kit tent off the map and out of the next campaign file.
+-- The Fat Cow build uses a copied vehicle template, not this static.
+function logistics.hideRepairKit()
+  local names = {}
+  local kit = CTD.config.kits and CTD.config.kits.uhRepair
+  if kit and type(kit.template) == "string" and kit.template ~= "" then
+    names[kit.template] = true
+    names[kit.template .. "-1"] = true
+  end
+  for name in pairs(CTD.state.farps or {}) do
+    if logistics.isRepairKit(name) then names[name] = true end
+  end
+  for _, static in ipairs(CTD.dcs.staticObjects and CTD.dcs.staticObjects() or {}) do
+    if logistics.isRepairKit(static.name) then names[static.name] = true end
+  end
+  local saved = CTD.state.world
+  for name in pairs(names) do
+    if CTD.state.farps then CTD.state.farps[name] = nil end
+    if CTD.state.padStock then CTD.state.padStock[name] = nil end
+    if saved and saved.objects then
+      local kept = {}
+      for _, obj in ipairs(saved.objects) do
+        if obj.name ~= name then kept[#kept + 1] = obj end
+      end
+      saved.objects = kept
+    end
+    if saved and saved.baseline then saved.baseline[name] = nil end
+    if saved then
+      saved.seen = saved.seen or {}
+      saved.seen[name] = true
+    end
+    if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("farp-stock-" .. name) end
+    if CTD.dcs.destroyNamed then CTD.dcs.destroyNamed(name) end
+    if CTD.dcs.destroyStatic then CTD.dcs.destroyStatic(name) end
+  end
+end
+
+-- A Fat Cow adopted on an earlier launch has a crate label, a load zone, and a service Humvee
+-- named "<tent> Humvee" (the M1025). Remove the record and every live piece.
+function logistics.dropFatCowSites()
+  local names = {}
+  local function add(name)
+    if logistics.isFatCow(name) then names[name] = true end
+  end
+  for name, farp in pairs(CTD.state.farps or {}) do
+    if logistics.isFatCow(name) or (type(farp) == "table" and logistics.isFatCow(farp.label)) then
+      add(name)
+      add(name .. " Humvee")
+      CTD.state.farps[name] = nil
+      if CTD.state.padStock then CTD.state.padStock[name] = nil end
+    end
+  end
+  if CTD.dcs.staticObjects then
+    for _, static in ipairs(CTD.dcs.staticObjects()) do add(static.name) end
+  end
+  if CTD.dcs.snapshotGround then
+    for _, obj in ipairs(CTD.dcs.snapshotGround() or {}) do
+      add(obj.name)
+      for _, unit in ipairs(obj.units or {}) do add(unit.name) end
+    end
+  end
+  local saved = CTD.state.world
+  if saved and type(saved.objects) == "table" then
+    local kept = {}
+    for _, obj in ipairs(saved.objects) do
+      local fat = logistics.isFatCow(obj.name)
+      for _, unit in ipairs(obj.units or {}) do
+        if logistics.isFatCow(unit.name) then
+          fat = true
+          add(unit.name)
+        end
+      end
+      if fat then add(obj.name) else kept[#kept + 1] = obj end
+    end
+    saved.objects = kept
+  end
+  local dropped = {}
+  for name in pairs(names) do
+    dropped[#dropped + 1] = name
+    if CTD.dcs.destroyNamed then CTD.dcs.destroyNamed(name) end
+    if CTD.dcs.destroyUnit then CTD.dcs.destroyUnit(name) end
+    if CTD.dcs.destroyStatic then CTD.dcs.destroyStatic(name) end
+    if CTD.dcs.removeDrawing then
+      CTD.dcs.removeDrawing("farp-stock-" .. name)
+      CTD.dcs.removeDrawing("pending-" .. name)
+    end
+    if CTD.state.padStock then CTD.state.padStock[name] = nil end
+    if saved then
+      saved.seen = saved.seen or {}
+      saved.seen[name] = true
+      if saved.baseline then saved.baseline[name] = nil end
+    end
+  end
+  table.sort(dropped)
+  if #dropped > 0 and CTD.persistence and CTD.persistence.save then CTD.persistence.save() end
+  return dropped
+end
+
 function logistics.start()
+  logistics.hideRepairKit()
+  if CTD.ctld and CTD.ctld.removeSavedWarehouseCargo then CTD.ctld.removeSavedWarehouseCargo() end
+  logistics.dropFatCowSites()
   logistics.discoverPlaced()
+  -- Before the tents are put back, so a tent deleted in the editor still retires its logistics center.
   logistics.dropDeletedFarps()
+  logistics.ensureLcTents()
   logistics.dropStackedFarps()
+  logistics.dropRedFarps()
   logistics.discoverEditorPads()
   logistics.dropGhostEditorFarps()
   logistics.dropOrphanHumvees()
@@ -1849,11 +2062,13 @@ function logistics.start()
   logistics.equipEditorFarps()
   logistics.trimHumvees()
   logistics.clearPads()
+  logistics.applyCredits()
   logistics.syncPads()
   if CTD.after then
     local function catchLatePads()
       logistics.dropBarePads()
       logistics.discoverEditorPads()
+      logistics.ensureLcTents()
       logistics.equipEditorFarps()
       logistics.trimHumvees()
       logistics.clearPads()

@@ -4,28 +4,27 @@ local function birth(name, typeName, unit)
 end
 
 T.test("attack helicopters lose lives, utility helicopters do not", function()
-  local w = T.fresh()
+  T.fresh()
   CTD.lives.start()
+  CTD.csar = {}
   birth("Viper", "AH-64D_BLK_II")
   CTD.events.dispatch({ id = "crash", initiatorName = "Viper-unit" })
-  w.advance(2)
   T.eq(CTD.lives.remaining("Viper"), 2)
   CTD.events.dispatch({ id = "pilotDead", initiatorName = "Viper-unit" })
-  w.advance(2)
   T.eq(CTD.lives.remaining("Viper"), 2, "one sortie costs at most one life")
 
   birth("Viper", "UH-1H", "Huey-1")
   CTD.events.dispatch({ id = "crash", initiatorName = "Huey-1" })
-  w.advance(2)
   T.eq(CTD.lives.remaining("Viper"), 2)
 end)
 
-T.test("out of lives: aircraft is removed and the player is told when lives return", function()
+T.test("out of lives: aircraft is removed and the player is told lives return at restart", function()
   local w = T.fresh()
   CTD.lives.start()
   for _ = 1, 3 do CTD.lives.lose("Ghost", "test") end
   birth("Ghost", "Ka-50")
   T.ok(w.anyMessage("no lives left"))
+  T.ok(w.anyMessage("next mission restart"))
   w.advance(11)
   T.eq(w.destroyedUnits[1], "Ghost-unit")
 end)
@@ -46,50 +45,48 @@ T.test("rescue restores a life", function()
   T.eq(CTD.lives.remaining("Ghost"), 2)
 end)
 
-T.test("leaving the aircraft away from a base costs a life and creates a CSAR", function()
+T.test("releasing the slot or disconnecting costs no life, even in the air", function()
   local w = T.fresh()
   CTD.lives.start()
-  local stranded = {}
-  CTD.csar = { spawnStranded = function(pos, player) table.insert(stranded, player) end }
-  CTD.logistics.register("CTD_FARP_ALPHA", { x = 0, y = 0 })
-
-  birth("Viper", "AH-64D_BLK_II")
-  CTD.events.dispatch({ id = "playerLeave", initiatorName = "Viper-unit", pos = { x = 100, y = 0, z = 100 }, onGround = true })
-  T.eq(CTD.lives.remaining("Viper"), 3, "landed at FARP: no penalty")
-
+  CTD.csar = {}
   birth("Viper", "AH-64D_BLK_II")
   CTD.events.dispatch({ id = "playerLeave", initiatorName = "Viper-unit", pos = { x = 50000, y = 0, z = 0 }, onGround = false })
-  T.eq(CTD.lives.remaining("Viper"), 2)
-  T.eq(stranded[1], "Viper")
-end)
-
-T.test("reslot and disconnect do not cost a life or leave a CSAR", function()
-  local w = T.fresh()
-  CTD.lives.start()
-  local stranded = {}
-  CTD.csar = { spawnStranded = function(pos, player) table.insert(stranded, player) end, dropRecent = function() return 0 end }
-
-  birth("Viper", "AH-64D_BLK_II")
-  CTD.lives.excuse("Viper", "reslot")
-  CTD.events.dispatch({ id = "playerLeave", initiatorName = "Viper-unit", pos = { x = 50000, y = 0, z = 0 }, onGround = false })
-  T.eq(CTD.lives.remaining("Viper"), 3, "reslot")
-  T.eq(#stranded, 0, "reslot leaves no pilot")
+  CTD.events.dispatch({ id = "pilotDead", initiatorName = "Viper-unit", pos = { x = 50000, y = 0, z = 0 } })
+  T.eq(CTD.lives.remaining("Viper"), 3, "reslot in the air")
+  w.advance(30)
+  CTD.events.dispatch({ id = "crash", initiatorName = "Viper-unit" })
+  T.eq(CTD.lives.remaining("Viper"), 3, "the empty aircraft hitting the ground later")
 
   birth("Viper", "AH-64D_BLK_II", "Viper-2")
-  CTD.events.dispatch({ id = "crash", initiatorName = "Viper-2" })
-  CTD.lives.excuse("Viper", "disconnect")
-  w.advance(2)
-  T.eq(CTD.lives.remaining("Viper"), 3, "disconnect after the crash event")
+  CTD.events.dispatch({ id = "pilotDead", initiatorName = "Viper-2", pos = { x = 50000, y = 0, z = 0 } })
+  T.eq(CTD.lives.remaining("Viper"), 2, "a real death after the window still counts")
 end)
 
-T.test("a crash in the water does not cost a life", function()
-  local w = T.fresh()
+T.test("a death at a blue airfield, a FARP, or over water costs no life", function()
+  T.fresh()
   CTD.lives.start()
-  CTD.csar = { onWater = function() return true end, dropRecent = function() return 0 end }
-  birth("Viper", "AH-64D_BLK_II")
-  CTD.events.dispatch({ id = "crash", initiatorName = "Viper-unit", pos = { x = 1, y = 0, z = 1 } })
-  w.advance(2)
+  local places = { [1] = "airfield", [2] = "farp", [3] = "water" }
+  CTD.csar = {
+    blocked = function(pos) local k = places[pos.x] return (k == "airfield" or k == "farp") and k or nil end,
+    onWater = function(pos) return places[pos.x] == "water" end,
+  }
+  for x = 1, 3 do
+    birth("Viper", "AH-64D_BLK_II", "Viper-" .. x)
+    CTD.events.dispatch({ id = "crash", initiatorName = "Viper-" .. x, pos = { x = x, y = 0, z = 0 } })
+  end
   T.eq(CTD.lives.remaining("Viper"), 3)
+  birth("Viper", "AH-64D_BLK_II", "Viper-4")
+  CTD.events.dispatch({ id = "crash", initiatorName = "Viper-4", pos = { x = 4, y = 0, z = 0 } })
+  T.eq(CTD.lives.remaining("Viper"), 2, "out in the field")
+end)
+
+T.test("every mission restart gives every player full lives", function()
+  T.fresh()
+  CTD.lives.lose("Ghost", "test")
+  CTD.lives.lose("Ghost", "test")
+  T.eq(CTD.lives.remaining("Ghost"), 1)
+  CTD.lives.start()
+  T.eq(CTD.lives.remaining("Ghost"), 3)
 end)
 
 T.test("friendly fire costs a life and fails weapons until landing at a FARP", function()

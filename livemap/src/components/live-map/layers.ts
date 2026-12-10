@@ -1,5 +1,5 @@
 export const LAYERS = [
-  { id: "threats", label: "Spotted REDFOR", hint: "Red blobs fade over 30 minutes" },
+  { id: "threats", label: "Spotted REDFOR", hint: "Shown only while a blue ground unit is still nearby" },
   { id: "redAir", label: "Enemy aircraft", hint: "Havocs, Halos and fighters" },
   { id: "players", label: "Pilots", hint: "Player aircraft" },
   { id: "csar", label: "CSAR", hint: "Downed pilots awaiting rescue" },

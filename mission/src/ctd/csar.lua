@@ -3,8 +3,9 @@ CTD = CTD or {}
 local util = CTD.util
 
 -- MOOSE CSAR setup plus the campaign extras: lives returned on rescue, MASH capacity of 30,
--- MASH -> airfield transport tasks, stranded-crew CSARs, the -extract marker, and a no-spawn
--- block around FARPs and airfields so a crash on a pad does not leave a pilot on it.
+-- MASH -> airfield transport tasks, the -extract marker, and a no-spawn block around FARPs and
+-- airfields so a crash on a pad does not leave a pilot on it. A downed pilot is held in
+-- CTD.state.csarCache, off the map, until an on-duty helicopter lands inside his circle.
 local csar = { instance = nil, manifests = {}, duty = {} }
 CTD.csar = csar
 
@@ -111,9 +112,8 @@ function csar.installHooks(inst)
     local player = event and event.IniPlayerName
     local point = csar.eventPoint(event)
     local where = point and csar.blocked(point)
-    local water = point and csar.onWater(point)
-    local excused = player and CTD.lives and CTD.lives.excusedNow and CTD.lives.excusedNow(player)
-    if csar.isSpawnEvent(event) and csar.eventIsAircraft(event) and (where or water or excused) then
+    local skip = where or (point and csar.onWater(point)) or (player and CTD.lives and CTD.lives.releasedNow(player))
+    if csar.isSpawnEvent(event) and csar.eventIsAircraft(event) and skip then
       if where then
         local who = player or "A pilot"
         local place = where == "airfield" and "an airfield" or "a FARP"
@@ -147,17 +147,22 @@ function csar.installHooks(inst)
     function inst:_AddCsar(coalitionSide, country, point, typeName, unitName, playerName, ...)
       local pos = csar.coordPoint(point)
       if pos and (csar.blocked(pos) or csar.onWater(pos)) then return end
-      if playerName and CTD.lives and CTD.lives.excusedNow and CTD.lives.excusedNow(playerName) then return end
-      local before = {}
-      for _, pilot in pairs(self.downedPilots or {}) do
-        if pilot.name then before[pilot.name] = true end
+      if playerName and CTD.lives and CTD.lives.releasedNow(playerName) then return end
+      if not csar.spawnNow then
+        csar.hold(coalitionSide, country, point, pos, typeName, unitName, playerName, ...)
+        return
       end
-      local result = stockAdd(self, coalitionSide, country, point, typeName, unitName, playerName, ...)
-      local now = CTD.dcs.now()
-      for _, pilot in pairs(self.downedPilots or {}) do
-        if pilot.name and not before[pilot.name] then pilot.rhSpawned = now end
-      end
-      return result
+      return stockAdd(self, coalitionSide, country, point, typeName, unitName, playerName, ...)
+    end
+  end
+  -- Pilots in the MOOSE save were standing on the map at shutdown. They go back into the cache quietly.
+  if inst.onafterLoad then
+    local stockLoad = inst.onafterLoad
+    function inst:onafterLoad(...)
+      csar.loading = true
+      local ok, err = pcall(stockLoad, self, ...)
+      csar.loading = false
+      if not ok then error(err) end
     end
   end
   if inst.SpawnCSARAtZone then
@@ -233,11 +238,11 @@ function csar.installHooks(inst)
   local function sweepPads()
     local n = csar.clearBlocked()
     local wet = csar.clearWater()
-    if n > 0 then
-      CTD.dcs.message("blue", string.format("Removed %d downed pilot%s from FARP pads and airfields.", n, n == 1 and "" or "s"), 15)
-    end
     if wet > 0 then
       CTD.dcs.message("blue", string.format("Removed %d downed pilot%s from the water.", wet, wet == 1 and "" or "s"), 15)
+    end
+    if n > 0 then
+      CTD.dcs.message("blue", string.format("Removed %d downed pilot%s from FARP pads and airfields.", n, n == 1 and "" or "s"), 15)
     end
     CTD.after(30, sweepPads)
   end
@@ -382,10 +387,10 @@ function csar.clearBlocked()
       end
     end
   end
-  return removed
+  return removed + csar.dropCached(function(rec) return csar.blocked(rec) ~= nil end)
 end
 
--- Shallow water and open water. land.SurfaceType is 2 and 3 in the Hoggit getSurfaceType page.
+-- Shallow water and open water. land.SurfaceType is 2 and 3 on the Hoggit getSurfaceType page.
 function csar.onWater(point)
   if type(point) ~= "table" or not land or not land.getSurfaceType then return false end
   local ok, pos = pcall(util.toVec2, point)
@@ -397,61 +402,117 @@ function csar.onWater(point)
   return kind == water or kind == shallow
 end
 
-function csar.dropRecent(player, seconds)
-  local inst = csar.instance
-  if not inst or type(player) ~= "string" then return 0 end
-  seconds = seconds or 30
-  local now = CTD.dcs.now()
+-- A death over water does not count, so a pilot standing in the water is removed.
+function csar.clearWater()
   local removed = 0
-  for _, pilot in pairs(inst.downedPilots or {}) do
-    if pilot.alive ~= false and pilot.rhSpawned and now - pilot.rhSpawned <= seconds and (pilot.player == player or pilot.desc == player) then
-      csar.removeDowned(inst, pilot)
+  local inst = csar.instance
+  if inst then
+    for _, pilot in pairs(inst.downedPilots or {}) do
+      if pilot.alive ~= false then
+        local pos = csar.positionOf(pilot)
+        if pos and csar.onWater(pos) then
+          csar.removeDowned(inst, pilot)
+          removed = removed + 1
+        end
+      end
+    end
+  end
+  return removed + csar.dropCached(function(rec) return csar.onWater(rec) end)
+end
+
+-- Cached pilots ------------------------------------------------------------------
+
+function csar.cache()
+  CTD.state.csarCache = CTD.state.csarCache or {}
+  return CTD.state.csarCache
+end
+
+function csar.dropCached(test)
+  local list = csar.cache()
+  local removed = 0
+  for i = #list, 1, -1 do
+    if test(list[i]) then
+      table.remove(list, i)
       removed = removed + 1
     end
   end
   return removed
 end
 
--- A pilot already in the water is removed, and one recent life for that player is returned.
-function csar.clearWater()
-  local inst = csar.instance
-  local removed = 0
-  local players = {}
-  local seen = {}
-  if inst then
-    for _, pilot in pairs(inst.downedPilots or {}) do
-      if pilot.alive ~= false then
-        local pos = csar.positionOf(pilot)
-        if pos and csar.onWater(pos) then
-          local who = pilot.player
-          if pilot.name then seen[pilot.name] = true end
-          csar.removeDowned(inst, pilot)
-          removed = removed + 1
-          if who then players[who] = true end
+function csar.describe(player, unitName, description, forcedesc)
+  if forcedesc and description then return description end
+  if player and player ~= "" and player ~= "AI MIA" then return "Pilot " .. player end
+  if unitName then return "AI Pilot of " .. unitName end
+  return "Downed pilot"
+end
+
+-- Called instead of the MOOSE spawn. The circle centre is offset so the map shows the area, not the spot.
+function csar.hold(side, country, point, pos, typeName, unitName, player, freq, noMessage, description, forcedesc)
+  if not pos then return end
+  local cfg = CTD.config.csar
+  local radius = cfg.zoneRadius or 300
+  local angle = math.random() * 2 * math.pi
+  local off = math.random() * (cfg.zoneOffset or 0.4) * radius
+  local alt = type(point) == "table" and tonumber(point.y) or 0
+  CTD.state.csarSerial = (CTD.state.csarSerial or 0) + 1
+  local rec = {
+    id = CTD.state.csarSerial, x = pos.x, y = pos.y, alt = alt,
+    center = { x = pos.x + off * math.cos(angle), y = pos.y + off * math.sin(angle) },
+    side = side, country = country, typeName = typeName, unitName = unitName, player = player,
+    freq = freq, description = description, forcedesc = forcedesc and true or nil,
+    desc = csar.describe(player, unitName, description, forcedesc),
+  }
+  table.insert(csar.cache(), rec)
+  if player then csar.trimPlayerPilots(player) end
+  if not noMessage and not csar.loading and csar.instance then
+    csar.instance:_DisplayToAllSAR(string.format("MAYDAY. %s is down. CSAR > Show on map marks the area. Land inside the circle to pick him up.", rec.desc), side, 15)
+  end
+  return rec
+end
+
+-- The pilot appears where he went down and runs to the helicopter that landed in his circle.
+function csar.release(inst, rec, heli)
+  csar.dropCached(function(r) return r == rec end)
+  local coord = COORDINATE:New(rec.x, rec.alt or 0, rec.y)
+  csar.spawnNow = true
+  local ok, group = pcall(inst._AddCsar, inst, rec.side, rec.country, coord, rec.typeName, rec.unitName, rec.player, rec.freq, true, rec.description, rec.forcedesc)
+  csar.spawnNow = false
+  if not ok then
+    CTD.util.log("csar release: %s", tostring(group))
+    return
+  end
+  local name = group and group.GetName and group:GetName()
+  local _, pilot = name and inst:_CheckNameInDownedPilots(name)
+  if pilot then
+    pilot.rhPos = { x = rec.x, y = rec.y }
+    csar.beginRun(inst, heli, pilot, util.distance(heli:GetVec2(), rec))
+  end
+end
+
+function csar.releaseTick(inst)
+  local list = csar.cache()
+  if #list == 0 then return end
+  local radius = CTD.config.csar.zoneRadius or 300
+  csar.toldDuty = csar.toldDuty or {}
+  for _, heli in ipairs(csar.playerHelicopters()) do
+    if csar.onGround(heli.unit) then
+      local hp = heli.unit:GetVec2()
+      for i = #list, 1, -1 do
+        local rec = list[i]
+        if rec and util.distance(hp, rec.center) <= radius then
+          if heli.onDuty then
+            csar.release(inst, rec, heli.unit)
+          else
+            local key = heli.name .. "#" .. tostring(rec.id)
+            if not csar.toldDuty[key] then
+              csar.toldDuty[key] = true
+              CTD.dcs.messageToUnit(heli.name, string.format("%s is close. Report on duty under CSAR to pick him up.", rec.desc), 10)
+            end
+          end
         end
       end
     end
   end
-  if CTD.dcs.groundRoster then
-    for _, obj in ipairs(CTD.dcs.groundRoster()) do
-      if obj.name and not seen[obj.name] and csar.isPilotGroupName(obj.name) and csar.onWater(obj) then
-        seen[obj.name] = true
-        CTD.dcs.destroyGroup(obj.name)
-        removed = removed + 1
-      end
-    end
-  end
-  if CTD.lives and CTD.lives.refundRecent then
-    for who in pairs(players) do CTD.lives.refundRecent(who, 24 * 3600) end
-  end
-  return removed
-end
-
-function csar.spawnStranded(pos, player, typeName)
-  if not csar.instance or csar.blocked(pos) or csar.onWater(pos) then return end
-  if player and CTD.lives and CTD.lives.excusedNow and CTD.lives.excusedNow(player) then return end
-  local zone = ZONE_RADIUS:New("CTD_STRANDED_" .. math.random(1, 1e6), util.toVec2(pos), 30, true)
-  csar.instance:SpawnCSARAtZone(zone, coalition.side.BLUE, player, false, false, player, typeName, true)
 end
 
 function csar.boardSeconds(distance)
@@ -542,6 +603,8 @@ function csar.watch(inst)
   if csar.instance ~= inst then return end
   local ok, err = pcall(csar.syncPilots, inst)
   if not ok then CTD.util.log("csar watch: %s", tostring(err)) end
+  local rok, rerr = pcall(csar.releaseTick, inst)
+  if not rok then CTD.util.log("csar release: %s", tostring(rerr)) end
   csar.menuTick = (csar.menuTick or 0) + 1
   if csar.menuTick % 2 == 0 then
     local mok, merr = pcall(csar.refreshSignalMenus)
@@ -636,6 +699,9 @@ function csar.list()
       end
     end
   end
+  for _, rec in ipairs(csar.cache()) do
+    table.insert(out, { name = "CSAR " .. tostring(rec.id), description = rec.desc, pos = rec.center, cached = true })
+  end
   return out
 end
 
@@ -669,18 +735,26 @@ end
 
 function csar.trimPlayerPilots(player)
   local inst = csar.instance
-  if not inst then return end
   local mine = {}
-  for _, pilot in pairs(inst.downedPilots or {}) do
+  for _, pilot in pairs(inst and inst.downedPilots or {}) do
     if pilot.alive and pilot.player == player then table.insert(mine, pilot) end
   end
   table.sort(mine, function(a, b) return (a.index or 0) < (b.index or 0) end)
   local keep = CTD.config.csar.keepPerPlayer or 3
-  while #mine > keep do
+  local held = {}
+  for _, rec in ipairs(csar.cache()) do
+    if rec.player == player then table.insert(held, rec) end
+  end
+  -- Held pilots are newer than the ones already standing on the map, so the oldest standing ones go first.
+  while #mine + #held > keep and #mine > 0 do
     local old = table.remove(mine, 1)
     if old.group and old.group.Destroy then old.group:Destroy(false) end
     old.alive = false
     inst:_RemoveNameFromDownedPilots(old.name, true)
+  end
+  while #held > keep do
+    local old = table.remove(held, 1)
+    csar.dropCached(function(r) return r == old end)
   end
 end
 
@@ -804,7 +878,8 @@ function csar.reportActive(unitName)
   table.sort(pilots, function(a, b) return util.distance(pos, a.pos) < util.distance(pos, b.pos) end)
   local lines = { "Active CSAR:" }
   for _, p in ipairs(pilots) do
-    table.insert(lines, string.format("%s - %.1f km", p.description, util.distance(pos, p.pos) / 1000))
+    local area = p.cached and " (area)" or ""
+    table.insert(lines, string.format("%s - %.1f km%s", p.description, util.distance(pos, p.pos) / 1000, area))
   end
   CTD.dcs.messageToUnit(unitName, table.concat(lines, "\n"), 20)
 end
@@ -877,12 +952,15 @@ function csar.disembark(group)
   local heading = unit:GetHeading() or 0
   local waiting = {}
   for _, rec in pairs(onboard) do table.insert(waiting, rec) end
+  -- They step out beside the helicopter, so they are not held off the map.
+  csar.spawnNow = true
   for i, rec in ipairs(waiting) do
     -- Spread them out behind the tail. The same point was stacking every soldier into one model.
     local drop = unit:GetCoordinate():Translate(18 + (i - 1) * 12, (heading + 180 + (i - 1) * 25) % 360)
     local zone = ZONE_RADIUS:New("CTD_DISEMBARK_" .. csar.spawnSerial + i, drop:GetVec2(), 8, true)
-    inst:SpawnCSARAtZone(zone, coalition.side.BLUE, rec.desc or rec.player or "Downed pilot", false, true, rec.player or rec.desc, rec.originalUnit, true)
+    pcall(inst.SpawnCSARAtZone, inst, zone, coalition.side.BLUE, rec.desc or rec.player or "Downed pilot", false, true, rec.player or rec.desc, rec.originalUnit, true)
   end
+  csar.spawnNow = false
   local n = #waiting
   inst.inTransitGroups[heliName] = nil
   inst:_UpdateUnitCargoMass(heliName)
@@ -896,12 +974,15 @@ function csar.showOnMap()
     CTD.dcs.message("blue", "No downed pilots to mark.", 10)
     return
   end
+  local cfg = CTD.config.csar
+  local radius = cfg.zoneRadius or 300
+  local seconds = cfg.mapSeconds or 60
   for _, p in ipairs(pilots) do
     local id = "csar-mark-" .. p.name
-    CTD.dcs.drawCircle(id, "blue", p.pos, 250, { 0, 0.45, 1, 1 }, { 0, 0.45, 1, 0.28 }, p.description)
-    CTD.after(30, function() CTD.dcs.removeDrawing(id) end)
+    CTD.dcs.drawCircle(id, "blue", p.pos, radius, { 0, 0.45, 1, 1 }, { 0, 0.45, 1, 0.25 }, p.description)
+    CTD.after(seconds, function() CTD.dcs.removeDrawing(id) end)
   end
-  CTD.dcs.message("blue", string.format("%d downed pilot%s marked in blue for 30 seconds.", #pilots, #pilots == 1 and "" or "s"), 10)
+  CTD.dcs.message("blue", string.format("%d downed pilot%s circled in blue for %d seconds. Land inside a circle to pick him up.", #pilots, #pilots == 1 and "" or "s", seconds), 10)
 end
 
 function csar.movePilotsTo(point, range, maxPilots)

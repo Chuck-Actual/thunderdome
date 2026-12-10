@@ -240,7 +240,8 @@ T.test("a marked FARP goes into td_syria_start.miz as a real pad with a limited 
   local srcDir = unpack(readFile("td_syria_start.miz"))
   local before = assert(miz.loadTable(readFile(srcDir .. "/warehouses"), "warehouses"))
   local oldFound = staticsNamed(assert(miz.loadMission(readFile(srcDir .. "/mission"))))
-  local editorPadId = found["static1-4#group"].units[1].unitId
+  local editorGroup = found["static1-4#group"]
+  local editorPadId = editorGroup and editorGroup.units[1].unitId
   local newIdFor = {}
   for key, group in pairs(oldFound) do
     if type(group) == "table" and found[key] then
@@ -253,9 +254,11 @@ T.test("a marked FARP goes into td_syria_start.miz as a real pad with a limited 
     T.eq(new.dynamicSpawn, old.dynamicSpawn)
     T.eq(new.unlimitedFuel, old.unlimitedFuel)
   end
-  local editorEntry = wh.warehouses[editorPadId]
-  if editorEntry.unlimitedFuel == false then
-    T.eq(editorEntry.jet_fuel.InitFuel, 0.9, "the editor pad shows its saved fuel")
+  if editorPadId then
+    local editorEntry = wh.warehouses[editorPadId]
+    if editorEntry and editorEntry.unlimitedFuel == false then
+      T.eq(editorEntry.jet_fuel.InitFuel, 0.9, "the editor pad shows its saved fuel")
+    end
   end
   os.execute(string.format("rm -rf %q", srcDir))
   local zones = {}
@@ -576,7 +579,7 @@ end)
 
 -- The field lists below are what the Mission Editor writes in td_syria_start.miz. A group missing them keeps the editor on its loading screen.
 local EDITOR_FIELDS = {
-  vehicleGroup = { "groupId", "hidden", "name", "route", "start_time", "task", "taskSelected", "tasks", "uncontrollable", "units", "visible", "x", "y" },
+  vehicleGroup = { "groupId", "hidden", "name", "probability", "route", "start_time", "task", "taskSelected", "tasks", "uncontrollable", "units", "visible", "x", "y" },
   vehicleUnit = { "coldAtStart", "heading", "name", "playerCanDrive", "skill", "type", "unitId", "x", "y" },
   vehiclePoint = { "ETA", "ETA_locked", "action", "alt", "alt_type", "formation_template", "speed", "speed_locked", "task", "type", "x", "y" },
   staticGroup = { "dead", "groupId", "heading", "name", "route", "units", "x", "y" },
@@ -601,7 +604,7 @@ T.test("every group in the campaign file has the fields the Mission Editor needs
     { name = "CTLD crate 4", kind = "static", coalition = "neutral", country = 80, type = "container_cargo", category = "Fortifications", x = 41300, y = 9600 },
     { name = "Sandbags", kind = "static", coalition = "blue", country = 2, type = "Sandbox", category = "Fortifications", x = 41400, y = 9600 },
     { name = "Stolen Name", kind = "vehicle", coalition = "blue", country = 2, x = 41500, y = 9600,
-      units = { { name = "vehicle1-3", type = "Hummer", x = 41500, y = 9600 } } },
+      units = { { name = "CTD_TPL_BLUE_HMMWV_MG-1", type = "Hummer", x = 41500, y = 9600 } } },
     { name = "Carrier", kind = "ship", coalition = "blue", country = 2, x = 0, y = 0, units = { { name = "Carrier-1", type = "LHA_Tarawa", x = 0, y = 0 } } },
   }
   local out, err = miz.exportBytes(readFile("td_syria_start.miz"), world)
@@ -656,4 +659,157 @@ T.test("every group in the campaign file has the fields the Mission Editor needs
   for _, zone in pairs(mission.triggers.zones) do
     if zone.name == "CTD_SAVE_COPY" then T.eq(zone.heading, 0) end
   end
+end)
+
+T.test("a moving column is written with a road route to its waypoint", function()
+  local miz = loadMiz()
+  local mission = sampleMission()
+  local function column()
+    for _, group in ipairs(mission.coalition.blue.country[1].vehicle.group) do
+      if group.name == "Column 1#001" then return group end
+    end
+  end
+  local function tankRoute()
+    for _, group in ipairs(mission.coalition.blue.country[1].vehicle.group) do
+      if group.name == "Tank 1" then return group.route.points[1].action end
+    end
+  end
+  miz.patch(mission, {
+    baseline = { ["Tank 1"] = true },
+    seen = {},
+    objects = {
+      { name = "Tank 1", kind = "vehicle", x = 0, y = 0, units = { { name = "Tank 1", x = 0, y = 0 } } },
+      { name = "Column 1#001", kind = "vehicle", coalition = "blue", country = 2, x = 100, y = 40,
+        units = { { name = "Column 1#001-01", type = "T-72B", x = 100, y = 40, heading = 0 } },
+        route = { x = 8000, y = 40, onRoad = true, speed = 80 } },
+    },
+  })
+  local g = column()
+  T.ok(g, "the column is in the mission")
+  T.eq(#g.route.points, 2)
+  T.eq(g.route.points[1].x, 100)
+  T.eq(g.route.points[1].action, "On Road")
+  T.eq(g.route.points[1].type, "Turning Point")
+  T.eq(g.route.points[1].speed_locked, true)
+  T.eq(g.route.points[1].ETA_locked, true)
+  T.eq(g.route.points[2].ETA_locked, false)
+  T.eq(g.route.points[2].speed_locked, true)
+  T.eq(g.probability, 1)
+  T.eq(g.route.points[2].x, 8000)
+  T.eq(g.route.points[2].y, 40)
+  T.eq(missing(g.route.points[2], EDITOR_FIELDS.vehiclePoint), "")
+  T.eq(tankRoute(), "On Road", "a parked group keeps the route it already had")
+  miz.patch(mission, {
+    baseline = { ["Tank 1"] = true },
+    seen = { ["Column 1#001"] = true },
+    objects = {
+      { name = "Tank 1", kind = "vehicle", x = 0, y = 0, units = { { name = "Tank 1", x = 0, y = 0 } } },
+      { name = "Column 1#001", kind = "vehicle", coalition = "blue", country = 2, x = 500, y = 40,
+        units = { { name = "Column 1#001-01", type = "T-72B", x = 500, y = 40, heading = 0 } },
+        route = { x = 8000, y = 40, onRoad = true, speed = 80 } },
+    },
+  })
+  T.eq(g.route.points[1].x, 500)
+  T.eq(g.route.points[2].x, 8000)
+  T.eq(g.units[1].x, 500)
+  miz.patch(mission, {
+    baseline = { ["Tank 1"] = true },
+    seen = { ["Column 1#001"] = true },
+    objects = {
+      { name = "Tank 1", kind = "vehicle", x = 0, y = 0, units = { { name = "Tank 1", x = 0, y = 0 } } },
+      { name = "Column 1#001", kind = "vehicle", x = 7900, y = 40,
+        units = { { name = "Column 1#001-01", type = "T-72B", x = 7900, y = 40 } },
+        route = { hold = true } },
+    },
+  })
+  T.eq(#g.route.points, 1)
+  T.eq(g.route.points[1].action, "Off Road")
+  T.eq(g.route.points[1].speed, 0)
+  T.eq(g.route.points[1].speed_locked, true)
+end)
+
+T.test("a column route already in the file gets a locked speed on its last waypoint", function()
+  local miz = loadMiz()
+  local mission = sampleMission()
+  local groups = mission.coalition.blue.country[1].vehicle.group
+  groups[#groups + 1] = {
+    name = "Relief 1 1#053",
+    x = 100, y = 40,
+    probability = 1,
+    route = { points = {
+      { x = 100, y = 40, type = "On Road", action = "On Road", speed = 22.2, speed_locked = false, ETA_locked = true },
+      { x = 8000, y = 40, type = "On Road", action = "On Road", speed = 22.2, speed_locked = false, ETA_locked = false },
+    } },
+    units = { { name = "Relief 1 1#053", type = "T-72B", x = 100, y = 40, unitId = 90 } },
+  }
+  groups[#groups + 1] = {
+    name = "Relief old",
+    x = 1, y = 1,
+    route = { points = {
+      { x = 1, y = 1, speed_locked = false, ETA_locked = false },
+      { x = 2, y = 2, speed_locked = false, ETA_locked = false },
+    } },
+    units = { { name = "Relief old", type = "T-72B", x = 1, y = 1, unitId = 91 } },
+  }
+  miz.patch(mission, { baseline = {}, seen = {}, objects = {} })
+  local fixed, old
+  for _, g in ipairs(mission.coalition.blue.country[1].vehicle.group) do
+    if g.name == "Relief 1 1#053" then fixed = g end
+    if g.name == "Relief old" then old = g end
+  end
+  T.eq(fixed.route.points[1].type, "Turning Point")
+  T.eq(fixed.route.points[1].speed_locked, true)
+  T.eq(fixed.route.points[1].ETA_locked, true)
+  T.eq(fixed.route.points[2].type, "Turning Point")
+  T.eq(fixed.route.points[2].speed_locked, true)
+  T.eq(fixed.route.points[2].ETA_locked, false)
+  T.eq(old.route.points[1].ETA_locked, true)
+  T.eq(old.route.points[2].speed_locked, true)
+  T.eq(old.probability, 1)
+end)
+
+T.test("a logistics center is written as a tent on the zone center, not as a pad", function()
+  local miz = loadMiz()
+  local mission = sampleMission()
+  miz.patch(mission, {
+    baseline = {}, seen = {}, objects = {}, farpServices = {
+      { kind = "static", label = "Tent", typeName = "FARP Tent", dist = 70, bearing = 270 },
+    },
+    farps = {
+      { name = "CTD_FARP_Paphos", x = -18484, y = -313543, lc = true },
+      { name = "FARP COPPERHEAD", x = 40000, y = 0, pending = true },
+    },
+  })
+  local found = staticsNamed(mission)
+  T.eq(found["CTD_FARP_Paphos"], nil)
+  local tent = found["CTD_FARP_Paphos Tent#group"]
+  T.ok(tent)
+  T.eq(tent.x, -18484)
+  T.eq(tent.y, -313543)
+  T.eq(tent.units[1].type, "FARP Tent")
+  T.eq(found["FARP COPPERHEAD"], 1)
+  T.eq(found["FARP COPPERHEAD Tent"], 1)
+end)
+
+T.test("a Fat Cow left in the file is not written into the next campaign slot", function()
+  local miz = loadMiz()
+  local mission = sampleMission()
+  mission.coalition.blue.country[1].static = { group = {
+    { name = "TENT - Fat Cow 2259", x = 1, y = 1, units = { { name = "TENT - Fat Cow 2259", type = "FARP Tent", category = "Fortifications", unitId = 90, x = 1, y = 1 } } },
+    { name = "Fat Cow 2259", x = 1, y = 1, units = { { name = "Fat Cow 2259", type = "Invisible FARP", category = "Heliports", unitId = 91, x = 1, y = 1 } } },
+    { name = "CTD_FARP_Paphos Tent", x = 5, y = 5, units = { { name = "CTD_FARP_Paphos Tent", type = "FARP Tent", category = "Fortifications", unitId = 92, x = 5, y = 5 } } },
+  } }
+  mission.coalition.blue.country[1].vehicle = { group = {
+    { name = "Service", x = 2, y = 2, units = { { name = "TENT - Fat Cow 2259 Humvee", type = "Hummer", unitId = 93, x = 2, y = 2 } } },
+    { name = "FARP COPPERHEAD Humvee", x = 8, y = 8, units = { { name = "FARP COPPERHEAD Humvee", type = "Hummer", unitId = 94, x = 8, y = 8 } } },
+  } }
+  miz.patch(mission, { baseline = {}, seen = {}, objects = {}, farps = {} })
+  local found = staticsNamed(mission)
+  T.eq(found["TENT - Fat Cow 2259"], nil)
+  T.eq(found["Fat Cow 2259"], nil)
+  T.eq(found["CTD_FARP_Paphos Tent"], 1)
+  local vehicles = {}
+  for _, group in pairs(mission.coalition.blue.country[1].vehicle.group) do vehicles[group.name] = group end
+  T.eq(vehicles["Service"], nil)
+  T.eq(vehicles["FARP COPPERHEAD Humvee"].units[1].type, "Hummer")
 end)

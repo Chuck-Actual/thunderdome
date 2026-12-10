@@ -12,7 +12,7 @@ function chat.handle(playerName, text)
     local left = CTD.lives.remaining(playerName)
     local msg = string.format("%s: %d of %d lives.", playerName, left, CTD.config.lives.max)
     if left < CTD.config.lives.max then
-      msg = msg .. " Next life returns in " .. util.formatDuration(CTD.lives.nextRestoreIn(playerName)) .. "."
+      msg = msg .. " Lives come back at the next mission restart, or when your pilot is rescued."
     end
     CTD.dcs.message("blue", msg, 15)
   elseif cmd == "-farps" then
@@ -68,6 +68,9 @@ function CTD.start()
   CTD.logistics.start()
   CTD.outposts.start()
   CTD.factories.start()
+  CTD.intel.start()
+  CTD.prisoners.start()
+  CTD.airfields.start()
   CTD.redair.start()
   CTD.paratroopers.spawn()
   CTD.lives.start()

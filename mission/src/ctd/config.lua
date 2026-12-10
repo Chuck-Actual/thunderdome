@@ -17,7 +17,12 @@ CTD.config = {
   prefixes = {
     factory = "CTD_FACTORY_",
     outpost = "CTD_OUTPOST_",
+    roadblock = "CTD_ROADBLOCK_",
     area = "CTD_AO_",
+    -- CTD_REDFARP-1 and CTD_REDFARP_1 both match. The hyphen is the name to draw.
+    redFarp = "CTD_REDFARP",
+    -- CTD_REDAIRFIELD, CTD_REDAIRFIELD-1, CTD_REDAIRFIELD_2. Not the CTD_REDAIR_ fighter zones.
+    redAirfield = "CTD_REDAIRFIELD",
     redHeliBase = "CTD_REDHELI_",
     redAirBase = "CTD_REDAIR_",
     blueZone = "CTD_BLUEZONE_",
@@ -48,11 +53,37 @@ CTD.config = {
     reinforceInterval = 240,
     reinforceIntervalDamaged = 900,
     maxConvoysPerFactory = 2,
-    repairFlightInterval = 1200,
+    -- m/s. 80 is the Mi-26 at full speed (155 kt). It slows to 35 (68 kt) for the last 2 km.
+    repairSpeed = 80,
+    repairApproachSpeed = 35,
+    repairSlowdownMeters = 2000,
+    repairGroundSeconds = 120,
     repairLandingRadius = 400,
+    -- After a Mi-26 goes down, the next one lifts off this many seconds later unless blue has captured the factory.
+    repairRelaunchSeconds = 300,
+    -- Soldiers the Mi-26 unloads when it lands. Each counts as red in the capture circle.
+    repairTroops = 4,
     captureRadius = 500,
+    -- Blue captures a destroyed factory with at least this many ground units in the zone, more blue than red, and no Mi-26 alive.
     captureUnitsRequired = 4,
+    -- If the factory is still destroyed when this runs out, it is rebuilt for red. Mission time, kept across a restart.
+    captureTimeoutSeconds = 1800,
     smokeInterval = 290,
+    -- An empty CTD_FACTORY_ zone gets one hall and this many vehicles, inside this radius of the center.
+    seedVehicles = 16,
+    seedRadius = 600,
+    seedKeepout = 80,
+    -- Mission Editor: Structures, Shelter. The type id is Shelter. Do not pass a separate shape.
+    hallType = "Shelter",
+    -- 14 rolls every outpost garrison again and clears its column, so each outpost can send one again.
+    layout = 14,
+    -- 19 puts every factory hall and a full garrison back once.
+    fill = 19,
+    seedTorMin = 2,
+    seedTorMax = 4,
+    -- One Tor and two Strelas sit with the other vehicles. They are not part of a roadblock.
+    seedTor = "CTD_TPL_RED_TOR",
+    seedSam = "CTD_TPL_RED_SAM",
   },
 
   area = {
@@ -63,8 +94,62 @@ CTD.config = {
   outpost = {
     contestedRadius = 1.5 * 1852,
     evaluateInterval = 30,
-    holdTimeMin = 600,
-    holdTimeMax = 900,
+    -- The circle is up for this long after the outpost is destroyed. The color at the end decides it.
+    -- Two minutes while the capture clock is being tested. Put this back up after the tests.
+    holdSeconds = 120,
+    -- An empty CTD_OUTPOST_ zone gets one road outpost, the same unit type the blue outpost uses.
+    seedVehicles = 8,
+    seedRadius = 500,
+    seedKeepout = 130,
+    structureType = "outpost",
+    roadblockMin = 4,
+    roadblockMax = 12,
+    -- Raise this to roll every CTD_ROADBLOCK_ zone again on the next launch, including a cleared one.
+    roadblockRoll = 4,
+    -- Armor, soft vehicles, and AAA guns. No Strela and no Tor on a roadblock.
+    roadblockTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
+    -- The relief column is vehicles only. Infantry stay with the garrison.
+    columnPool = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY" },
+  },
+
+  intel = {
+    -- A blue ground unit this close with line of sight locates a factory, outpost, or roadblock.
+    -- Planes and helicopters do not. 10 statute miles.
+    spotRange = 10 * 1609.344,
+    -- Metres above the ground a factory Shelter or outpost building is seen at.
+    buildingHeight = 6,
+    interval = 10,
+    -- 5 statute miles across, the same size as the outpost circle.
+    ringRadius = 2.5 * 1609.344,
+    -- The site sits up to this fraction of the radius away from the ring centre. 0 centres it.
+    offset = 0.6,
+    -- Half the side of the black square drawn on an exact location.
+    squareHalf = 100,
+  },
+
+  prisoners = {
+    -- Chance any destroyed red ground vehicle leaves survivors, in any zone or none. Only a vehicle that was hit
+    -- counts, so a reroll leaves none.
+    chance = 0.25,
+    -- Survivors appear this long after the death, once the warhead and the first cook-off have gone off,
+    -- this far from the wreck, and are immortal. Spawned at once, the killing warhead's blast takes them too.
+    spawnDelay = 8,
+    runDistance = 40,
+    -- Unarmed infantry type the survivors spawn as. They hold fire and AI ignores them.
+    infantryType = "Infantry AK",
+    -- A player helicopter on the ground this close starts the walk. They walk 2 m/s.
+    pickupRadius = 150,
+    walkSpeed = 2,
+    -- Survivors and cases left on the ground are removed after this many seconds.
+    lifetime = 1800,
+    -- Only a vehicle in a factory's relief column to an outpost may drop a document case.
+    documentChance = 0.25,
+    documentPickupRadius = 150,
+    documentLifetime = 600,
+    -- Landing within this of a blue FARP, or of a blue airfield, delivers what is aboard.
+    farpRadius = 500,
+    airfieldRadius = 3000,
+    interval = 2,
   },
 
   redAir = {
@@ -86,7 +171,6 @@ CTD.config = {
     restoreAfter = 24 * 3600,
     -- Utility helicopters fly with unlimited lives.
     unlimitedTypes = { "UH-1H", "UH-60L", "Mi-8MT", "Mi-8MTV2", "CH-47Fbl1", "C-130J-30", "Hercules" },
-    baseRadius = 600,
     teamkillWeaponDelay = 1.5,
   },
 
@@ -108,6 +192,12 @@ CTD.config = {
     -- A tent already placed on the airfield is the Logistics Center even if the zone sits off the beacon.
     placedLcRadius = 5 * 1852,
     startingCrates = 0,
+    -- Testing: a FARP tent hands out FARP crates from its own stock. Set this false to put them back on logistics centers and ships only.
+    farpCratesFromTents = true,
+    -- One launch adds this. The id is saved on the FARP, so the same id never adds again.
+    credits = {
+      ["FARP WARHORSE"] = { id = 1, fuelKg = 1000, crates = 10 },
+    },
     maxCrates = 80,
     zoneRadius = 250,
     -- Crates and troops load within this distance of a FARP tent.
@@ -137,6 +227,51 @@ CTD.config = {
     },
   },
 
+  -- A CTD_REDFARP zone. Same pad, tent, and depots as a blue FARP. The utility truck is a UAZ, and the country is red.
+  redFarp = {
+    padKeepout = 70,
+    garrisonMin = 4,
+    garrisonMax = 8,
+    gunsMin = 1,
+    gunsMax = 2,
+    gunTemplate = "CTD_TPL_RED_AAA",
+    garrisonTemplates = { "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_ARTY", "CTD_TPL_RED_INF" },
+    utility = "UAZ-469",
+    -- Raise this to roll every red FARP garrison again on the next launch.
+    roll = 2,
+  },
+
+  -- A CTD_REDAIRFIELD zone. Spread over the whole zone, off every paved surface.
+  redAirfield = {
+    -- Raise this to roll every red airfield garrison again on the next launch.
+    roll = 2,
+    min = 6,
+    max = 12,
+    required = {
+      { template = "CTD_TPL_RED_TOR", count = 2 },
+      { template = "CTD_TPL_RED_ARMOR", count = 2 },
+      { template = "CTD_TPL_RED_IFV", count = 2 },
+    },
+    pool = {
+      "CTD_TPL_RED_ARMOR", "CTD_TPL_RED_IFV", "CTD_TPL_RED_APC", "CTD_TPL_RED_AAA", "CTD_TPL_RED_ARTY",
+      "CTD_TPL_RED_SAM", "CTD_TPL_RED_SA8", "CTD_TPL_RED_MANPADS", "CTD_TPL_RED_INF",
+    },
+    -- Meters. Runways, taxiways, and aprons are one surface type in DCS, checked in two rings around the spot.
+    pavedBuffer = 60,
+    -- Past each side and each end of a runway from getRunways.
+    runwayBuffer = 150,
+    parkingBuffer = 80,
+    padKeepout = 120,
+    spacing = 200,
+    objectBuffer = 30,
+    maxRise = 4,
+    edgeFraction = 0.97,
+    attempts = 80,
+    candidates = 10,
+    -- DCS's own capture circle around the airbase center. Only logged.
+    captureRadius = 2000,
+  },
+
   csar = {
     -- Each player keeps this many downed pilots. A newer death does not erase the earlier ones.
     keepPerPlayer = 3,
@@ -151,6 +286,12 @@ CTD.config = {
     blockFarp = 400,
     -- The same block around an airfield beacon. It covers the runway and the pads.
     blockAirfield = 2500,
+    -- A downed pilot stays off the map until an on-duty helicopter lands inside this circle.
+    zoneRadius = 300,
+    -- The circle centre sits up to this fraction of the radius away from the pilot, so it shows the area.
+    zoneOffset = 0.4,
+    -- Show on map keeps the circles up this long.
+    mapSeconds = 60,
   },
 
   -- Player blue outposts. The line starts at the first tent, 4 statute miles outside the outer tents.
@@ -296,7 +437,14 @@ CTD.config = {
     mash = { name = "MASH Crate", template = "CTD_TPL_BLUE_MASH_KIT" },
     -- Testing build: one crate spawns and one crate builds the outpost. The real kit is 4.
     outpost = { name = "OUTPOST", template = "CTD_TPL_BLUE_OUTPOST_KIT", crates = 1, mass = 800 },
-    uhRepair = { name = "UH Repair kit", template = "CTD_TPL_BLUE_UHREPAIR_KIT", crates = 1, mass = 300, lifetime = 1800 },
+    -- One crate builds one Fat Cow. Get Crates loads that one crate into the CTLD hold, not the Chinook cargo bay.
+    -- A utility helicopter can repeat that until `aboard` crates are loaded, even when its normal crate limit is 1.
+    -- The build waits 20 seconds. The tent is `ahead` meters in front of the aircraft.
+    -- The invisible pad is only `padSide` meters to the right, so the F10 icon is not under the player.
+    uhRepair = {
+      name = "Fatcow Crate", template = "CTD_TPL_BLUE_UHREPAIR_KIT", crates = 1, mass = 300,
+      aboard = 3, lifetime = 1800, buildSeconds = 20, ahead = 25, padSide = 10,
+    },
     -- One physical general-supply crate. Returned at a FARP tent it adds `worth` to that FARP's count.
     -- The logistics menu offers batches of 1, 5, and 10 of these crates. Logistics Centers only.
     -- This template must stay different from the FARP kit. CTLD tells crates apart by template, and Build
@@ -307,6 +455,7 @@ CTD.config = {
   -- Troops weigh 100 kg each (wiki). Internal crate counts are the wiki "Carry Capacity" table.
   -- Only small crates load internally. A Humvee is 4 crates, so a Chinook (6) can haul one in a single trip.
   -- Huey and Black Hawk hold 1, the Hip holds 2, the Hind holds 1. Sling load is a separate single crate.
+  -- Fatcow crates are the exception. Any of these helicopters can hold 3, loaded one at a time.
   troopWeight = 100,
   airframes = {
     ["Mi-8MTV2"] = { crates = true, troops = true, cratelimit = 2, trooplimit = 12, length = 15, maxweight = 4000, csar = 12 },

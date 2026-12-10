@@ -191,6 +191,16 @@ end
 
 -- Zones and statics -------------------------------------------------------------
 
+function dcs.allZones()
+  local out = {}
+  local zones = env and env.mission and env.mission.triggers and env.mission.triggers.zones
+  if type(zones) ~= "table" then return out end
+  for _, z in ipairs(zones) do
+    if z.name then out[#out + 1] = { name = z.name, point = { x = z.x, y = z.y }, radius = z.radius or 0 } end
+  end
+  return out
+end
+
 function dcs.zonesWithPrefix(prefix)
   local out = {}
   for _, z in ipairs(env.mission.triggers.zones or {}) do
@@ -2406,6 +2416,66 @@ end
 function dcs.addJtac(group, name)
   if not name then return false end
   return true
+end
+
+function dcs.airbasePoint(name)
+  for _, ab in ipairs(dcs.airbases()) do
+    if ab.name == name and ab.kind == "airdrome" and ab.point then return ab.point end
+  end
+  local zoneName = "CTD_FARP_" .. tostring(name or "")
+  for _, zone in ipairs(dcs.zonesWithPrefix("CTD_FARP_")) do
+    if zone.name == zoneName then return zone.point end
+  end
+end
+
+function dcs.calmGround(name)
+  if not Group or not Group.getByName or type(name) ~= "string" then return end
+  local function calm()
+    local ok, g = pcall(Group.getByName, name)
+    if not ok or not g or not g.isExist or not g:isExist() then return end
+    local c = g.getController and g:getController()
+    if not c or not AI or not AI.Option or not AI.Option.Ground then return end
+    pcall(c.setOption, c, AI.Option.Ground.id.ROE, AI.Option.Ground.val.ROE.WEAPON_HOLD)
+    pcall(c.setOption, c, AI.Option.Ground.id.ALARM_STATE, AI.Option.Ground.val.ALARM_STATE.GREEN)
+  end
+  calm()
+  if CTD.after then CTD.after(1, calm) end
+end
+
+-- Hold-fire red vehicles for a JTAC practice drop. They are not saved.
+function dcs.spawnJtacRange(spec)
+  if type(spec) ~= "table" or not CTD.jtac or not CTD.jtac.rangePoint then return end
+  local airfield = spec.airfield or "Paphos"
+  local origin = dcs.airbasePoint(airfield)
+  if not origin then
+    util.log("jtac range: %s was not found", airfield)
+    return
+  end
+  local site = CTD.jtac.rangePoint(origin, spec.miles, dcs.allZones(), function(point) return dcs.inWater(point) end)
+  if not site then
+    util.log("jtac range: no open ground near %s", airfield)
+    return
+  end
+  local vehicles = spec.vehicles or {}
+  local spacing = tonumber(spec.spacing) or 80
+  local count = #vehicles
+  local placed = 0
+  for i, item in ipairs(vehicles) do
+    if type(item) == "table" and item.label and item.type then
+      local shift = (i - (count + 1) / 2) * spacing
+      local point = util.offset(site, math.pi / 2, shift)
+      local name = "JTAC Target " .. item.label
+      local heading = math.floor((math.deg(math.atan2(origin.y - point.y, origin.x - point.x)) % 360) + 0.5) % 360
+      if dcs.spawnGround(name, item.type, point, "red", heading) then
+        dcs.calmGround(name)
+        placed = placed + 1
+      end
+    end
+  end
+  dcs.drawLabel("jtac-range", "blue", site, "JTAC targets", 16)
+  local miles = util.distance(origin, site) / 1609.344
+  dcs.message("blue", string.format("JTAC targets are %.0f miles from %s, on the F10 mark. They will not shoot.", miles, airfield), 45)
+  util.log("jtac range: %d vehicles %.1f miles from %s", placed, miles, airfield)
 end
 
 function dcs.jtacContacts()

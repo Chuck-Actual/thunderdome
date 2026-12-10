@@ -406,6 +406,19 @@ CTD.config = {
     seeDistance = 10 * 1609.344,
     smokeColor = "green",
     callsigns = { "Anvil", "Warrior", "Pointer", "Eyeball", "Sundown" },
+    -- Practice targets. Spawned every launch, holding fire, and left out of the campaign file.
+    -- 6 statute miles keeps them outside the airfield capture ring and outside the Chaparral at Paphos.
+    range = {
+      airfield = "Paphos",
+      miles = 6,
+      spacing = 80,
+      vehicles = {
+        { label = "tank", type = "T-72B" },
+        { label = "BMP", type = "BMP-2" },
+        { label = "BTR", type = "BTR-80" },
+        { label = "truck", type = "Ural-375" },
+      },
+    },
     templates = {
       "CTD_TPL_BLUE_INF_JTAC_6",
       "CTD_TPL_BLUE_INF_JTAC_2",

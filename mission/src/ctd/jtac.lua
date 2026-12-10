@@ -223,6 +223,30 @@ function jtac.sweep()
   return removed
 end
 
+-- A practice spot stays 4 statute miles from the airfield, and outside every trigger zone.
+-- bearings are tried east first, which is inland from Paphos.
+function jtac.rangeOpen(point, origin, zones)
+  if not point or not origin then return false end
+  if util.distance(point, origin) < 4 * 1609.344 - 1 then return false end
+  for _, zone in ipairs(zones or {}) do
+    local center = zone.point or zone
+    local reach = (tonumber(zone.radius) or 0) + 500
+    if util.distance(point, center) <= reach then return false end
+  end
+  return true
+end
+
+function jtac.rangePoint(origin, miles, zones, blocked)
+  local want = tonumber(miles) or 6
+  if want < 4 then want = 4 end
+  local dist = want * 1609.344
+  local bearings = { 0, math.pi / 4, math.pi / 2, -math.pi / 4, math.pi * 0.75 }
+  for _, bearing in ipairs(bearings) do
+    local point = util.offset(origin, bearing, dist)
+    if jtac.rangeOpen(point, origin, zones) and not (blocked and blocked(point)) then return point end
+  end
+end
+
 function jtac.tick()
   jtac.sweep()
   if not CTD.dcs.refreshJtacLasers then return end
@@ -235,6 +259,7 @@ end
 
 function jtac.start()
   if CTD.dcs.ensureJtac then CTD.dcs.ensureJtac(cfg()) end
+  if cfg().range and CTD.dcs.spawnJtacRange then CTD.dcs.spawnJtacRange(cfg().range) end
   local found = CTD.dcs.jtacGroups and CTD.dcs.jtacGroups() or {}
   for _, group in ipairs(found) do jtac.adopt(group) end
   if not jtac.watching and CTD.every then

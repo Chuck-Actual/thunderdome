@@ -141,3 +141,23 @@ T.test("check-in names the team once and smoke marks only a current target", fun
   T.ok(CTD.jtac.command("-jtac 9999"):find("checks in", 1, true) ~= nil, "an unknown code is refused")
   T.eq(CTD.jtac.laserCode(), 1113, "the code stays")
 end)
+
+T.test("the practice range sits east of the field, clear of a zone, and is not saved", function()
+  T.fresh()
+  local origin = { x = 0, y = 0 }
+  local miles = 6 * 1609.344
+  local east = CTD.jtac.rangePoint(origin, 6, {})
+  T.ok(math.abs(east.x - miles) < 1, "east")
+  T.ok(math.abs(east.y) < 1, "on the east line")
+  T.ok(not CTD.jtac.rangeOpen({ x = 2 * 1609.344, y = 0 }, origin, {}), "inside 4 miles is closed")
+  local blocked = { { point = east, radius = 100 } }
+  local shifted = CTD.jtac.rangePoint(origin, 6, blocked)
+  T.ok(shifted and math.abs(shifted.x - miles / math.sqrt(2)) < 1, "northeast when east is inside a zone")
+  local dry = CTD.jtac.rangePoint(origin, 6, {}, function(point) return math.abs(point.y) < 1 end)
+  T.ok(dry and dry.y > 1000, "water on the east line moves the row")
+  T.ok(CTD.world.excluded("JTAC Target tank"))
+  T.ok(not CTD.world.excluded("Red outpost 1"))
+  T.eq(#CTD.config.jtac.range.vehicles, 4, "four vehicles")
+  T.eq(CTD.config.jtac.range.miles, 6)
+  T.eq(CTD.config.jtac.range.airfield, "Paphos")
+end)

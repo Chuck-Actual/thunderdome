@@ -28,7 +28,7 @@ When the outpost statics are destroyed, one column spawns at the nearest living 
 
 ## Rearming
 
-Each red ground unit is handled on its own. When any of its weapons runs out, a hidden red ammo truck is placed beside it 2 minutes later (testing value, `config.redRearm.seconds`). Each SA-5 launcher that fires gets its own. DCS refills the unit where it stands, and the truck leaves once the unit is full, after at least 3 minutes. The unit is not rebuilt. SA-5 launchers are refilled the same way. Blue ground is not refilled by the script. A player flies a rearm truck out to it.
+Each red ground unit is checked on its own. When any of its weapons runs out, its group is put back where it stands 2 minutes later (testing value, `config.redRearm.seconds`), with only its living units, and they come back full. Dead units stay dead. A group with a missile still in the air waits for it.
 
 ## Capturing an outpost
 

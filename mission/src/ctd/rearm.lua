@@ -2,26 +2,26 @@ CTD = CTD or {}
 
 local util = CTD.util
 
--- Red ground rearm, one unit at a time. A unit is winchester when any weapon it was loaded with
--- is spent. Two signs count: getAmmo no longer lists that weapon, or the unit's own shot events
--- add up to its starting count. The shots are needed because getAmmo on a ground launcher can
--- keep reporting the missile after it has left the rail. config.redRearm.seconds after
--- winchester, a hidden red ammo truck is placed beside the unit and DCS refills it in place.
--- The unit is not removed or rebuilt. Blue is never refilled here. Nothing runs on a restart.
+-- Red ground rearm. A unit is winchester when any weapon it was loaded with is spent. Two signs
+-- count: getAmmo no longer lists that weapon, or the unit's own shot events add up to its
+-- starting count. The shots are needed because getAmmo on an S-200 launcher keeps reporting the
+-- missile after it has left the rail. config.redRearm.seconds after winchester, the unit's group
+-- is put back where it stands with only its living units, under the same names, full of ammo.
+-- DCS has no Lua call that reloads a live ground unit, and a DCS supply truck takes far longer.
+-- Dead units are not brought back. Blue is never refilled here. Nothing runs on a restart.
 local rearm = {}
 CTD.rearm = rearm
 
 local function cfg() return CTD.config.redRearm or {} end
 
 local function reset()
-  rearm.serial = 0
   rearm.loadout = {}   -- unit name -> weapon -> fullest count seen
   rearm.display = {}   -- unit name -> display name -> weapon key
   rearm.shots = {}     -- unit name -> weapon -> shots since the last refill
   rearm.dryAt = {}
-  rearm.servedBy = {}  -- unit name -> truck name
-  rearm.trucks = {}    -- truck name -> { point, placedAt, expires }
+  rearm.inFlight = {}  -- group name -> weapons it has fired that may still be in the air
   rearm.typesLogged = {}
+  rearm.counted = nil
 end
 reset()
 
@@ -81,6 +81,11 @@ function rearm.onShot(event)
   local shots = rearm.shots[name] or {}
   shots[key] = (shots[key] or 0) + 1
   rearm.shots[name] = shots
+  if event.groupName and event.weapon then
+    local list = rearm.inFlight[event.groupName] or {}
+    list[#list + 1] = event.weapon
+    rearm.inFlight[event.groupName] = list
+  end
   local full = rearm.loadout[name] and rearm.loadout[name][key]
   util.log("rearm %s fired %s (%d of %s)", name, key, shots[key], full and tostring(full) or "?")
 end
@@ -104,134 +109,65 @@ function rearm.winchester(unit)
   return false
 end
 
-function rearm.full(unit)
-  if not unit.rounds then return true end
-  for weapon, count in pairs(rearm.loadout[unit.name] or {}) do
-    if (unit.rounds[weapon] or 0) < count then return false end
+-- Respawning a SAM group drops the guidance of a missile it has in the air, so that waits.
+local function stillFlying(groupName)
+  local list = rearm.inFlight[groupName]
+  if not list then return false end
+  local kept = {}
+  for _, w in ipairs(list) do
+    if CTD.dcs.weaponInFlight and CTD.dcs.weaponInFlight(w) then kept[#kept + 1] = w end
   end
+  rearm.inFlight[groupName] = #kept > 0 and kept or nil
+  return #kept > 0
+end
+
+function rearm.refill(groupName, members, why)
+  if not CTD.dcs.respawnInPlace or not CTD.dcs.respawnInPlace(groupName) then
+    util.log("rearm %s could not be put back", groupName)
+    return false
+  end
+  for _, name in ipairs(members) do
+    rearm.shots[name], rearm.dryAt[name] = nil, nil
+  end
+  rearm.inFlight[groupName] = nil
+  util.log("rearm %s refilled in place, %d units (%s was winchester)", groupName, #members, why)
   return true
-end
-
-local function nearPad(point, pads, clearance)
-  for _, pad in ipairs(pads) do
-    if util.distance(point, pad) < clearance then return true end
-  end
-  return false
-end
-
--- Behind the unit first, then around it, then twice as far. Never near a FARP pad or in water.
-function rearm.truckSpot(unit)
-  local spec = cfg()
-  local dist = spec.truckDistance or 30
-  local pads = {}
-  for _, pad in ipairs(CTD.dcs.helipads and CTD.dcs.helipads() or {}) do pads[#pads + 1] = { x = pad.x, y = pad.y } end
-  local clearance = spec.padClearance or 60
-  local back = (unit.heading or 0) + 180
-  for _, reach in ipairs({ dist, dist * 2 }) do
-    for k = 0, 7 do
-      local bearing = math.rad(back + k * 45)
-      local p = { x = unit.point.x + math.cos(bearing) * reach, y = unit.point.y + math.sin(bearing) * reach }
-      local wet = CTD.dcs.inWater and CTD.dcs.inWater(p)
-      if not wet and not nearPad(p, pads, clearance) then return p end
-    end
-  end
-  return nil
-end
-
-local function sharedTruck(point)
-  local radius = cfg().shareRadius or 150
-  for name, t in pairs(rearm.trucks) do
-    if util.distance(point, t.point) <= radius then return name end
-  end
-  return nil
-end
-
-function rearm.removeTruck(name)
-  if not rearm.trucks[name] then return end
-  rearm.trucks[name] = nil
-  for unitName, truck in pairs(rearm.servedBy) do
-    if truck == name then
-      rearm.servedBy[unitName] = nil
-      rearm.shots[unitName] = nil
-    end
-  end
-  if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(name) end
-  util.log("rearm truck %s removed", name)
-end
-
-local function release(unitName)
-  local truck = rearm.servedBy[unitName]
-  rearm.servedBy[unitName] = nil
-  rearm.shots[unitName] = nil
-  if not truck or not rearm.trucks[truck] then return end
-  for _, other in pairs(rearm.servedBy) do
-    if other == truck then return end
-  end
-  rearm.removeTruck(truck)
-end
-
-function rearm.sendTruck(unit, now)
-  local shared = sharedTruck(unit.point)
-  if shared then
-    rearm.servedBy[unit.name] = shared
-    util.log("rearm %s covered by %s", unit.name, shared)
-    return shared
-  end
-  local spot = rearm.truckSpot(unit)
-  if not spot then
-    util.log("rearm %s has no clear spot for a truck", unit.name)
-    return nil
-  end
-  rearm.serial = rearm.serial + 1
-  local name = string.format("CTD Rearm %03d", rearm.serial)
-  local spawned = CTD.dcs.spawnRearmTruck and CTD.dcs.spawnRearmTruck(name, cfg().truck or "Ural-375", spot, unit.heading or 0)
-  if not spawned then return nil end
-  rearm.trucks[spawned] = { point = spot, placedAt = now, expires = now + (cfg().truckSeconds or 600) }
-  rearm.servedBy[unit.name] = spawned
-  util.log("rearm %s winchester, truck %s placed", unit.name, spawned)
-  return spawned
 end
 
 function rearm.tick()
   local now = CTD.dcs.now and CTD.dcs.now() or 0
   local wait = cfg().seconds or 120
-  local stay = cfg().refillSeconds or 180
-  local alive = {}
+  local flightCap = cfg().inFlightSeconds or 180
+  local alive, members, due = {}, {}, {}
   for _, unit in ipairs(CTD.dcs.redGround and CTD.dcs.redGround() or {}) do
     if unit.point and not excluded(unit.name, unit.group) and (unit.rounds or rearm.shots[unit.name]) then
       alive[unit.name] = true
       remember(unit)
-      local truck = rearm.servedBy[unit.name]
-      if truck and not rearm.trucks[truck] then
-        rearm.servedBy[unit.name] = nil
-        truck = nil
-      end
-      if truck then
-        -- The truck stays long enough for DCS to reload, even when getAmmo already looks full.
-        if now - rearm.trucks[truck].placedAt >= stay and rearm.full(unit) then
-          util.log("rearm %s full", unit.name)
-          release(unit.name)
-        end
-      elseif rearm.winchester(unit) then
+      local group = unit.group or unit.name
+      members[group] = members[group] or {}
+      table.insert(members[group], unit.name)
+      if rearm.winchester(unit) then
         if not rearm.dryAt[unit.name] then
           rearm.dryAt[unit.name] = now
-          util.log("rearm %s winchester, truck in %d s", unit.name, wait)
-        elseif now - rearm.dryAt[unit.name] >= wait then
-          if rearm.sendTruck(unit, now) then rearm.dryAt[unit.name] = nil end
+          util.log("rearm %s winchester, refill in %d s", unit.name, wait)
+        elseif now - rearm.dryAt[unit.name] >= wait and not due[group] then
+          due[group] = unit.name
         end
       else
         rearm.dryAt[unit.name] = nil
       end
     end
   end
+  for group, dryUnit in pairs(due) do
+    local late = now - rearm.dryAt[dryUnit] >= wait + flightCap
+    if late or not stillFlying(group) then
+      rearm.refill(group, members[group], dryUnit)
+    end
+  end
   for name in pairs(rearm.loadout) do
     if not alive[name] then
       rearm.loadout[name], rearm.display[name], rearm.dryAt[name], rearm.shots[name] = nil, nil, nil, nil
-      if rearm.servedBy[name] then release(name) end
     end
-  end
-  for name, t in pairs(rearm.trucks) do
-    if now >= t.expires then rearm.removeTruck(name) end
   end
   if not rearm.counted then
     rearm.counted = true
@@ -243,11 +179,6 @@ end
 
 function rearm.start()
   reset()
-  rearm.counted = nil
-  -- A truck is never saved, but one can survive a script reload in the same mission.
-  if CTD.dcs.groupNamesWithPrefix and CTD.dcs.destroyGroup then
-    for _, name in ipairs(CTD.dcs.groupNamesWithPrefix("CTD Rearm ")) do CTD.dcs.destroyGroup(name) end
-  end
   CTD.events.on("shot", rearm.onShot)
   local every = cfg().tickSeconds or 10
   CTD.every(every, rearm.tick, every)

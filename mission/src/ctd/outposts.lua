@@ -373,7 +373,6 @@ function outposts.respondToLoss(event)
     return
   end
   if CTD.dcs.isPrisoner and (CTD.dcs.isPrisoner(name) or CTD.dcs.isPrisoner(groupName)) then return end
-  if CTD.dcs.isRearmTruck and (CTD.dcs.isRearmTruck(name) or CTD.dcs.isRearmTruck(groupName)) then return end
   local remembered = outposts.remembered(name) or outposts.remembered(groupName)
   if not remembered and (outposts.suppressedLoss(name) or outposts.suppressedLoss(groupName)) then return end
   if factoryUnit(name) or factoryUnit(groupName) or reliefUnit(name) or reliefUnit(groupName) then return end

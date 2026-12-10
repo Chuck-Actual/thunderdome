@@ -306,17 +306,25 @@ function fake.new()
   w.attributes = {}
   function dcs.unitAttributes(typeName) return w.attributes[typeName] end
   function dcs.isPrisoner(name) return type(name) == "string" and name:sub(1, 13) == "CTD Prisoner " end
-  function dcs.isRearmTruck(name) return type(name) == "string" and name:sub(1, 10) == "CTD Rearm " end
-  function dcs.notCombatant(name) return dcs.isPrisoner(name) or dcs.isRearmTruck(name) end
-  function dcs.spawnRearmTruck(name, typeName, point, headingDeg)
-    w.rearmTrucks = w.rearmTrucks or {}
-    table.insert(w.rearmTrucks, name)
-    w.groups[name] = {
-      template = typeName, alias = name, pos = util.toVec2(point), heading = headingDeg, alive = 1,
-      side = "red", kind = "rearm", hidden = true,
-    }
-    return name
+  function dcs.notCombatant(name) return dcs.isPrisoner(name) end
+  -- The real one replaces the group with its living units, which DCS loads full.
+  w.refills = {}
+  function dcs.respawnInPlace(name)
+    local g = w.groups[name]
+    if not g or (g.alive or 0) <= 0 then return false end
+    w.refills[name] = (w.refills[name] or 0) + 1
+    for _, u in ipairs(g.units or {}) do
+      if u.alive then
+        if u.full then
+          u.rounds = {}
+          for k, v in pairs(u.full) do u.rounds[k] = v end
+        end
+        if u.type == "S-200_Launcher" then u.ammo = 1 end
+      end
+    end
+    return true
   end
+  function dcs.weaponInFlight(weapon) return type(weapon) == "table" and weapon.flying == true end
   w.prisonersSpawned = {}
   function dcs.spawnPrisoners(name, typeName, point, count)
     w.groups[name] = { template = typeName, alias = name, pos = util.toVec2(point), alive = count, side = "red", kind = "prisoner" }

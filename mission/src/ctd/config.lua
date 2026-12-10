@@ -292,22 +292,14 @@ CTD.config = {
     radarSpacing = 150,
   },
 
-  -- When any weapon on a red ground unit runs out, a hidden ammo truck is placed beside it after
-  -- this wait and DCS refills the unit. DCS refills only inside 200 m of a supply truck.
+  -- When any weapon on a red ground unit runs out, its group is put back in place after this wait
+  -- with only its living units, which come back full. A DCS supply truck takes far longer.
   -- Blue is not refilled by the script.
   redRearm = {
     -- Testing. 120 is 2 minutes. Raise it later.
     seconds = 120,
-    truck = "Ural-375",
-    -- The truck is this far from the unit. It stays at least refillSeconds so DCS can reload,
-    -- leaves once the unit is full after that, and leaves anyway after truckSeconds.
-    truckDistance = 30,
-    refillSeconds = 180,
-    truckSeconds = 600,
-    -- A truck already this close to a dry unit covers it, so a second one is not placed.
-    shareRadius = 150,
-    -- Nothing is placed within this distance of a FARP pad. A vehicle there blows up spawns.
-    padClearance = 60,
+    -- A group with a missile still in the air waits, up to this long, so the missile keeps guiding.
+    inFlightSeconds = 180,
     tickSeconds = 10,
   },
 

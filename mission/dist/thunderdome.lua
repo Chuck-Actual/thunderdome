@@ -570,22 +570,14 @@ CTD.config = {
     radarSpacing = 150,
   },
 
-  -- When any weapon on a red ground unit runs out, a hidden ammo truck is placed beside it after
-  -- this wait and DCS refills the unit. DCS refills only inside 200 m of a supply truck.
+  -- When any weapon on a red ground unit runs out, its group is put back in place after this wait
+  -- with only its living units, which come back full. A DCS supply truck takes far longer.
   -- Blue is not refilled by the script.
   redRearm = {
     -- Testing. 120 is 2 minutes. Raise it later.
     seconds = 120,
-    truck = "Ural-375",
-    -- The truck is this far from the unit. It stays at least refillSeconds so DCS can reload,
-    -- leaves once the unit is full after that, and leaves anyway after truckSeconds.
-    truckDistance = 30,
-    refillSeconds = 180,
-    truckSeconds = 600,
-    -- A truck already this close to a dry unit covers it, so a second one is not placed.
-    shareRadius = 150,
-    -- Nothing is placed within this distance of a FARP pad. A vehicle there blows up spawns.
-    padClearance = 60,
+    -- A group with a missile still in the air waits, up to this long, so the missile keeps guiding.
+    inFlightSeconds = 180,
     tickSeconds = 10,
   },
 
@@ -1391,63 +1383,8 @@ function dcs.isPrisoner(name)
   return type(name) == "string" and name:sub(1, 13) == "CTD Prisoner "
 end
 
--- A rearm truck is red only so DCS lets it refill red units. It does not hold ground or count as a loss.
-function dcs.isRearmTruck(name)
-  return type(name) == "string" and name:sub(1, 10) == "CTD Rearm "
-end
-
 function dcs.notCombatant(name)
-  return dcs.isPrisoner(name) or dcs.isRearmTruck(name)
-end
-
--- A red ammo truck that DCS uses to refill red ground within its 200 m circle. Hidden on the
--- F10 map, invisible to AI, immortal, and holding fire, so it changes nothing but the ammo.
-function dcs.spawnRearmTruck(name, typeName, point, headingDeg)
-  if type(name) ~= "string" or name == "" or not coalition or not coalition.addGroup then return nil end
-  local vec = util.toVec2(point)
-  local groupData = {
-    visible = false,
-    hidden = true,
-    hiddenOnPlanner = true,
-    hiddenOnMFD = true,
-    task = "Ground Nothing",
-    name = name,
-    x = vec.x,
-    y = vec.y,
-    start_time = 0,
-    route = { points = { { x = vec.x, y = vec.y, type = "Off Road", action = "Off Road", speed = 0 } } },
-    units = {
-      {
-        type = typeName,
-        name = name,
-        skill = "Average",
-        x = vec.x,
-        y = vec.y,
-        heading = math.rad(headingDeg or 0),
-        playerCanDrive = false,
-      },
-    },
-  }
-  local countryId = country and country.id and country.id.RUSSIA or 0
-  local ok, err = pcall(coalition.addGroup, countryId, Group.Category.GROUND, groupData)
-  if not ok then
-    util.log("rearm truck %s failed: %s", name, tostring(err))
-    return nil
-  end
-  local function calm()
-    local g = Group.getByName(name)
-    if not g or not g:isExist() then return end
-    local c = g:getController()
-    if not c then return end
-    if AI and AI.Option and AI.Option.Ground then
-      pcall(c.setOption, c, AI.Option.Ground.id.ROE, AI.Option.Ground.val.ROE.WEAPON_HOLD)
-    end
-    pcall(c.setCommand, c, { id = "SetInvisible", params = { value = true } })
-    pcall(c.setCommand, c, { id = "SetImmortal", params = { value = true } })
-  end
-  calm()
-  CTD.after(1, calm)
-  return name
+  return dcs.isPrisoner(name)
 end
 
 local function unitInfo(u)
@@ -1573,6 +1510,7 @@ function dcs.spawnGroup(template, point, alias, headingDeg, routeTo, onRoad, tas
       AddPropVehicle = src.AddPropVehicle,
     }
   end
+  for _, u in ipairs(placed) do dcs.skills[u.name] = u.skill end
   local action = onRoad and "On Road" or "Off Road"
   local speed = onRoad and routeSpeed(80) or 0
   local dest = routeTo and util.toVec2(routeTo) or nil
@@ -1643,6 +1581,7 @@ function dcs.spawnBattery(alias, units)
       transportable = { randomTransportable = false },
     }
   end
+  for _, u in ipairs(placed) do dcs.skills[u.name] = u.skill end
   local groupData = {
     visible = true,
     lateActivation = false,
@@ -1955,6 +1894,12 @@ end
 
 function dcs.destroyWeapon(weapon)
   if weapon and weapon.isExist and weapon:isExist() then weapon:destroy() end
+end
+
+function dcs.weaponInFlight(weapon)
+  if not weapon or not weapon.isExist then return false end
+  local ok, alive = pcall(weapon.isExist, weapon)
+  return ok and alive == true
 end
 
 local HELO_AGL = 304.8 -- 1000 ft above the ground, not above the sea
@@ -2792,38 +2737,55 @@ local function staticDetails(obj)
   return typeName, category, shape, known.farp == true
 end
 
+-- The skill the editor or a SPAWN template gave a unit. DCS has no getter on a live unit.
+-- Script spawns note theirs in dcs.skills.
+dcs.skills = dcs.skills or {}
+local function unitSkill(name, typeName)
+  if dcs.skills[name] then return dcs.skills[name] end
+  local db = _DATABASE and _DATABASE.Templates and _DATABASE.Templates.Units
+  local rec = db and db[name]
+  local skill = rec and rec.Template and rec.Template.skill
+  if type(skill) == "string" and skill ~= "Random" then return skill end
+  return (typeName or ""):sub(1, 7) == "NASAMS_" and "Excellent" or "Average"
+end
+
+local function snapshotGroup(g, kind)
+  if not g or not g:isExist() then return nil end
+  local units = {}
+  for _, u in ipairs(g:getUnits() or {}) do
+    if u:isExist() and u:getLife() > 0 then
+      if u.getPlayerName and u:getPlayerName() then return nil end
+      local p = u:getPoint()
+      units[#units + 1] = {
+        name = u:getName(),
+        type = u:getTypeName(),
+        x = p.x,
+        y = p.z,
+        heading = headingOf(u),
+        skill = unitSkill(u:getName(), u:getTypeName()),
+      }
+    end
+  end
+  if #units == 0 then return nil end
+  return {
+    kind = kind,
+    name = g:getName(),
+    coalition = SIDES[g:getCoalition()] or "blue",
+    country = g:getUnit(1) and g:getUnit(1):getCountry() or 2,
+    x = units[1].x,
+    y = units[1].y,
+    heading = units[1].heading,
+    units = units,
+  }
+end
+
 -- Ground groups, ships, and statics that are actually in the world right now.
 function dcs.snapshotGround()
   if not coalition or not coalition.getGroups then return {} end
   local out = {}
   local function pushGroup(g, kind)
-    if not g or not g:isExist() then return end
-    local units = {}
-    for _, u in ipairs(g:getUnits() or {}) do
-      if u:isExist() and u:getLife() > 0 then
-        if u.getPlayerName and u:getPlayerName() then return end
-        local p = u:getPoint()
-        units[#units + 1] = {
-          name = u:getName(),
-          type = u:getTypeName(),
-          x = p.x,
-          y = p.z,
-          heading = headingOf(u),
-          skill = (u:getTypeName() or ""):sub(1, 7) == "NASAMS_" and "Excellent" or "Average",
-        }
-      end
-    end
-    if #units == 0 then return end
-    out[#out + 1] = {
-      kind = kind,
-      name = g:getName(),
-      coalition = SIDES[g:getCoalition()] or "blue",
-      country = g:getUnit(1) and g:getUnit(1):getCountry() or 2,
-      x = units[1].x,
-      y = units[1].y,
-      heading = units[1].heading,
-      units = units,
-    }
+    local obj = snapshotGroup(g, kind)
+    if obj then out[#out + 1] = obj end
   end
   for _, sideId in ipairs({ 0, 1, 2 }) do
     for _, g in ipairs(coalition.getGroups(sideId, Group.Category.GROUND) or {}) do
@@ -2941,6 +2903,22 @@ function dcs.spawnSnapshot(obj)
   local category = obj.kind == "ship" and Group.Category.SHIP or Group.Category.GROUND
   local ok = pcall(coalition.addGroup, obj.country or country.id.USA, category, groupData)
   return ok
+end
+
+-- DCS cannot reload a live ground unit from Lua. This puts the group back with only its living
+-- units, under the same names, where they stand now, so every one of them is full again.
+-- Dead units stay dead. A remembered destination is driven to again.
+function dcs.respawnInPlace(groupName)
+  if not Group or not Group.getByName or not coalition or not coalition.addGroup then return false end
+  local ok, g = pcall(Group.getByName, groupName)
+  if not ok or not g then return false end
+  local okS, obj = pcall(snapshotGroup, g, "vehicle")
+  if not okS or not obj then return false end
+  local route = CTD.state and CTD.state.routes and CTD.state.routes[groupName]
+  if type(route) == "table" and route.x and route.y then
+    obj.route = { x = route.x, y = route.y, onRoad = route.onRoad == true, speed = route.speed or 80 }
+  end
+  return dcs.spawnSnapshot(obj)
 end
 
 function dcs.spawnVehicle(name, typeName, point, headingDeg)
@@ -3344,7 +3322,6 @@ local EXCLUDE_PREFIXES = {
   "CTD Pilot ",
   "Downed Pilot",
   "CTD Prisoner ",
-  "CTD Rearm ",
   "CTD Documents ",
 }
 
@@ -6315,7 +6292,6 @@ function outposts.respondToLoss(event)
     return
   end
   if CTD.dcs.isPrisoner and (CTD.dcs.isPrisoner(name) or CTD.dcs.isPrisoner(groupName)) then return end
-  if CTD.dcs.isRearmTruck and (CTD.dcs.isRearmTruck(name) or CTD.dcs.isRearmTruck(groupName)) then return end
   local remembered = outposts.remembered(name) or outposts.remembered(groupName)
   if not remembered and (outposts.suppressedLoss(name) or outposts.suppressedLoss(groupName)) then return end
   if factoryUnit(name) or factoryUnit(groupName) or reliefUnit(name) or reliefUnit(groupName) then return end
@@ -8147,26 +8123,26 @@ CTD = CTD or {}
 
 local util = CTD.util
 
--- Red ground rearm, one unit at a time. A unit is winchester when any weapon it was loaded with
--- is spent. Two signs count: getAmmo no longer lists that weapon, or the unit's own shot events
--- add up to its starting count. The shots are needed because getAmmo on a ground launcher can
--- keep reporting the missile after it has left the rail. config.redRearm.seconds after
--- winchester, a hidden red ammo truck is placed beside the unit and DCS refills it in place.
--- The unit is not removed or rebuilt. Blue is never refilled here. Nothing runs on a restart.
+-- Red ground rearm. A unit is winchester when any weapon it was loaded with is spent. Two signs
+-- count: getAmmo no longer lists that weapon, or the unit's own shot events add up to its
+-- starting count. The shots are needed because getAmmo on an S-200 launcher keeps reporting the
+-- missile after it has left the rail. config.redRearm.seconds after winchester, the unit's group
+-- is put back where it stands with only its living units, under the same names, full of ammo.
+-- DCS has no Lua call that reloads a live ground unit, and a DCS supply truck takes far longer.
+-- Dead units are not brought back. Blue is never refilled here. Nothing runs on a restart.
 local rearm = {}
 CTD.rearm = rearm
 
 local function cfg() return CTD.config.redRearm or {} end
 
 local function reset()
-  rearm.serial = 0
   rearm.loadout = {}   -- unit name -> weapon -> fullest count seen
   rearm.display = {}   -- unit name -> display name -> weapon key
   rearm.shots = {}     -- unit name -> weapon -> shots since the last refill
   rearm.dryAt = {}
-  rearm.servedBy = {}  -- unit name -> truck name
-  rearm.trucks = {}    -- truck name -> { point, placedAt, expires }
+  rearm.inFlight = {}  -- group name -> weapons it has fired that may still be in the air
   rearm.typesLogged = {}
+  rearm.counted = nil
 end
 reset()
 
@@ -8226,6 +8202,11 @@ function rearm.onShot(event)
   local shots = rearm.shots[name] or {}
   shots[key] = (shots[key] or 0) + 1
   rearm.shots[name] = shots
+  if event.groupName and event.weapon then
+    local list = rearm.inFlight[event.groupName] or {}
+    list[#list + 1] = event.weapon
+    rearm.inFlight[event.groupName] = list
+  end
   local full = rearm.loadout[name] and rearm.loadout[name][key]
   util.log("rearm %s fired %s (%d of %s)", name, key, shots[key], full and tostring(full) or "?")
 end
@@ -8249,134 +8230,65 @@ function rearm.winchester(unit)
   return false
 end
 
-function rearm.full(unit)
-  if not unit.rounds then return true end
-  for weapon, count in pairs(rearm.loadout[unit.name] or {}) do
-    if (unit.rounds[weapon] or 0) < count then return false end
+-- Respawning a SAM group drops the guidance of a missile it has in the air, so that waits.
+local function stillFlying(groupName)
+  local list = rearm.inFlight[groupName]
+  if not list then return false end
+  local kept = {}
+  for _, w in ipairs(list) do
+    if CTD.dcs.weaponInFlight and CTD.dcs.weaponInFlight(w) then kept[#kept + 1] = w end
   end
+  rearm.inFlight[groupName] = #kept > 0 and kept or nil
+  return #kept > 0
+end
+
+function rearm.refill(groupName, members, why)
+  if not CTD.dcs.respawnInPlace or not CTD.dcs.respawnInPlace(groupName) then
+    util.log("rearm %s could not be put back", groupName)
+    return false
+  end
+  for _, name in ipairs(members) do
+    rearm.shots[name], rearm.dryAt[name] = nil, nil
+  end
+  rearm.inFlight[groupName] = nil
+  util.log("rearm %s refilled in place, %d units (%s was winchester)", groupName, #members, why)
   return true
-end
-
-local function nearPad(point, pads, clearance)
-  for _, pad in ipairs(pads) do
-    if util.distance(point, pad) < clearance then return true end
-  end
-  return false
-end
-
--- Behind the unit first, then around it, then twice as far. Never near a FARP pad or in water.
-function rearm.truckSpot(unit)
-  local spec = cfg()
-  local dist = spec.truckDistance or 30
-  local pads = {}
-  for _, pad in ipairs(CTD.dcs.helipads and CTD.dcs.helipads() or {}) do pads[#pads + 1] = { x = pad.x, y = pad.y } end
-  local clearance = spec.padClearance or 60
-  local back = (unit.heading or 0) + 180
-  for _, reach in ipairs({ dist, dist * 2 }) do
-    for k = 0, 7 do
-      local bearing = math.rad(back + k * 45)
-      local p = { x = unit.point.x + math.cos(bearing) * reach, y = unit.point.y + math.sin(bearing) * reach }
-      local wet = CTD.dcs.inWater and CTD.dcs.inWater(p)
-      if not wet and not nearPad(p, pads, clearance) then return p end
-    end
-  end
-  return nil
-end
-
-local function sharedTruck(point)
-  local radius = cfg().shareRadius or 150
-  for name, t in pairs(rearm.trucks) do
-    if util.distance(point, t.point) <= radius then return name end
-  end
-  return nil
-end
-
-function rearm.removeTruck(name)
-  if not rearm.trucks[name] then return end
-  rearm.trucks[name] = nil
-  for unitName, truck in pairs(rearm.servedBy) do
-    if truck == name then
-      rearm.servedBy[unitName] = nil
-      rearm.shots[unitName] = nil
-    end
-  end
-  if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(name) end
-  util.log("rearm truck %s removed", name)
-end
-
-local function release(unitName)
-  local truck = rearm.servedBy[unitName]
-  rearm.servedBy[unitName] = nil
-  rearm.shots[unitName] = nil
-  if not truck or not rearm.trucks[truck] then return end
-  for _, other in pairs(rearm.servedBy) do
-    if other == truck then return end
-  end
-  rearm.removeTruck(truck)
-end
-
-function rearm.sendTruck(unit, now)
-  local shared = sharedTruck(unit.point)
-  if shared then
-    rearm.servedBy[unit.name] = shared
-    util.log("rearm %s covered by %s", unit.name, shared)
-    return shared
-  end
-  local spot = rearm.truckSpot(unit)
-  if not spot then
-    util.log("rearm %s has no clear spot for a truck", unit.name)
-    return nil
-  end
-  rearm.serial = rearm.serial + 1
-  local name = string.format("CTD Rearm %03d", rearm.serial)
-  local spawned = CTD.dcs.spawnRearmTruck and CTD.dcs.spawnRearmTruck(name, cfg().truck or "Ural-375", spot, unit.heading or 0)
-  if not spawned then return nil end
-  rearm.trucks[spawned] = { point = spot, placedAt = now, expires = now + (cfg().truckSeconds or 600) }
-  rearm.servedBy[unit.name] = spawned
-  util.log("rearm %s winchester, truck %s placed", unit.name, spawned)
-  return spawned
 end
 
 function rearm.tick()
   local now = CTD.dcs.now and CTD.dcs.now() or 0
   local wait = cfg().seconds or 120
-  local stay = cfg().refillSeconds or 180
-  local alive = {}
+  local flightCap = cfg().inFlightSeconds or 180
+  local alive, members, due = {}, {}, {}
   for _, unit in ipairs(CTD.dcs.redGround and CTD.dcs.redGround() or {}) do
     if unit.point and not excluded(unit.name, unit.group) and (unit.rounds or rearm.shots[unit.name]) then
       alive[unit.name] = true
       remember(unit)
-      local truck = rearm.servedBy[unit.name]
-      if truck and not rearm.trucks[truck] then
-        rearm.servedBy[unit.name] = nil
-        truck = nil
-      end
-      if truck then
-        -- The truck stays long enough for DCS to reload, even when getAmmo already looks full.
-        if now - rearm.trucks[truck].placedAt >= stay and rearm.full(unit) then
-          util.log("rearm %s full", unit.name)
-          release(unit.name)
-        end
-      elseif rearm.winchester(unit) then
+      local group = unit.group or unit.name
+      members[group] = members[group] or {}
+      table.insert(members[group], unit.name)
+      if rearm.winchester(unit) then
         if not rearm.dryAt[unit.name] then
           rearm.dryAt[unit.name] = now
-          util.log("rearm %s winchester, truck in %d s", unit.name, wait)
-        elseif now - rearm.dryAt[unit.name] >= wait then
-          if rearm.sendTruck(unit, now) then rearm.dryAt[unit.name] = nil end
+          util.log("rearm %s winchester, refill in %d s", unit.name, wait)
+        elseif now - rearm.dryAt[unit.name] >= wait and not due[group] then
+          due[group] = unit.name
         end
       else
         rearm.dryAt[unit.name] = nil
       end
     end
   end
+  for group, dryUnit in pairs(due) do
+    local late = now - rearm.dryAt[dryUnit] >= wait + flightCap
+    if late or not stillFlying(group) then
+      rearm.refill(group, members[group], dryUnit)
+    end
+  end
   for name in pairs(rearm.loadout) do
     if not alive[name] then
       rearm.loadout[name], rearm.display[name], rearm.dryAt[name], rearm.shots[name] = nil, nil, nil, nil
-      if rearm.servedBy[name] then release(name) end
     end
-  end
-  for name, t in pairs(rearm.trucks) do
-    if now >= t.expires then rearm.removeTruck(name) end
   end
   if not rearm.counted then
     rearm.counted = true
@@ -8388,11 +8300,6 @@ end
 
 function rearm.start()
   reset()
-  rearm.counted = nil
-  -- A truck is never saved, but one can survive a script reload in the same mission.
-  if CTD.dcs.groupNamesWithPrefix and CTD.dcs.destroyGroup then
-    for _, name in ipairs(CTD.dcs.groupNamesWithPrefix("CTD Rearm ")) do CTD.dcs.destroyGroup(name) end
-  end
   CTD.events.on("shot", rearm.onShot)
   local every = cfg().tickSeconds or 10
   CTD.every(every, rearm.tick, every)
@@ -8831,7 +8738,6 @@ end
 function prisoners.destroyed(name, info)
   if type(name) ~= "string" or prisoners.handled[name] then return false end
   if CTD.dcs.isPrisoner and CTD.dcs.isPrisoner(name) then return false end
-  if CTD.dcs.isRearmTruck and CTD.dcs.isRearmTruck(name) then return false end
   local rec = recentHit(name)
   if not rec then return false end
   local side = info.coalition or rec.coalition

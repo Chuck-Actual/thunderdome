@@ -23,7 +23,6 @@ local EXCLUDE_PREFIXES = {
   "CTD Pilot ",
   "Downed Pilot",
   "CTD Prisoner ",
-  "CTD Rearm ",
   "CTD Documents ",
 }
 

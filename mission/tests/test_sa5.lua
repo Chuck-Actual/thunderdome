@@ -184,7 +184,7 @@ T.test("a restart throws the saved battery away and places one full site", funct
   T.eq(again, 1)
 end)
 
-T.test("each SA-5 launcher is rearmed on its own after it fires, and the battery is not rebuilt", function()
+T.test("a fired SA-5 rail is refilled in place 2 minutes later, without a new battery", function()
   local w = setup()
   CTD.sa5.seed()
   local groupName, rails = nil, {}
@@ -203,13 +203,10 @@ T.test("each SA-5 launcher is rearmed on its own after it fires, and the battery
   CTD.rearm.tick()
   T.eq(w.spawnCount, before, "no new battery")
   T.eq(w.groups[groupName].alive, 9, "the same group, every piece still there")
-  local placed = {}
-  for _, g in pairs(w.groups) do
-    if g.kind == "rearm" and g.alive > 0 then placed[#placed + 1] = g end
-  end
-  T.eq(#placed, 1, "one truck, for the launcher that fired")
-  T.ok(CTD.util.distance(placed[1].pos, rail.point) <= 70)
-  T.ok(CTD.util.distance(placed[1].pos, rails[2].point) > 150, "the other rails were not dry")
+  T.eq(w.refills[groupName], 1, "the group was put back in place")
+  w.t = w.t + 300
+  CTD.rearm.tick()
+  T.eq(w.refills[groupName], 1, "once")
   CTD.sa5.tick()
   T.eq(CTD.state.sa5.CTD_SA5_Petra.cleared, nil)
 end)

@@ -457,63 +457,8 @@ function dcs.isPrisoner(name)
   return type(name) == "string" and name:sub(1, 13) == "CTD Prisoner "
 end
 
--- A rearm truck is red only so DCS lets it refill red units. It does not hold ground or count as a loss.
-function dcs.isRearmTruck(name)
-  return type(name) == "string" and name:sub(1, 10) == "CTD Rearm "
-end
-
 function dcs.notCombatant(name)
-  return dcs.isPrisoner(name) or dcs.isRearmTruck(name)
-end
-
--- A red ammo truck that DCS uses to refill red ground within its 200 m circle. Hidden on the
--- F10 map, invisible to AI, immortal, and holding fire, so it changes nothing but the ammo.
-function dcs.spawnRearmTruck(name, typeName, point, headingDeg)
-  if type(name) ~= "string" or name == "" or not coalition or not coalition.addGroup then return nil end
-  local vec = util.toVec2(point)
-  local groupData = {
-    visible = false,
-    hidden = true,
-    hiddenOnPlanner = true,
-    hiddenOnMFD = true,
-    task = "Ground Nothing",
-    name = name,
-    x = vec.x,
-    y = vec.y,
-    start_time = 0,
-    route = { points = { { x = vec.x, y = vec.y, type = "Off Road", action = "Off Road", speed = 0 } } },
-    units = {
-      {
-        type = typeName,
-        name = name,
-        skill = "Average",
-        x = vec.x,
-        y = vec.y,
-        heading = math.rad(headingDeg or 0),
-        playerCanDrive = false,
-      },
-    },
-  }
-  local countryId = country and country.id and country.id.RUSSIA or 0
-  local ok, err = pcall(coalition.addGroup, countryId, Group.Category.GROUND, groupData)
-  if not ok then
-    util.log("rearm truck %s failed: %s", name, tostring(err))
-    return nil
-  end
-  local function calm()
-    local g = Group.getByName(name)
-    if not g or not g:isExist() then return end
-    local c = g:getController()
-    if not c then return end
-    if AI and AI.Option and AI.Option.Ground then
-      pcall(c.setOption, c, AI.Option.Ground.id.ROE, AI.Option.Ground.val.ROE.WEAPON_HOLD)
-    end
-    pcall(c.setCommand, c, { id = "SetInvisible", params = { value = true } })
-    pcall(c.setCommand, c, { id = "SetImmortal", params = { value = true } })
-  end
-  calm()
-  CTD.after(1, calm)
-  return name
+  return dcs.isPrisoner(name)
 end
 
 local function unitInfo(u)
@@ -639,6 +584,7 @@ function dcs.spawnGroup(template, point, alias, headingDeg, routeTo, onRoad, tas
       AddPropVehicle = src.AddPropVehicle,
     }
   end
+  for _, u in ipairs(placed) do dcs.skills[u.name] = u.skill end
   local action = onRoad and "On Road" or "Off Road"
   local speed = onRoad and routeSpeed(80) or 0
   local dest = routeTo and util.toVec2(routeTo) or nil
@@ -709,6 +655,7 @@ function dcs.spawnBattery(alias, units)
       transportable = { randomTransportable = false },
     }
   end
+  for _, u in ipairs(placed) do dcs.skills[u.name] = u.skill end
   local groupData = {
     visible = true,
     lateActivation = false,
@@ -1021,6 +968,12 @@ end
 
 function dcs.destroyWeapon(weapon)
   if weapon and weapon.isExist and weapon:isExist() then weapon:destroy() end
+end
+
+function dcs.weaponInFlight(weapon)
+  if not weapon or not weapon.isExist then return false end
+  local ok, alive = pcall(weapon.isExist, weapon)
+  return ok and alive == true
 end
 
 local HELO_AGL = 304.8 -- 1000 ft above the ground, not above the sea
@@ -1858,38 +1811,55 @@ local function staticDetails(obj)
   return typeName, category, shape, known.farp == true
 end
 
+-- The skill the editor or a SPAWN template gave a unit. DCS has no getter on a live unit.
+-- Script spawns note theirs in dcs.skills.
+dcs.skills = dcs.skills or {}
+local function unitSkill(name, typeName)
+  if dcs.skills[name] then return dcs.skills[name] end
+  local db = _DATABASE and _DATABASE.Templates and _DATABASE.Templates.Units
+  local rec = db and db[name]
+  local skill = rec and rec.Template and rec.Template.skill
+  if type(skill) == "string" and skill ~= "Random" then return skill end
+  return (typeName or ""):sub(1, 7) == "NASAMS_" and "Excellent" or "Average"
+end
+
+local function snapshotGroup(g, kind)
+  if not g or not g:isExist() then return nil end
+  local units = {}
+  for _, u in ipairs(g:getUnits() or {}) do
+    if u:isExist() and u:getLife() > 0 then
+      if u.getPlayerName and u:getPlayerName() then return nil end
+      local p = u:getPoint()
+      units[#units + 1] = {
+        name = u:getName(),
+        type = u:getTypeName(),
+        x = p.x,
+        y = p.z,
+        heading = headingOf(u),
+        skill = unitSkill(u:getName(), u:getTypeName()),
+      }
+    end
+  end
+  if #units == 0 then return nil end
+  return {
+    kind = kind,
+    name = g:getName(),
+    coalition = SIDES[g:getCoalition()] or "blue",
+    country = g:getUnit(1) and g:getUnit(1):getCountry() or 2,
+    x = units[1].x,
+    y = units[1].y,
+    heading = units[1].heading,
+    units = units,
+  }
+end
+
 -- Ground groups, ships, and statics that are actually in the world right now.
 function dcs.snapshotGround()
   if not coalition or not coalition.getGroups then return {} end
   local out = {}
   local function pushGroup(g, kind)
-    if not g or not g:isExist() then return end
-    local units = {}
-    for _, u in ipairs(g:getUnits() or {}) do
-      if u:isExist() and u:getLife() > 0 then
-        if u.getPlayerName and u:getPlayerName() then return end
-        local p = u:getPoint()
-        units[#units + 1] = {
-          name = u:getName(),
-          type = u:getTypeName(),
-          x = p.x,
-          y = p.z,
-          heading = headingOf(u),
-          skill = (u:getTypeName() or ""):sub(1, 7) == "NASAMS_" and "Excellent" or "Average",
-        }
-      end
-    end
-    if #units == 0 then return end
-    out[#out + 1] = {
-      kind = kind,
-      name = g:getName(),
-      coalition = SIDES[g:getCoalition()] or "blue",
-      country = g:getUnit(1) and g:getUnit(1):getCountry() or 2,
-      x = units[1].x,
-      y = units[1].y,
-      heading = units[1].heading,
-      units = units,
-    }
+    local obj = snapshotGroup(g, kind)
+    if obj then out[#out + 1] = obj end
   end
   for _, sideId in ipairs({ 0, 1, 2 }) do
     for _, g in ipairs(coalition.getGroups(sideId, Group.Category.GROUND) or {}) do
@@ -2007,6 +1977,22 @@ function dcs.spawnSnapshot(obj)
   local category = obj.kind == "ship" and Group.Category.SHIP or Group.Category.GROUND
   local ok = pcall(coalition.addGroup, obj.country or country.id.USA, category, groupData)
   return ok
+end
+
+-- DCS cannot reload a live ground unit from Lua. This puts the group back with only its living
+-- units, under the same names, where they stand now, so every one of them is full again.
+-- Dead units stay dead. A remembered destination is driven to again.
+function dcs.respawnInPlace(groupName)
+  if not Group or not Group.getByName or not coalition or not coalition.addGroup then return false end
+  local ok, g = pcall(Group.getByName, groupName)
+  if not ok or not g then return false end
+  local okS, obj = pcall(snapshotGroup, g, "vehicle")
+  if not okS or not obj then return false end
+  local route = CTD.state and CTD.state.routes and CTD.state.routes[groupName]
+  if type(route) == "table" and route.x and route.y then
+    obj.route = { x = route.x, y = route.y, onRoad = route.onRoad == true, speed = route.speed or 80 }
+  end
+  return dcs.spawnSnapshot(obj)
 end
 
 function dcs.spawnVehicle(name, typeName, point, headingDeg)

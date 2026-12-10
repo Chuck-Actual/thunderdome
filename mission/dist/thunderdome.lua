@@ -683,7 +683,7 @@ CTD.config = {
     laserCodes = { 1688, 1113 },
     seeDistance = 10 * 1609.344,
     smokeColor = "green",
-    callsigns = { "Anvil", "Warrior", "Pointer", "Eyeball", "Sundown" },
+    callsigns = { "Anvil", "Pointer", "Eyeball", "Sundown", "Longbow", "Hammer", "Voodoo", "Outlaw", "Ghost", "Talon" },
     -- No practice row. Red targets are spawned in Olympus. A living red unit near Paphos
     -- locks that airfield's parking, so those units stay well clear of it.
     -- Set range to a table of airfield, miles, spacing, and vehicles to place a row again.
@@ -3496,9 +3496,53 @@ function dcs.spawnJtacRange(spec)
   util.log("jtac range: %d vehicles %.1f miles from %s", placed, miles, airfield)
 end
 
+local function jtacMenuSign(items)
+  local parts = {}
+  for _, item in ipairs(items or {}) do
+    parts[#parts + 1] = item.label or ""
+    if item.items then parts[#parts + 1] = "{" .. jtacMenuSign(item.items) .. "}" end
+  end
+  return table.concat(parts, "|")
+end
+
+local function tellJtacGroup(groupName, text)
+  if type(text) ~= "string" or text == "" then return end
+  local okG, g = pcall(Group.getByName, groupName)
+  if okG and g and g.isExist and g:isExist() and g.getUnits then
+    local okU, units = pcall(function() return g:getUnits() end)
+    for _, u in ipairs(okU and units or {}) do
+      local named = u.getPlayerName and u:getPlayerName()
+      if u.isExist and u:isExist() and named and named ~= "" then
+        dcs.messageToUnit(u:getName(), text, 25)
+        return
+      end
+    end
+  end
+  dcs.message("blue", text, 25)
+end
+
+local function addJtacItems(moose, parent, items, playerGroup)
+  for _, item in ipairs(items or {}) do
+    local label = item.label
+    local action = item.action
+    local children = item.items
+    if type(children) == "table" then
+      local sub = MENU_GROUP:New(moose, label, parent)
+      addJtacItems(moose, sub, children, playerGroup)
+    else
+      MENU_GROUP_COMMAND:New(moose, label, parent, function()
+        local text = CTD.jtac.perform(playerGroup, action)
+        tellJtacGroup(playerGroup, text)
+        if jtacRuntime.menus then jtacRuntime.menus[playerGroup] = nil end
+        dcs.refreshJtacMenu()
+      end)
+    end
+  end
+end
+
 function dcs.refreshJtacMenu()
   if not MENU_GROUP or not MENU_GROUP_COMMAND or not GROUP or not GROUP.FindByName then return end
-  if not CTD.jtac or type(CTD.jtac.menu) ~= "table" then return end
+  if not CTD.jtac or not CTD.jtac.radioMenu then return end
   jtacRuntime.menus = jtacRuntime.menus or {}
   local seen = {}
   for _, player in ipairs(dcs.players()) do
@@ -3509,26 +3553,25 @@ function dcs.refreshJtacMenu()
       if group and group.getName then okN, name = pcall(function() return group:getName() end) end
       if okN and type(name) == "string" and name ~= "" then
         seen[name] = true
-        if not jtacRuntime.menus[name] then
+        local tree = CTD.jtac.radioMenu(name)
+        local signature = jtacMenuSign(tree)
+        if jtacRuntime.menus[name] ~= signature then
           local found, moose = pcall(GROUP.FindByName, GROUP, name)
           if found and moose then
             if dcs.resetGroupMenu then dcs.resetGroupMenu(moose, "JTAC") end
             local root = MENU_GROUP:New(moose, "JTAC")
-            local unitName = player.unitName
-            for _, item in ipairs(CTD.jtac.menu) do
-              local label, command = item[1], item[2]
-              MENU_GROUP_COMMAND:New(moose, label, root, function()
-                dcs.messageToUnit(unitName, CTD.jtac.command(command), 25)
-              end)
-            end
-            jtacRuntime.menus[name] = true
+            addJtacItems(moose, root, tree, name)
+            jtacRuntime.menus[name] = signature
           end
         end
       end
     end
   end
   for name in pairs(jtacRuntime.menus) do
-    if not seen[name] then jtacRuntime.menus[name] = nil end
+    if not seen[name] then
+      jtacRuntime.menus[name] = nil
+      if CTD.jtac.sessions then CTD.jtac.sessions[name] = nil end
+    end
   end
 end
 
@@ -3542,6 +3585,7 @@ function dcs.stopJtacLaser(name)
   local held = jtacRuntime.spots[name]
   if held and held.spot and held.spot.destroy then pcall(held.spot.destroy, held.spot) end
   jtacRuntime.spots[name] = nil
+  jtacRuntime.current[name] = nil
 end
 
 function dcs.removeJtac(group, name)
@@ -3614,38 +3658,28 @@ function dcs.jtacCandidates(origin)
   return out
 end
 
-function dcs.refreshJtacLasers(entries, code)
-  entries = entries or {}
-  code = tonumber(code) or 1688
-  local views = {}
-  for _, entry in ipairs(entries) do
+function dcs.jtacSeen(groupName)
+  local _, point = dcs.jtacEye(groupName)
+  return dcs.jtacCandidates(point)
+end
+
+function dcs.refreshJtacLasers(entries)
+  for _, entry in ipairs(entries or {}) do
+    local task = entry.task
     local unit, point = dcs.jtacEye(entry.name)
-    views[entry.name] = { unit = unit, point = point, candidates = dcs.jtacCandidates(point) }
-  end
-  local taken, keep = {}, {}
-  local function claim(entry, current)
-    local view = views[entry.name]
-    if not view or not view.unit or not CTD.jtac or not CTD.jtac.pick then return end
-    local picked = CTD.jtac.pick(current, view.candidates, taken)
-    if not picked then return end
-    if current and picked.name ~= current.unitName then return end
-    keep[entry.name] = picked
-    taken[picked.name] = true
-  end
-  for _, entry in ipairs(entries) do
-    local current = jtacRuntime.current[entry.name]
-    if current then claim(entry, current) end
-  end
-  for _, entry in ipairs(entries) do
-    if not keep[entry.name] then claim(entry, nil) end
-  end
-  for _, entry in ipairs(entries) do
-    local picked = keep[entry.name]
-    local view = views[entry.name]
-    if not picked or not view or not view.unit then
+    local picked
+    if task and task.unitName and unit then
+      for _, row in ipairs(dcs.jtacCandidates(point)) do
+        if row.name == task.unitName then
+          picked = row
+          break
+        end
+      end
+    end
+    local code = task and tonumber(task.code) or 1688
+    if not picked or not unit then
       dcs.stopJtacLaser(entry.name)
-      jtacRuntime.current[entry.name] = nil
-    elseif dcs.holdLaser(entry.name, view.unit, picked, code) then
+    elseif dcs.holdLaser(entry.name, unit, picked, code) then
       jtacRuntime.current[entry.name] = {
         typeName = picked.type,
         code = code,
@@ -10064,30 +10098,51 @@ local util = CTD.util
 -- Blue ground JTAC. dcs.lua holds the laser. This module decides who qualifies, which
 -- target they keep, and the check-in text. Ciribob CTLD is not loaded: his JTAC lives
 -- inside that script, and a second CTLD would fight the MOOSE one this mission already runs.
-local jtac = { active = {}, callsigns = {}, nextCall = 0 }
+local jtac = { active = {}, callsigns = {}, nextCall = 0, tasks = {}, sessions = {} }
 CTD.jtac = jtac
 
 local function cfg()
   return CTD.config.jtac or {}
 end
 
--- CTLD's live group is "<template>-<random>#001" (SPAWN:NewWithAlias, then SPAWN appends #001).
--- The late-activated template name has neither marker, so the editor group does not lase.
-function jtac.qualifies(name)
-  if type(name) ~= "string" or name == "" then return false end
-  -- The practice-target names start with this. They are red units, not a laser team.
-  if name:sub(1, 12) == "JTAC Target " then return false end
-  for _, template in ipairs(cfg().templates or {}) do
-    if type(template) == "string" and template ~= "" then
-      if name == template then return false end
-      if name:sub(1, #template) == template then
-        local mark = name:sub(#template + 1, #template + 1)
-        if mark == "-" or mark == "#" then return true end
+-- A live CTLD group is "<template>-<random>#001" or, when CTLD uses the cargo name,
+-- "<cargo>-<random>#001". The late-activated template itself has neither mark.
+-- Only the JTAC squads and the JTAC Humvee match. A standard squad, a mortar, a TOW
+-- Humvee, or an MG Humvee does not, even when the name happens to contain those letters.
+function jtac.spawnedFrom(name, prefix)
+  if type(name) ~= "string" or type(prefix) ~= "string" or prefix == "" then return false end
+  if name == prefix then return false end
+  if name:sub(1, #prefix) ~= prefix then return false end
+  local mark = name:sub(#prefix + 1, #prefix + 1)
+  return mark == "-" or mark == "#"
+end
+
+function jtac.cargoNames()
+  local want = {}
+  for _, template in ipairs(cfg().templates or {}) do want[template] = true end
+  local names = {}
+  local function take(list)
+    for _, row in ipairs(list or {}) do
+      if type(row) == "table" and want[row.template] and type(row.name) == "string" and row.name ~= "" then
+        names[#names + 1] = row.name
       end
     end
   end
-  -- A group spawned in Olympus lases when its name contains JTAC.
-  return name:upper():find("JTAC", 1, true) ~= nil
+  take(CTD.config and CTD.config.troops)
+  take(CTD.config and CTD.config.vehicles)
+  return names
+end
+
+function jtac.qualifies(name)
+  if type(name) ~= "string" or name == "" then return false end
+  if name:sub(1, 12) == "JTAC Target " then return false end
+  for _, template in ipairs(cfg().templates or {}) do
+    if jtac.spawnedFrom(name, template) then return true end
+  end
+  for _, cargo in ipairs(jtac.cargoNames()) do
+    if jtac.spawnedFrom(name, cargo) then return true end
+  end
+  return false
 end
 
 function jtac.groupName(group)
@@ -10150,6 +10205,8 @@ function jtac.drop(name, why)
   if not group then return false end
   jtac.active[name] = nil
   jtac.callsigns[name] = nil
+  jtac.tasks[name] = nil
+  for _, session in pairs(jtac.sessions) do session[name] = nil end
   if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("jtac-team-" .. name) end
   if CTD.dcs.removeJtac then CTD.dcs.removeJtac(group, name) end
   util.log("jtac: %s dropped its laser (%s)", name, why or "gone")
@@ -10175,19 +10232,85 @@ function jtac.kind(name)
 end
 
 function jtac.laserCode()
-  if jtac.code then return jtac.code end
   local codes = cfg().laserCodes or {}
   return codes[1] or 1688
 end
 
-function jtac.setCode(code)
+function jtac.codeAllowed(code)
+  code = tonumber(code)
   for _, allowed in ipairs(cfg().laserCodes or {}) do
-    if allowed == code then
-      jtac.code = code
-      return true
-    end
+    if allowed == code then return true end
   end
   return false
+end
+
+function jtac.mapLabel(name)
+  local call = jtac.callsigns[name] or "JTAC"
+  if call:sub(1, 5) == "JTAC " then return call end
+  return "JTAC " .. call
+end
+
+function jtac.smokeColorList()
+  local have = CTD.config and CTD.config.markers and CTD.config.markers.smokeColors or {}
+  local order = { "green", "red", "white", "orange", "blue" }
+  local out = {}
+  for _, name in ipairs(order) do
+    if have[name] ~= nil then out[#out + 1] = { name = name, color = have[name] } end
+  end
+  if #out == 0 then
+    out = {
+      { name = "green", color = 0 }, { name = "red", color = 1 }, { name = "white", color = 2 },
+      { name = "orange", color = 3 }, { name = "blue", color = 4 },
+    }
+  end
+  return out
+end
+
+function jtac.seen(team)
+  if not CTD.dcs.jtacSeen then return {} end
+  local ok, rows = pcall(CTD.dcs.jtacSeen, team)
+  if not ok or type(rows) ~= "table" then return {} end
+  local copy = {}
+  for i, row in ipairs(rows) do copy[i] = row end
+  table.sort(copy, function(a, b) return (a.distance or 0) < (b.distance or 0) end)
+  return copy
+end
+
+function jtac.findSeen(team, unitName)
+  for _, row in ipairs(jtac.seen(team)) do
+    if row.name == unitName then return row end
+  end
+end
+
+function jtac.isIn(player, team)
+  local session = jtac.sessions[player]
+  return session ~= nil and session[team] == true
+end
+
+function jtac.anyoneIn(team)
+  for _, session in pairs(jtac.sessions) do
+    if session[team] then return true end
+  end
+  return false
+end
+
+function jtac.milesText(distance)
+  local miles = (tonumber(distance) or 0) / 1609.344
+  local shown = math.floor(miles + 0.5)
+  if shown < 1 then return "<1 mi" end
+  return string.format("%d mi", shown)
+end
+
+function jtac.targetLabel(row, used)
+  local base = string.format("%s (%s)", row.type or row.name or "target", jtac.milesText(row.distance))
+  local label = base
+  local n = 2
+  while used[label] do
+    label = string.format("%s %d", base, n)
+    n = n + 1
+  end
+  used[label] = true
+  return label
 end
 
 -- Keep the target this JTAC already holds when it is still in the list and not taken.
@@ -10218,59 +10341,130 @@ end
 function jtac.report()
   local contacts = CTD.dcs.jtacContacts and CTD.dcs.jtacContacts() or {}
   local names = sortedActive()
-  if #names == 0 then return "No JTAC is on the ground. Drop a JTAC squad or Humvee, or name the Olympus group with JTAC in it." end
-  local miles = (tonumber(cfg().seeDistance) or (10 * 1609.344)) / 1609.344
+  if #names == 0 then return "No JTAC is on the ground. Drop a JTAC squad or the JTAC Humvee." end
   local lines = {}
   for _, name in ipairs(names) do
-    local call = jtac.callsigns[name] or name
+    local call = jtac.mapLabel(name)
+    local task = jtac.tasks[name]
     local seen = contacts[name]
-    if type(seen) == "table" and seen.typeName then
-      local dist = (tonumber(seen.distance) or 0) / 1609.344
-      lines[#lines + 1] = string.format("%s (%s): lasing %s, code %s, %.1f miles.",
-        call, jtac.kind(name), seen.typeName, tostring(seen.code or jtac.laserCode()), dist)
+    if task and type(seen) == "table" and seen.typeName then
+      lines[#lines + 1] = string.format("%s: lasing %s, code %d, %s.",
+        call, seen.typeName, tonumber(task.code) or tonumber(seen.code) or jtac.laserCode(), jtac.milesText(seen.distance))
+    elseif task then
+      lines[#lines + 1] = string.format("%s: lasing %s, code %d.", call, task.typeName or "target", tonumber(task.code) or jtac.laserCode())
     else
-      lines[#lines + 1] = string.format("%s (%s): no target within %.0f miles.", call, jtac.kind(name), miles)
+      lines[#lines + 1] = string.format("%s: standing by.", call)
     end
   end
   return table.concat(lines, "\n")
 end
 
-function jtac.smokeTargets()
-  local contacts = CTD.dcs.jtacContacts and CTD.dcs.jtacContacts() or {}
-  local colorName = cfg().smokeColor or "green"
-  local colors = CTD.config.markers and CTD.config.markers.smokeColors or {}
-  local color = colors[colorName] or 0
-  local lines = {}
-  for _, name in ipairs(sortedActive()) do
-    local seen = contacts[name]
-    if type(seen) == "table" and seen.point and CTD.dcs.smoke then
-      CTD.dcs.smoke(seen.point, color)
-      lines[#lines + 1] = string.format("%s: %s smoke on %s.", jtac.callsigns[name] or name, colorName, seen.typeName or "target")
-    end
-  end
-  if #lines == 0 then return "No JTAC has a target to smoke." end
-  return table.concat(lines, "\n")
+function jtac.checkInLabel(name)
+  return "Check-IN " .. jtac.mapLabel(name):upper()
 end
 
--- F10 > JTAC. The same lines the chat commands run.
-jtac.menu = {
-  { "Check in", "-jtac" },
-  { "Smoke targets", "-jtac smoke" },
-  { "Laser 1688", "-jtac 1688" },
-  { "Laser 1113 for Su-25T", "-jtac 1113" },
-}
+function jtac.coordinateText(row)
+  local kind = row.type or row.name or "Target"
+  local grid = CTD.dcs.mgrsFull and CTD.dcs.mgrsFull(row.point)
+  if type(grid) == "string" and grid ~= "" then return string.format("%s at %s.", kind, grid) end
+  local point = row.point or {}
+  return string.format("%s at x %.0f, y %.0f.", kind, tonumber(point.x) or 0, tonumber(point.y) or 0)
+end
+
+function jtac.unitActions(team, row)
+  local smokeItems = {}
+  for _, color in ipairs(jtac.smokeColorList()) do
+    local title = color.name:sub(1, 1):upper() .. color.name:sub(2)
+    smokeItems[#smokeItems + 1] = {
+      label = title,
+      action = { kind = "smoke", team = team, unit = row.name, color = color.name },
+    }
+  end
+  return {
+    { label = "Display Coordinates", action = { kind = "coords", team = team, unit = row.name } },
+    { label = "Smoke Target", items = smokeItems },
+    { label = "Lase Target 1688", action = { kind = "lase", team = team, unit = row.name, code = 1688 } },
+    { label = "Lase Target 1113", action = { kind = "lase", team = team, unit = row.name, code = 1113 } },
+  }
+end
+
+-- F10 > JTAC > Check-IN JTAC ANVIL > BTR-80 (5 mi) > the unit commands, and Check Out.
+function jtac.radioMenu(player)
+  local teams = sortedActive()
+  table.sort(teams, function(a, b) return jtac.mapLabel(a) < jtac.mapLabel(b) end)
+  if #teams == 0 then
+    return { { label = "No JTAC on the ground", action = { kind = "none" } } }
+  end
+  local items = {}
+  for _, name in ipairs(teams) do
+    local label = jtac.checkInLabel(name)
+    if not jtac.isIn(player, name) then
+      items[#items + 1] = { label = label, action = { kind = "in", team = name } }
+    else
+      local children = {}
+      local used = {}
+      local seen = jtac.seen(name)
+      for i = 1, math.min(#seen, 8) do
+        local row = seen[i]
+        children[#children + 1] = { label = jtac.targetLabel(row, used), items = jtac.unitActions(name, row) }
+      end
+      if #seen == 0 then
+        children[#children + 1] = { label = "No targets in sight", action = { kind = "quiet" } }
+      end
+      children[#children + 1] = { label = "Check Out", action = { kind = "out", team = name } }
+      items[#items + 1] = { label = label, items = children }
+    end
+  end
+  return items
+end
+
+function jtac.perform(player, action)
+  action = action or {}
+  if action.kind == "none" then return "No JTAC is on the ground. Drop a JTAC squad or the JTAC Humvee." end
+  if action.kind == "quiet" then return "No targets in sight." end
+  local team = action.team
+  if not team or not jtac.active[team] then return "That JTAC is gone." end
+  local shown = jtac.mapLabel(team):upper()
+  if action.kind == "in" then
+    jtac.sessions[player] = jtac.sessions[player] or {}
+    jtac.sessions[player][team] = true
+    return "Checked in with " .. shown .. "."
+  end
+  if action.kind == "out" then
+    local session = jtac.sessions[player]
+    if session then session[team] = nil end
+    if not jtac.anyoneIn(team) then
+      jtac.tasks[team] = nil
+      if CTD.dcs.stopJtacLaser then CTD.dcs.stopJtacLaser(team) end
+    end
+    return "Checked out from " .. shown .. "."
+  end
+  if not jtac.isIn(player, team) then return "Check in with that JTAC first." end
+  local row = jtac.findSeen(team, action.unit)
+  if not row then return "That unit is no longer in sight." end
+  if action.kind == "coords" then return jtac.mapLabel(team) .. ": " .. jtac.coordinateText(row) end
+  if action.kind == "lase" then
+    if not jtac.codeAllowed(action.code) then return "That laser code is not available." end
+    jtac.tasks[team] = { unitName = row.name, code = action.code, typeName = row.type }
+    return string.format("%s lasing %s, code %d.", shown, row.type or "target", action.code)
+  end
+  if action.kind == "smoke" then
+    local color
+    for _, entry in ipairs(jtac.smokeColorList()) do
+      if entry.name == action.color then color = entry.color end
+    end
+    if color == nil or not row.point or not CTD.dcs.smoke then return "Smoke is not available." end
+    CTD.dcs.smoke(row.point, color)
+    return string.format("%s: %s smoke on %s.", shown, action.color, row.type or "target")
+  end
+  return "Use F10 > JTAC."
+end
 
 function jtac.command(text)
   local cmd = util.trim(text or ""):lower()
   if cmd:sub(1, 1) == "/" then cmd = "-" .. cmd:sub(2) end
   if cmd == "-jtac" then return jtac.report() end
-  if cmd == "-jtac smoke" then return jtac.smokeTargets() end
-  local digits = cmd:match("^%-jtac (%d+)$")
-  local code = tonumber(digits)
-  if code and jtac.setCode(code) then
-    return string.format("JTAC laser code is %d.", code)
-  end
-  return "JTAC: /jtac or -jtac checks in. /jtac smoke marks the target. /jtac 1688 or /jtac 1113 sets the code."
+  return "Use F10 > JTAC. Check in with one team, then pick the unit."
 end
 
 -- Start designation for a group that is already on the ground. A second call does not add it again.
@@ -10288,7 +10482,7 @@ function jtac.adopt(group)
   local call = jtac.assignCallsign(name)
   jtac.hold(name)
   jtac.refreshMarks()
-  util.log("jtac: %s (%s) is lasing", call, name)
+  util.log("jtac: %s (%s) is standing by", call, name)
   return true
 end
 
@@ -10300,7 +10494,7 @@ function jtac.refreshMarks()
   if not CTD.dcs.drawLabel or not CTD.dcs.groupPosition then return end
   for name in pairs(jtac.active) do
     local point = CTD.dcs.groupPosition(name)
-    if point then CTD.dcs.drawLabel("jtac-team-" .. name, "blue", point, jtac.callsigns[name] or "JTAC", 14) end
+    if point then CTD.dcs.drawLabel("jtac-team-" .. name, "blue", point, jtac.mapLabel(name), 14) end
   end
 end
 
@@ -10364,9 +10558,9 @@ function jtac.tick()
   if not CTD.dcs.refreshJtacLasers then return end
   local list = {}
   for name, group in pairs(jtac.active) do
-    list[#list + 1] = { name = name, group = group, callsign = jtac.callsigns[name] }
+    list[#list + 1] = { name = name, group = group, callsign = jtac.callsigns[name], task = jtac.tasks[name] }
   end
-  CTD.dcs.refreshJtacLasers(list, jtac.laserCode())
+  CTD.dcs.refreshJtacLasers(list)
 end
 
 function jtac.start()
@@ -13094,7 +13288,7 @@ function CTD.start()
   CTD.persistence.start()
 
   CTD.persistence.save()
-  CTD.dcs.message("all", CTD.config.campaignName .. " is live. F10 > CSAR > Report on duty to hear downed pilots. F10 > JTAC > Check in once a JTAC squad or Humvee is on the ground. Chat: -lives, -farps, -mash", 30)
+  CTD.dcs.message("all", CTD.config.campaignName .. " is live. F10 > CSAR > Report on duty to hear downed pilots. F10 > JTAC > Check-IN with one team. Chat: -lives, -farps, -mash", 30)
 end
 
 return CTD

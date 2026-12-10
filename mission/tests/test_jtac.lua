@@ -25,6 +25,7 @@ T.test("JTAC laser codes are 1688 and 1113, with a 10 mile see distance and gree
   T.eq(CTD.config.jtac.seeDistance, 10 * 1609.344, "see distance")
   T.eq(CTD.config.jtac.smokeColor, "green", "smoke")
   T.eq(#CTD.config.jtac.templates, 3, "three templates")
+  T.eq(#CTD.config.jtac.callsigns, 10, "ten callsigns")
   for _, template in ipairs(CTD.config.jtac.templates) do
     T.ok(listed(template), template .. " is a troop or vehicle template")
   end
@@ -39,8 +40,11 @@ T.test("spawned JTAC squads and the JTAC Humvee qualify, and the template group 
   T.ok(not CTD.jtac.qualifies("CTD_TPL_BLUE_INF_JTAC_6"))
   T.ok(not CTD.jtac.qualifies("CTD_TPL_BLUE_INF_JTAC_2"))
   T.ok(not CTD.jtac.qualifies("CTD_TPL_BLUE_HMMWV_JTAC"))
-  T.ok(CTD.jtac.qualifies("JTAC Anvil"), "an Olympus group with JTAC in the name")
-  T.ok(CTD.jtac.qualifies("jtac team"))
+  T.ok(CTD.jtac.qualifies("JTAC (6)-12#001"), "the JTAC squad cargo name")
+  T.ok(CTD.jtac.qualifies("HMMWV M1025 JTAC-4#001"), "the JTAC Humvee cargo name")
+  T.ok(not CTD.jtac.qualifies("JTAC Anvil"), "a loose name is not a team")
+  T.ok(not CTD.jtac.qualifies("jtac team"))
+  T.ok(not CTD.jtac.qualifies("M1043 HMMWV MG-1#001"))
   T.ok(not CTD.jtac.qualifies("JTAC Target tank"), "a practice target is not a team")
 end)
 
@@ -54,6 +58,7 @@ T.test("a standard squad, mortar, special ops, and a TOW Humvee do not lase", fu
     "CTD_TPL_BLUE_INF_MORTAR_6-1#001",
     "CTD_TPL_BLUE_INF_SOF_6-1#001",
     "CTD_TPL_BLUE_HMMWV_TOW-4#001",
+    "CTD_TPL_BLUE_HMMWV_MG-2#001",
     "CTD_TPL_BLUE_ABRAMS-1#001",
   }
   for _, name in ipairs(names) do
@@ -121,32 +126,69 @@ T.test("a JTAC keeps its target, and a second JTAC takes the next nearest", func
   T.eq(lost.name, "T-72-1", "a dead target is replaced by the nearest")
 end)
 
-T.test("check-in names the team once and smoke marks only a current target", function()
+T.test("check-in is one team, and lase and smoke hit only the unit that was clicked", function()
   local w = T.fresh()
-  T.eq(CTD.jtac.command("-jtac"), "No JTAC is on the ground. Drop a JTAC squad or Humvee, or name the Olympus group with JTAC in it.")
+  T.eq(CTD.jtac.command("-jtac"), "No JTAC is on the ground. Drop a JTAC squad or the JTAC Humvee.")
   local squad = group("CTD_TPL_BLUE_INF_JTAC_6-48291#001", true)
   local humvee = group("CTD_TPL_BLUE_HMMWV_JTAC-3#001", true)
+  local rifle = group("CTD_TPL_BLUE_INF_STD_6-9#001", true)
+  local mg = group("CTD_TPL_BLUE_HMMWV_MG-8#001", true)
   T.ok(CTD.jtac.adopt(squad))
   T.ok(CTD.jtac.adopt(humvee))
+  T.ok(not CTD.jtac.adopt(rifle))
+  T.ok(not CTD.jtac.adopt(mg))
   T.eq(CTD.jtac.callsigns[squad.name], "Anvil")
-  T.eq(CTD.jtac.callsigns[humvee.name], "Warrior")
-  w.jtacContacts = {
-    [squad.name] = { typeName = "T-72B", code = 1688, distance = 2 * 1609.344, point = { x = 10, y = 20 } },
+  T.eq(CTD.jtac.callsigns[humvee.name], "Pointer")
+  T.eq(CTD.jtac.mapLabel(squad.name), "JTAC Anvil")
+  w.groups[squad.name] = { pos = { x = 10, y = 20 } }
+  CTD.jtac.refreshMarks()
+  T.eq(w.drawings["jtac-team-" .. squad.name].text, "JTAC Anvil")
+  w.jtacSeen = {
+    [squad.name] = {
+      { name = "BTR-1", type = "BTR-80", distance = 5 * 1609.344, point = { x = 5, y = 6 } },
+      { name = "T-72-1", type = "T-72B", distance = 2.3 * 1609.344, point = { x = 1, y = 2 } },
+    },
+    [humvee.name] = {
+      { name = "BMP-1", type = "BMP-2", distance = 4 * 1609.344, point = { x = 3, y = 4 } },
+    },
   }
-  local report = CTD.jtac.command("-jtac")
-  T.ok(report:find("Anvil %(squad%): lasing T%-72B, code 1688, 2%.0 miles.", 1, false) ~= nil, report)
-  T.ok(report:find("Warrior %(Humvee%): no target within 10 miles.", 1, false) ~= nil, report)
-  T.eq(CTD.jtac.command("-jtac smoke"), "Anvil: green smoke on T-72B.")
+  CTD.dcs.jtacSeen = function(name) return w.jtacSeen[name] or {} end
+  local menu = CTD.jtac.radioMenu("pilot-1")
+  T.eq(menu[1].label, "Check-IN JTAC ANVIL")
+  T.eq(menu[1].action.kind, "in")
+  T.eq(menu[2].label, "Check-IN JTAC POINTER")
+  T.eq(menu[1].items, nil)
+  T.eq(CTD.jtac.perform("pilot-1", menu[1].action), "Checked in with JTAC ANVIL.")
+  menu = CTD.jtac.radioMenu("pilot-1")
+  T.eq(menu[1].label, "Check-IN JTAC ANVIL")
+  T.eq(menu[1].items[1].label, "T-72B (2 mi)")
+  T.eq(menu[1].items[2].label, "BTR-80 (5 mi)")
+  T.eq(menu[1].items[3].label, "Check Out")
+  T.eq(menu[2].action.kind, "in", "Pointer stays checked out")
+  local btr = menu[1].items[2]
+  T.eq(btr.items[1].label, "Display Coordinates")
+  T.eq(btr.items[2].label, "Smoke Target")
+  T.eq(btr.items[3].label, "Lase Target 1688")
+  T.eq(btr.items[4].label, "Lase Target 1113")
+  T.eq(#btr.items[2].items, 5, "five smoke colors")
+  T.eq(CTD.jtac.perform("pilot-1", btr.items[3].action), "JTAC ANVIL lasing BTR-80, code 1688.")
+  T.eq(CTD.jtac.tasks[squad.name].unitName, "BTR-1")
+  T.eq(CTD.jtac.tasks[humvee.name], nil, "Pointer is not tasked")
+  local green
+  for _, item in ipairs(btr.items[2].items) do
+    if item.label == "Green" then green = item end
+  end
+  T.ok(CTD.jtac.perform("pilot-1", green.action):find("green smoke on BTR%-80", 1, false) ~= nil)
   T.eq(#w.smokes, 1, "one smoke")
+  T.eq(w.smokes[1].point.x, 5)
   T.eq(w.smokes[1].color, 0, "green")
-  T.eq(CTD.jtac.command("/jtac"), report, "a slash checks in the same way")
-  T.eq(CTD.jtac.menu[1][1], "Check in")
-  T.eq(CTD.jtac.menu[2][2], "-jtac smoke")
-  T.eq(CTD.jtac.menu[4][1], "Laser 1113 for Su-25T")
-  T.eq(CTD.jtac.command("-jtac 1113"), "JTAC laser code is 1113.")
-  T.eq(CTD.jtac.laserCode(), 1113)
-  T.ok(CTD.jtac.command("-jtac 9999"):find("checks in", 1, true) ~= nil, "an unknown code is refused")
-  T.eq(CTD.jtac.laserCode(), 1113, "the code stays")
+  T.ok(CTD.jtac.perform("pilot-1", btr.items[1].action):find("BTR-80 at 37S BV 00005 00006.", 1, true) ~= nil)
+  T.eq(CTD.jtac.perform("pilot-1", menu[1].items[3].action), "Checked out from JTAC ANVIL.")
+  T.eq(CTD.jtac.tasks[squad.name], nil)
+  menu = CTD.jtac.radioMenu("pilot-1")
+  T.eq(menu[1].action.kind, "in", "Anvil is a check-in command again")
+  T.eq(CTD.jtac.command("/jtac"):find("JTAC Anvil: standing by.", 1, true) ~= nil, true)
+  T.ok(CTD.jtac.command("-jtac 1113"):find("F10 > JTAC", 1, true) ~= nil)
 end)
 
 T.test("the practice range sits 4 miles out on flat ground, and a bowl is skipped", function()
@@ -175,15 +217,19 @@ T.test("the practice range sits 4 miles out on flat ground, and a bowl is skippe
   T.eq(CTD.config.jtac.range, nil, "the script does not place a practice row")
 end)
 
-T.test("a blue group named JTAC is picked up after it appears", function()
+T.test("a dropped JTAC squad is picked up, and a plain squad or Humvee is not", function()
   local w = T.fresh()
   CTD.jtac.start()
   T.eq(CTD.util.count(CTD.jtac.active), 0)
-  local team = group("JTAC Anvil", true)
-  local target = group("JTAC Target tank", true)
-  w.jtacOnGround = { team, target }
+  local team = group("CTD_TPL_BLUE_INF_JTAC_2-5#001", true)
+  local rifle = group("CTD_TPL_BLUE_INF_STD_12-2#001", true)
+  local humvee = group("CTD_TPL_BLUE_HMMWV_MG-6#001", true)
+  local loose = group("JTAC Anvil", true)
+  w.jtacOnGround = { team, rifle, humvee, loose }
   w.advance(5)
   T.eq(CTD.jtac.active[team.name], team)
-  T.eq(CTD.jtac.active[target.name], nil)
-  T.eq(CTD.jtac.callsigns[team.name], "Anvil")
+  T.eq(CTD.jtac.active[rifle.name], nil)
+  T.eq(CTD.jtac.active[humvee.name], nil)
+  T.eq(CTD.jtac.active[loose.name], nil)
+  T.eq(CTD.jtac.mapLabel(team.name), "JTAC Anvil")
 end)

@@ -2543,9 +2543,53 @@ function dcs.spawnJtacRange(spec)
   util.log("jtac range: %d vehicles %.1f miles from %s", placed, miles, airfield)
 end
 
+local function jtacMenuSign(items)
+  local parts = {}
+  for _, item in ipairs(items or {}) do
+    parts[#parts + 1] = item.label or ""
+    if item.items then parts[#parts + 1] = "{" .. jtacMenuSign(item.items) .. "}" end
+  end
+  return table.concat(parts, "|")
+end
+
+local function tellJtacGroup(groupName, text)
+  if type(text) ~= "string" or text == "" then return end
+  local okG, g = pcall(Group.getByName, groupName)
+  if okG and g and g.isExist and g:isExist() and g.getUnits then
+    local okU, units = pcall(function() return g:getUnits() end)
+    for _, u in ipairs(okU and units or {}) do
+      local named = u.getPlayerName and u:getPlayerName()
+      if u.isExist and u:isExist() and named and named ~= "" then
+        dcs.messageToUnit(u:getName(), text, 25)
+        return
+      end
+    end
+  end
+  dcs.message("blue", text, 25)
+end
+
+local function addJtacItems(moose, parent, items, playerGroup)
+  for _, item in ipairs(items or {}) do
+    local label = item.label
+    local action = item.action
+    local children = item.items
+    if type(children) == "table" then
+      local sub = MENU_GROUP:New(moose, label, parent)
+      addJtacItems(moose, sub, children, playerGroup)
+    else
+      MENU_GROUP_COMMAND:New(moose, label, parent, function()
+        local text = CTD.jtac.perform(playerGroup, action)
+        tellJtacGroup(playerGroup, text)
+        if jtacRuntime.menus then jtacRuntime.menus[playerGroup] = nil end
+        dcs.refreshJtacMenu()
+      end)
+    end
+  end
+end
+
 function dcs.refreshJtacMenu()
   if not MENU_GROUP or not MENU_GROUP_COMMAND or not GROUP or not GROUP.FindByName then return end
-  if not CTD.jtac or type(CTD.jtac.menu) ~= "table" then return end
+  if not CTD.jtac or not CTD.jtac.radioMenu then return end
   jtacRuntime.menus = jtacRuntime.menus or {}
   local seen = {}
   for _, player in ipairs(dcs.players()) do
@@ -2556,26 +2600,25 @@ function dcs.refreshJtacMenu()
       if group and group.getName then okN, name = pcall(function() return group:getName() end) end
       if okN and type(name) == "string" and name ~= "" then
         seen[name] = true
-        if not jtacRuntime.menus[name] then
+        local tree = CTD.jtac.radioMenu(name)
+        local signature = jtacMenuSign(tree)
+        if jtacRuntime.menus[name] ~= signature then
           local found, moose = pcall(GROUP.FindByName, GROUP, name)
           if found and moose then
             if dcs.resetGroupMenu then dcs.resetGroupMenu(moose, "JTAC") end
             local root = MENU_GROUP:New(moose, "JTAC")
-            local unitName = player.unitName
-            for _, item in ipairs(CTD.jtac.menu) do
-              local label, command = item[1], item[2]
-              MENU_GROUP_COMMAND:New(moose, label, root, function()
-                dcs.messageToUnit(unitName, CTD.jtac.command(command), 25)
-              end)
-            end
-            jtacRuntime.menus[name] = true
+            addJtacItems(moose, root, tree, name)
+            jtacRuntime.menus[name] = signature
           end
         end
       end
     end
   end
   for name in pairs(jtacRuntime.menus) do
-    if not seen[name] then jtacRuntime.menus[name] = nil end
+    if not seen[name] then
+      jtacRuntime.menus[name] = nil
+      if CTD.jtac.sessions then CTD.jtac.sessions[name] = nil end
+    end
   end
 end
 
@@ -2589,6 +2632,7 @@ function dcs.stopJtacLaser(name)
   local held = jtacRuntime.spots[name]
   if held and held.spot and held.spot.destroy then pcall(held.spot.destroy, held.spot) end
   jtacRuntime.spots[name] = nil
+  jtacRuntime.current[name] = nil
 end
 
 function dcs.removeJtac(group, name)
@@ -2661,38 +2705,28 @@ function dcs.jtacCandidates(origin)
   return out
 end
 
-function dcs.refreshJtacLasers(entries, code)
-  entries = entries or {}
-  code = tonumber(code) or 1688
-  local views = {}
-  for _, entry in ipairs(entries) do
+function dcs.jtacSeen(groupName)
+  local _, point = dcs.jtacEye(groupName)
+  return dcs.jtacCandidates(point)
+end
+
+function dcs.refreshJtacLasers(entries)
+  for _, entry in ipairs(entries or {}) do
+    local task = entry.task
     local unit, point = dcs.jtacEye(entry.name)
-    views[entry.name] = { unit = unit, point = point, candidates = dcs.jtacCandidates(point) }
-  end
-  local taken, keep = {}, {}
-  local function claim(entry, current)
-    local view = views[entry.name]
-    if not view or not view.unit or not CTD.jtac or not CTD.jtac.pick then return end
-    local picked = CTD.jtac.pick(current, view.candidates, taken)
-    if not picked then return end
-    if current and picked.name ~= current.unitName then return end
-    keep[entry.name] = picked
-    taken[picked.name] = true
-  end
-  for _, entry in ipairs(entries) do
-    local current = jtacRuntime.current[entry.name]
-    if current then claim(entry, current) end
-  end
-  for _, entry in ipairs(entries) do
-    if not keep[entry.name] then claim(entry, nil) end
-  end
-  for _, entry in ipairs(entries) do
-    local picked = keep[entry.name]
-    local view = views[entry.name]
-    if not picked or not view or not view.unit then
+    local picked
+    if task and task.unitName and unit then
+      for _, row in ipairs(dcs.jtacCandidates(point)) do
+        if row.name == task.unitName then
+          picked = row
+          break
+        end
+      end
+    end
+    local code = task and tonumber(task.code) or 1688
+    if not picked or not unit then
       dcs.stopJtacLaser(entry.name)
-      jtacRuntime.current[entry.name] = nil
-    elseif dcs.holdLaser(entry.name, view.unit, picked, code) then
+    elseif dcs.holdLaser(entry.name, unit, picked, code) then
       jtacRuntime.current[entry.name] = {
         typeName = picked.type,
         code = code,

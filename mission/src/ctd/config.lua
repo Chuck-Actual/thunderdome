@@ -405,7 +405,7 @@ CTD.config = {
     laserCodes = { 1688, 1113 },
     seeDistance = 10 * 1609.344,
     smokeColor = "green",
-    callsigns = { "Anvil", "Warrior", "Pointer", "Eyeball", "Sundown" },
+    callsigns = { "Anvil", "Pointer", "Eyeball", "Sundown", "Longbow", "Hammer", "Voodoo", "Outlaw", "Ghost", "Talon" },
     -- No practice row. Red targets are spawned in Olympus. A living red unit near Paphos
     -- locks that airfield's parking, so those units stay well clear of it.
     -- Set range to a table of airfield, miles, spacing, and vehicles to place a row again.

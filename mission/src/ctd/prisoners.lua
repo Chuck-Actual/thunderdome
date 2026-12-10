@@ -100,6 +100,7 @@ end
 function prisoners.destroyed(name, info)
   if type(name) ~= "string" or prisoners.handled[name] then return false end
   if CTD.dcs.isPrisoner and CTD.dcs.isPrisoner(name) then return false end
+  if CTD.dcs.isRearmTruck and CTD.dcs.isRearmTruck(name) then return false end
   local rec = recentHit(name)
   if not rec then return false end
   local side = info.coalition or rec.coalition

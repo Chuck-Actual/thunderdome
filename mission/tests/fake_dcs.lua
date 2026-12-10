@@ -153,13 +153,16 @@ function fake.new()
           if u.alive then living[#living + 1] = u end
         end
         for _, u in ipairs(living) do
-          local weapons = u.weapons
-          if weapons == nil and type(u.ammo) == "number" then weapons = u.ammo > 0 and 1 or 0 end
-          local armed = u.armed
-          if armed == nil then armed = (weapons or 0) > 0 end
+          -- A test sets rounds per weapon, or a single ammo number for one weapon. Spent weapons drop out.
+          local rounds = nil
+          if type(u.rounds) == "table" then
+            rounds = {}
+            for k, v in pairs(u.rounds) do if v > 0 then rounds[k] = v end end
+          elseif type(u.ammo) == "number" then
+            rounds = u.ammo > 0 and { main = u.ammo } or {}
+          end
           out[#out + 1] = {
-            name = u.name, group = gname, type = u.type, point = u.point, heading = u.heading,
-            ammo = u.ammo, weapons = weapons, armed = armed == true, siblings = #living,
+            name = u.name, group = gname, type = u.type, point = u.point, heading = u.heading, rounds = rounds,
           }
         end
       end
@@ -303,6 +306,17 @@ function fake.new()
   w.attributes = {}
   function dcs.unitAttributes(typeName) return w.attributes[typeName] end
   function dcs.isPrisoner(name) return type(name) == "string" and name:sub(1, 13) == "CTD Prisoner " end
+  function dcs.isRearmTruck(name) return type(name) == "string" and name:sub(1, 10) == "CTD Rearm " end
+  function dcs.notCombatant(name) return dcs.isPrisoner(name) or dcs.isRearmTruck(name) end
+  function dcs.spawnRearmTruck(name, typeName, point, headingDeg)
+    w.rearmTrucks = w.rearmTrucks or {}
+    table.insert(w.rearmTrucks, name)
+    w.groups[name] = {
+      template = typeName, alias = name, pos = util.toVec2(point), heading = headingDeg, alive = 1,
+      side = "red", kind = "rearm", hidden = true,
+    }
+    return name
+  end
   w.prisonersSpawned = {}
   function dcs.spawnPrisoners(name, typeName, point, count)
     w.groups[name] = { template = typeName, alias = name, pos = util.toVec2(point), alive = count, side = "red", kind = "prisoner" }

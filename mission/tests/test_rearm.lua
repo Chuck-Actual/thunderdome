@@ -1,118 +1,132 @@
 local T = _G.T
 
-local function tank(w, name, side, ammo, armed)
+local function tank(w, name, side, rounds)
   w.groups[name] = {
-    side = side, kind = "ground", alive = 1,
+    side = side, kind = "ground", alive = 1, pos = { x = 1000, y = 2000 },
     units = {
-      {
-        name = name, type = "T-72B", point = { x = 10, y = 20 }, heading = 90,
-        ammo = ammo, armed = armed, alive = true,
-      },
+      { name = name, type = "T-72B", point = { x = 1000, y = 2000 }, heading = 90, rounds = rounds, alive = true },
     },
   }
+  return w.groups[name].units[1]
 end
 
-T.test("a dry red ground unit is replaced after 2 minutes and a restart does not rebuild it", function()
+local function trucks(w)
+  local n = 0
+  for _, g in pairs(w.groups) do
+    if g.kind == "rearm" and g.alive > 0 then n = n + 1 end
+  end
+  return n
+end
+
+T.test("a red unit out of one weapon gets an ammo truck after 2 minutes and is not rebuilt", function()
   local w = T.fresh()
-  tank(w, "Tank", "red", 0, true)
+  local u = tank(w, "Tank", "red", { shell = 40, mg = 2000 })
   CTD.rearm.tick()
-  T.eq(w.groups["Tank"].alive, 1, "the mission starting does not rebuild it")
-  T.eq(w.groups["Tank"].units[1].alive, true)
+  u.rounds = { shell = 0, mg = 1500 }
+  CTD.rearm.tick()
+  T.eq(trucks(w), 0, "the wait starts at winchester")
   w.t = 119
   CTD.rearm.tick()
-  T.eq(w.groups["Tank"].alive, 1)
+  T.eq(trucks(w), 0)
   w.t = 120
   CTD.rearm.tick()
-  T.eq(w.groups["Tank"].alive, 0)
-  T.eq(w.groups["Tank#R001"] and w.groups["Tank#R001"].template, "T-72B")
-  T.eq(w.groups["Tank#R001"].side, "red")
-  T.eq(CTD.prisoners.handled["Tank"], true)
+  T.eq(trucks(w), 1, "a truck is placed")
+  T.eq(w.groups["Tank"].alive, 1, "the tank is the same unit")
+  T.eq(u.alive, true)
+  local truck = w.groups["CTD Rearm 001"]
+  T.eq(truck.template, "Ural-375")
+  T.eq(truck.side, "red")
+  T.eq(truck.hidden, true)
+  local d = CTD.util.distance(truck.pos, u.point)
+  T.ok(d >= 20 and d <= 70, "truck beside the unit " .. d)
+  T.ok(CTD.world.excluded("CTD Rearm 001"), "the truck is not saved")
+  u.rounds = { shell = 40, mg = 2000 }
+  w.t = 130
+  CTD.rearm.tick()
+  T.eq(truck.alive, 0, "the truck leaves once the unit is full")
 end)
 
-T.test("a red unit below the fullest of its type is rearmed after 2 minutes", function()
+T.test("a unit that has fired but still has every weapon is not rearmed", function()
   local w = T.fresh()
-  tank(w, "Full", "red", 40, true)
-  tank(w, "Low", "red", 30, true)
+  local u = tank(w, "Tank", "red", { shell = 40 })
   CTD.rearm.tick()
-  T.eq(w.groups["Full"].alive, 1)
-  T.eq(w.groups["Low"].alive, 1)
-  w.t = 120
+  u.rounds = { shell = 3 }
   CTD.rearm.tick()
-  T.eq(w.groups["Full"].alive, 1)
-  T.eq(w.groups["Full"].units[1].alive, true)
-  T.eq(w.groups["Low"].alive, 0)
-  T.eq(w.groups["Low#R001"].template, "T-72B")
+  w.t = 600
+  CTD.rearm.tick()
+  T.eq(trucks(w), 0)
 end)
 
-T.test("a shot marks a red unit even when getAmmo still shows a full load", function()
+T.test("a blue unit, an unarmed truck, and a hidden template get no rearm truck", function()
   local w = T.fresh()
-  tank(w, "Tank", "red", 40, true)
-  CTD.rearm.onShot({ initiatorName = "Tank", initiatorCoalition = "red", initiatorCategory = "ground" })
+  local blue = tank(w, "Blue", "blue", { shell = 40 })
+  local ural = tank(w, "Ural", "red", nil)
+  local tpl = tank(w, "CTD_TPL_RED_ARMOR", "red", { shell = 40 })
   CTD.rearm.tick()
-  T.eq(w.groups["Tank"].alive, 1)
-  w.t = 120
+  blue.rounds, tpl.rounds = {}, {}
   CTD.rearm.tick()
-  T.eq(w.groups["Tank"].alive, 0)
-  T.eq(w.groups["Tank#R001"].template, "T-72B")
+  w.t = 300
+  CTD.rearm.tick()
+  T.eq(trucks(w), 0)
+  T.eq(ural.alive, true)
 end)
 
-T.test("a red unit that fired every round is rearmed when a full one of its type remains", function()
+T.test("a truck that never fills the unit leaves after its time, and the wait starts again", function()
   local w = T.fresh()
-  tank(w, "Full", "red", 40, true)
-  w.groups["Empty"] = {
-    side = "red", kind = "ground", alive = 1,
-    units = {
-      {
-        name = "Empty", type = "T-72B", point = { x = 4, y = 5 }, heading = 0,
-        ammo = 0, weapons = 0, armed = false, alive = true,
-      },
-    },
-  }
+  local u = tank(w, "Tank", "red", { shell = 40 })
+  CTD.rearm.tick()
+  u.rounds = {}
   CTD.rearm.tick()
   w.t = 120
   CTD.rearm.tick()
-  T.eq(w.groups["Full"].units[1].alive, true)
-  T.eq(w.groups["Empty"].alive, 0)
-  T.eq(w.groups["Empty#R001"].template, "T-72B")
+  T.eq(trucks(w), 1)
+  w.t = 720
+  CTD.rearm.tick()
+  T.eq(trucks(w), 0, "gone after truckSeconds")
+  w.t = 730
+  CTD.rearm.tick()
+  w.t = 850
+  CTD.rearm.tick()
+  T.eq(trucks(w), 1, "a new truck after another 2 minutes")
 end)
 
-T.test("a blue unit and an unarmed red unit are not rearmed by the script", function()
+T.test("two dry units close together share one truck", function()
   local w = T.fresh()
-  tank(w, "Blue", "blue", 0, true)
-  tank(w, "Ural", "red", nil, false)
+  local a = tank(w, "A", "red", { shell = 40 })
+  local b = tank(w, "B", "red", { shell = 40 })
+  b.point = { x = 1050, y = 2000 }
+  CTD.rearm.tick()
+  a.rounds, b.rounds = {}, {}
+  CTD.rearm.tick()
   w.t = 120
   CTD.rearm.tick()
-  T.eq(w.groups["Blue"].alive, 1)
-  T.eq(w.groups["Blue"].units[1].alive, true)
-  T.eq(w.groups["Ural"].alive, 1)
-  T.eq(w.groups["Ural"].units[1].alive, true)
-  T.eq(w.groups["Blue#R001"], nil)
-  T.eq(w.groups["Ural#R001"], nil)
+  T.eq(trucks(w), 1)
+  a.rounds = { shell = 40 }
+  w.t = 130
+  CTD.rearm.tick()
+  T.eq(trucks(w), 1, "the truck stays for the unit still dry")
+  b.rounds = { shell = 40 }
+  w.t = 140
+  CTD.rearm.tick()
+  T.eq(trucks(w), 0)
 end)
 
-T.test("an SA-5 piece and a hidden template are not split out and rearmed on their own", function()
+T.test("the truck is never placed within 60 m of a FARP pad", function()
   local w = T.fresh()
-  table.insert(w.zones, { name = "CTD_SA5", point = { x = 0, y = 0 }, radius = 250 })
-  CTD.sa5.seed()
-  local group, rail
-  for _, g in pairs(w.groups) do
-    if g.units and g.alive > 0 then
-      group = g
-      for _, u in ipairs(g.units) do
-        if u.type == "S-200_Launcher" then rail = u end
-      end
-    end
-  end
-  rail.ammo = 0
-  tank(w, "CTD_TPL_Tank", "red", 0, true)
-  tank(w, "CTD_TPL_Tank#001", "red", 0, true)
+  local u = tank(w, "Tank", "red", { shell = 40 })
+  w.airbasePads["Red FARP 1"] = { point = { x = 970, y = 2000 }, side = "red" }
+  CTD.rearm.tick()
+  u.rounds = {}
   CTD.rearm.tick()
   w.t = 120
   CTD.rearm.tick()
-  T.eq(group.alive > 0, true)
-  T.eq(rail.alive, true)
-  T.eq(rail.ammo, 0, "the battery refill owns the launcher")
-  T.eq(w.groups["CTD_TPL_Tank"].units[1].alive, true)
-  T.eq(w.groups["CTD_TPL_Tank#001"].alive, 0)
-  T.eq(w.groups["CTD_TPL_Tank#001#R001"].template, "T-72B")
+  local truck = w.groups["CTD Rearm 001"]
+  T.ok(truck ~= nil)
+  T.ok(CTD.util.distance(truck.pos, { x = 970, y = 2000 }) >= 60)
+end)
+
+T.test("a rearm truck does not count as red for a capture circle", function()
+  local w = T.fresh()
+  CTD.dcs.spawnRearmTruck("CTD Rearm 001", "Ural-375", { x = 0, y = 0 }, 0)
+  T.eq(#CTD.dcs.groundUnitsInRadius("red", { x = 0, y = 0 }, 500), 0)
 end)

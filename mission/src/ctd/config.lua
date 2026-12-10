@@ -292,11 +292,21 @@ CTD.config = {
     radarSpacing = 150,
   },
 
-  -- Testing. 120 is 2 minutes. Put this back to 900 when the short timer is done.
-  -- DCS refills a ground unit only inside 200 m of a supply truck, and that radius cannot be changed.
-  -- Red ground units that have run dry are replaced with a full one after this wait. Blue is not.
+  -- When any weapon on a red ground unit runs out, a hidden ammo truck is placed beside it after
+  -- this wait and DCS refills the unit. DCS refills only inside 200 m of a supply truck.
+  -- Blue is not refilled by the script.
   redRearm = {
+    -- Testing. 120 is 2 minutes. Raise it later.
     seconds = 120,
+    truck = "Ural-375",
+    -- The truck is this far from the unit and leaves once the unit is full, or after truckSeconds.
+    truckDistance = 30,
+    truckSeconds = 600,
+    -- A truck already this close to a dry unit covers it, so a second one is not placed.
+    shareRadius = 150,
+    -- Nothing is placed within this distance of a FARP pad. A vehicle there blows up spawns.
+    padClearance = 60,
+    tickSeconds = 10,
   },
 
   csar = {

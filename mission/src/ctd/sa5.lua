@@ -116,9 +116,8 @@ function sa5.seed()
     st.persistent = nil
     st.seeded = nil
     st.radarDead = nil
-    st.rearmAt = nil
-    st.rearming = nil
-    st.fired = nil
+    -- Fields from the old rebuild-to-rearm, still in older saves.
+    st.rearmAt, st.rearming, st.fired = nil, nil, nil
     local facing = approachDegrees(zone.point)
     local pieces = sa5.pieces(zone.point, zone.radius, facing)
     local name = CTD.dcs.spawnBattery and CTD.dcs.spawnBattery("SA-5 " .. label, pieces)
@@ -136,79 +135,11 @@ local function gridOf(site)
   return site.label
 end
 
-local function launchersDry(groupName)
-  local launcher = cfg() and cfg().launcher
-  local saw = false
-  for _, u in ipairs(CTD.dcs.groupUnits(groupName) or {}) do
-    if u.type == launcher then
-      saw = true
-      -- getAmmo is missing in some builds. Nil means we do not know, so we do not rebuild the site.
-      if type(u.ammo) == "number" and u.ammo < 1 then return true end
-    end
-  end
-  return false, saw
-end
-
--- DCS refills a ground unit only inside 200 m of a supply truck. That radius is the engine's.
--- A launcher outside it is given a new missile by replacing the living pieces of the group.
-function sa5.rearm(site)
-  local st = siteState(site.name)
-  local spec = cfg()
-  local living = {}
-  for _, name in ipairs(site.groups) do
-    for _, u in ipairs(CTD.dcs.groupUnits(name) or {}) do
-      if u.point and u.type then
-        living[#living + 1] = { type = u.type, point = u.point, heading = u.heading or 0 }
-      end
-    end
-  end
-  local hasRadar = false
-  for _, u in ipairs(living) do
-    if u.type == spec.track then hasRadar = true end
-  end
-  if not hasRadar or #living == 0 then return end
-  st.rearming = true
-  for _, name in ipairs(site.groups) do
-    if CTD.outposts and CTD.outposts.suppress then CTD.outposts.suppress(name) end
-    if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(name) end
-  end
-  local name = CTD.dcs.spawnBattery and CTD.dcs.spawnBattery("SA-5 " .. site.label, living)
-  site.groups = name and { name } or {}
-  st.rearming = false
-  st.rearmAt = nil
-  st.fired = nil
-  st.seeded = #site.groups > 0
-  util.log("sa5 %s rearmed", site.label)
-end
-
-function sa5.tickRearm()
-  local now = CTD.dcs.now and CTD.dcs.now() or 0
-  local wait = (CTD.config.redRearm and CTD.config.redRearm.seconds) or 120
-  for _, site in ipairs(sa5.list or {}) do
-    local st = siteState(site.name)
-    if st.seeded and not st.cleared and not st.rearming and #site.groups > 0 then
-      local dry = false
-      for _, name in ipairs(site.groups) do
-        if launchersDry(name) then dry = true end
-      end
-      if (dry or st.fired) and not st.rearmAt then
-        st.rearmAt = now + wait
-        util.log("sa5 %s not full, rearm in %d s", site.label, wait)
-      elseif not dry and not st.fired then
-        st.rearmAt = nil
-      end
-      if st.rearmAt and now >= st.rearmAt then sa5.rearm(site) end
-    end
-  end
-end
-
 function sa5.tick()
   local track = cfg() and cfg().track
   for _, site in ipairs(sa5.list or {}) do
     local st = siteState(site.name)
-    if st.rearming then
-      -- Taking the group down to put missiles back is not the site being destroyed.
-    elseif st.seeded and not st.cleared and #site.groups > 0 then
+    if st.seeded and not st.cleared and #site.groups > 0 then
       local alive, radar = false, false
       for _, name in ipairs(site.groups) do
         if CTD.dcs.groupAliveCount(name) > 0 then alive = true end
@@ -225,19 +156,6 @@ function sa5.tick()
   end
 end
 
-function sa5.onShot(event)
-  local name = event.initiatorName
-  if type(name) ~= "string" or name:sub(1, 5) ~= "SA-5 " then return end
-  if event.initiatorCoalition and event.initiatorCoalition ~= "red" then return end
-  for _, site in ipairs(sa5.list or {}) do
-    for _, gname in ipairs(site.groups) do
-      if name == gname or name:sub(1, #gname + 1) == gname .. "-" then
-        siteState(site.name).fired = true
-      end
-    end
-  end
-end
-
 function sa5.onDead(event)
   if type(event.initiatorName) == "string" and event.initiatorName:sub(1, 5) == "SA-5 " then
     sa5.tick()
@@ -247,8 +165,6 @@ end
 function sa5.start()
   sa5.seed()
   CTD.events.on("dead", sa5.onDead)
-  CTD.events.on("shot", sa5.onShot)
-  CTD.every(30, sa5.tickRearm, 30)
 end
 
 return sa5

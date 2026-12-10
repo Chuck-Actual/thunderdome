@@ -26,6 +26,10 @@ Every other red ground unit killed inside the outpost's editor zone is replaced 
 
 When the outpost statics are destroyed, one column spawns at the nearest living factory and drives to the outpost at 40 km/h. It is 10 to 20 vehicles: armor, soft vehicles, AAA guns, and one Strela (`CTD_TPL_RED_SAM`).
 
+## Rearming
+
+When any weapon on a red ground unit runs out, a hidden red ammo truck is placed beside it 2 minutes later (testing value, `config.redRearm.seconds`). DCS refills the unit where it stands, and the truck leaves once the unit is full. The unit is not rebuilt. SA-5 launchers are refilled the same way. Blue ground is not refilled by the script. A player flies a rearm truck out to it.
+
 ## Capturing an outpost
 
 The circle is 5 statute miles across and is drawn for everyone.

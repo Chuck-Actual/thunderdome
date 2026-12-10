@@ -454,6 +454,65 @@ function dcs.isPrisoner(name)
   return type(name) == "string" and name:sub(1, 13) == "CTD Prisoner "
 end
 
+-- A rearm truck is red only so DCS lets it refill red units. It does not hold ground or count as a loss.
+function dcs.isRearmTruck(name)
+  return type(name) == "string" and name:sub(1, 10) == "CTD Rearm "
+end
+
+function dcs.notCombatant(name)
+  return dcs.isPrisoner(name) or dcs.isRearmTruck(name)
+end
+
+-- A red ammo truck that DCS uses to refill red ground within its 200 m circle. Hidden on the
+-- F10 map, invisible to AI, immortal, and holding fire, so it changes nothing but the ammo.
+function dcs.spawnRearmTruck(name, typeName, point, headingDeg)
+  if type(name) ~= "string" or name == "" or not coalition or not coalition.addGroup then return nil end
+  local vec = util.toVec2(point)
+  local groupData = {
+    visible = false,
+    hidden = true,
+    hiddenOnPlanner = true,
+    hiddenOnMFD = true,
+    task = "Ground Nothing",
+    name = name,
+    x = vec.x,
+    y = vec.y,
+    start_time = 0,
+    route = { points = { { x = vec.x, y = vec.y, type = "Off Road", action = "Off Road", speed = 0 } } },
+    units = {
+      {
+        type = typeName,
+        name = name,
+        skill = "Average",
+        x = vec.x,
+        y = vec.y,
+        heading = math.rad(headingDeg or 0),
+        playerCanDrive = false,
+      },
+    },
+  }
+  local countryId = country and country.id and country.id.RUSSIA or 0
+  local ok, err = pcall(coalition.addGroup, countryId, Group.Category.GROUND, groupData)
+  if not ok then
+    util.log("rearm truck %s failed: %s", name, tostring(err))
+    return nil
+  end
+  local function calm()
+    local g = Group.getByName(name)
+    if not g or not g:isExist() then return end
+    local c = g:getController()
+    if not c then return end
+    if AI and AI.Option and AI.Option.Ground then
+      pcall(c.setOption, c, AI.Option.Ground.id.ROE, AI.Option.Ground.val.ROE.WEAPON_HOLD)
+    end
+    pcall(c.setCommand, c, { id = "SetInvisible", params = { value = true } })
+    pcall(c.setCommand, c, { id = "SetImmortal", params = { value = true } })
+  end
+  calm()
+  CTD.after(1, calm)
+  return name
+end
+
 local function unitInfo(u)
   local p = u:getPoint()
   return {
@@ -475,7 +534,7 @@ local function collect(side, point, radius, groundOnly)
         -- getGroups can return a group whose getUnits throws "Group doesn't exist".
         local ok, units = pcall(g.getUnits, g)
         for _, u in ipairs(ok and units or {}) do
-          if u:isExist() and u:getLife() > 0 and not dcs.isPrisoner(u:getName()) then table.insert(out, unitInfo(u)) end
+          if u:isExist() and u:getLife() > 0 and not dcs.notCombatant(u:getName()) then table.insert(out, unitInfo(u)) end
         end
       end
     end
@@ -485,7 +544,7 @@ local function collect(side, point, radius, groundOnly)
   -- circle drawn on the map, far enough that a unit still short of the line is counted.
   local volume = { id = world.VolumeType.SPHERE, params = { point = vec3(point), radius = radius } }
   world.searchObjects(Object.Category.UNIT, volume, function(u)
-    if u:getCoalition() == sideId and u:getLife() > 0 and not dcs.isPrisoner(u:getName()) then
+    if u:getCoalition() == sideId and u:getLife() > 0 and not dcs.notCombatant(u:getName()) then
       local cat = u:getDesc().category
       if not groundOnly or cat == Unit.Category.GROUND_UNIT then
         local info = unitInfo(u)
@@ -713,8 +772,8 @@ function dcs.groupUnits(groupName)
   return out
 end
 
--- Living red ground units. ammo is the sum of weapon counts. armed is false when getAmmo
--- has no weapon entry, which is a truck or a piece this script should not refill.
+-- Living red ground units. rounds is the count of each weapon getAmmo lists. DCS drops a
+-- weapon from that list when it is spent. rounds is nil when getAmmo returns nothing.
 function dcs.redGround()
   local out = {}
   if not coalition or not coalition.getGroups or not Group or not Group.Category then return out end
@@ -725,6 +784,7 @@ function dcs.redGround()
       if not g:isExist() then return nil end
       local gname = g:getName()
       local living = {}
+      if dcs.notCombatant(gname) then return nil end
       for _, u in ipairs(g:getUnits() or {}) do
         if u:isExist() and u:getLife() > 0 and not (u.getPlayerName and u:getPlayerName()) then
           living[#living + 1] = u
@@ -741,17 +801,16 @@ function dcs.redGround()
             if heading < 0 then heading = heading + 360 end
           end
         end
-        local ammo, weapons = nil, nil
+        local rounds = nil
         if u.getAmmo then
-          local rounds = u:getAmmo()
-          if type(rounds) == "table" then
-            -- An empty table is a unit that has fired every round. A truck returns no table.
-            weapons = 0
-            ammo = 0
-            for _, w in pairs(rounds) do
+          local list = u:getAmmo()
+          if type(list) == "table" then
+            rounds = {}
+            for i, w in pairs(list) do
               if type(w) == "table" and type(w.count) == "number" then
-                weapons = weapons + 1
-                ammo = ammo + w.count
+                local desc = type(w.desc) == "table" and w.desc or {}
+                local key = desc.typeName or desc.displayName or tostring(i)
+                rounds[key] = (rounds[key] or 0) + w.count
               end
             end
           end
@@ -762,10 +821,7 @@ function dcs.redGround()
           type = u:getTypeName(),
           point = { x = p.x, y = p.z },
           heading = heading,
-          ammo = ammo,
-          weapons = weapons,
-          armed = (weapons or 0) > 0,
-          siblings = #living,
+          rounds = rounds,
         }
       end
       return found

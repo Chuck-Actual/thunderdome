@@ -201,12 +201,6 @@ A temporary test column of eight hold-fire `Relief Test` vehicles was parked on 
 
 Back-burner, not built: capturing an outpost reveals the ring of the factory that feeds it, and a red column on the move shows an arrow toward the site it is heading for. The host wants these later.
 
-### Map marks
-
-`markers.lua` reads an F10 mark whose text starts with `-`. `-smoke,green` (also red, orange, blue, white) puts smoke on the mark when the player is within 15 km. `-illumination` drops flares. `-wpzone` sends deployed troops there. `-extract` sends nearby downed pilots there. `-farp?` draws the no-build circles for a minute. The F10 map has no arrow tool of its own.
-
-`-look` draws a yellow arrow for blue only (`dcs.drawArrow`, `trigger.action.arrowToAll`). The tail is the blue airfield or FARP closest to the player who placed the mark, and the head is the mark, so the arrow is the direction to start looking from that field. The text is the compass direction, `Look northeast`. Blue gets the same words and the field name. A mark within `config.markers.lookMin` (2000 m) of the tail draws nothing. Deleting the mark, or changing its text, removes the arrow. A red mark is refused. The arrow is not saved.
-
 ### The rest
 
 Red outposts, factories, red air, paratroopers, lives, map markers, convoys, and the live map each have their own module and start from `CTD.start`. The live map shows a red ground unit only while a blue ground unit is still within 6 km. A plane or helicopter does not add one, and the mark comes off on the next pass after the ground unit leaves. It used to keep the mark for 30 minutes, including after an aircraft had flown past. Red ground units in this build spawn from templates again. They are not saved and restored as live groups. That persistence was removed with the MASH rollback.

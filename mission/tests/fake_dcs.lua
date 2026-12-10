@@ -280,10 +280,6 @@ function fake.new()
     end
     w.drawings[id] = { side = side, point = point, text = text, fontSize = fontSize, markId = kept, color = color, kind = "label" }
   end
-  function dcs.drawArrow(id, side, from, to, color, text)
-    w.drawings[id] = { side = side, kind = "arrow", from = util.toVec2(from), to = util.toVec2(to), color = color, text = text }
-    return id
-  end
   function dcs.removeDrawing(id) w.drawings[id] = nil end
   function dcs.message(side, text) table.insert(w.messages, { side = side, text = text }) end
   function dcs.messageToUnit(unit, text) table.insert(w.unitMessages, { unit = unit, text = text }) end

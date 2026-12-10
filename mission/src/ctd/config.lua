@@ -325,8 +325,6 @@ CTD.config = {
     wpzoneRange = 1852,
     extractRange = 4000,
     extractMaxPilots = 4,
-    -- -look refuses a mark closer than this to its tail, so a click on the airfield does not draw a stub.
-    lookMin = 2000,
   },
 
   convoy = {

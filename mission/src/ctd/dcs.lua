@@ -1521,20 +1521,6 @@ function dcs.drawIntelSquare(id, side, point, half, text)
   dcs.drawIds[id] = { rectId, textId }
 end
 
--- Arrow head sits on `to`. Hoggit DCS_func_arrowToAll. lineType 1 is solid. readOnly so a player
--- cannot erase the head and leave the script thinking it is still there.
-function dcs.drawArrow(id, side, from, to, color, text)
-  dcs.removeDrawing(id)
-  if not from or not to or not trigger.action.arrowToAll then return nil end
-  local sideId = SIDE_IDS[side] or -1
-  local arrowId = dcs.nextDrawId
-  dcs.nextDrawId = dcs.nextDrawId + 1
-  local ink = color or { 1, 0.9, 0.2, 1 }
-  trigger.action.arrowToAll(sideId, arrowId, vec3(from), vec3(to), ink, ink, 1, true, text or "")
-  dcs.drawIds[id] = { arrowId }
-  return arrowId
-end
-
 -- Closed or open chain. Hoggit DCS_func_lineToAll: one mark per segment, lineType 2 dashed.
 function dcs.drawPolyline(id, side, points, color, closed)
   dcs.removeDrawing(id)

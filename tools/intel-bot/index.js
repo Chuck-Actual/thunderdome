@@ -97,7 +97,8 @@ const client = new Client({
 client.once(Events.ClientReady, async (ready) => {
   channel = await client.channels.fetch(channelId);
   posted = lineCount(repliesPath);
-  console.log(`Watching ${channelId} as ${ready.user.tag}`);
+  const where = channel && channel.name ? "#" + channel.name : channelId;
+  console.log(`Watching ${where} (${channelId}) as ${ready.user.tag}`);
   setInterval(() => {
     flushReplies().catch((err) => console.error("reply post failed:", err.message));
   }, 1000);
@@ -105,8 +106,13 @@ client.once(Events.ClientReady, async (ready) => {
 
 client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot) return;
-  if (!message.guild) return;
-  if (message.channelId !== channelId) return;
+  if (!message.guildId) return;
+  const text = message.content || "(empty)";
+  console.log(`heard in ${message.channelId}: ${text}`);
+  if (message.channelId !== channelId) {
+    console.log(`ignored. This bot is watching ${channelId}.`);
+    return;
+  }
   const now = Date.now();
   const last = lastAccepted.get(message.author.id) || 0;
   if (now - last < COOLDOWN_MS) {
@@ -116,6 +122,7 @@ client.on(Events.MessageCreate, async (message) => {
   lastAccepted.set(message.author.id, now);
   try {
     appendInbox(message);
+    console.log("saved to inbox");
   } catch (err) {
     console.error("inbox write failed:", err.message);
   }

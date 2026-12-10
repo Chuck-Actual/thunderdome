@@ -462,13 +462,17 @@ end
 function CTDHook.onPlayerTrySendChat(playerID, msg, all)
   if type(msg) ~= "string" then return msg end
   local cmd = msg:gsub("^%s+", ""):gsub("%s+$", ""):lower()
+  if cmd:sub(1, 1) == "/" then
+    local dashed = "-" .. cmd:sub(2)
+    if dashed == "-jtac" or dashed:sub(1, 6) == "-jtac " then cmd = dashed end
+  end
   if cmd:sub(1, 1) ~= "-" then return msg end
   local name = net.get_player_info(playerID, "name") or "Unknown"
 
   if cmd == "-time" then
     net.send_chat_to("Time until server restart: " .. fmt(secondsLeft()), playerID)
   elseif cmd == "-help" then
-    net.send_chat_to("Chat: -time -lives -farps -mash -jtac | F10 markers: -smoke,<color> -illumination -wpzone -farp? -extract", playerID)
+    net.send_chat_to("Chat: -time -lives -farps -mash -jtac or /jtac | F10 markers: -smoke,<color> -illumination -wpzone -farp? -extract", playerID)
   elseif cmd == "-lives" or cmd == "-farps" or cmd == "-mash" or cmd == "-jtac" or cmd:sub(1, 6) == "-jtac " then
     toMission(string.format("CTD.chat.handle(%q, %q)", name, cmd))
   elseif cmd == "-save" then

@@ -37,12 +37,14 @@ function jtac.alive(group)
   if type(group) ~= "table" then return false end
   if group.IsAlive then
     local ok, live = pcall(group.IsAlive, group)
-    return ok and live == true
-  end
-  if group.isExist then
+    if ok and live == true then return true end
+  elseif group.isExist then
     local ok, live = pcall(group.isExist, group)
-    return ok and live == true
+    if ok and live == true then return true end
   end
+  -- A Humvee replaced in place keeps its name after the MOOSE wrapper is gone.
+  local name = jtac.groupName(group)
+  if name and CTD.dcs.groupPosition and CTD.dcs.groupPosition(name) then return true end
   return false
 end
 
@@ -83,6 +85,7 @@ function jtac.drop(name, why)
   if not group then return false end
   jtac.active[name] = nil
   jtac.callsigns[name] = nil
+  if CTD.dcs.removeDrawing then CTD.dcs.removeDrawing("jtac-team-" .. name) end
   if CTD.dcs.removeJtac then CTD.dcs.removeJtac(group, name) end
   util.log("jtac: %s dropped its laser (%s)", name, why or "gone")
   return true
@@ -186,6 +189,7 @@ end
 
 function jtac.command(text)
   local cmd = util.trim(text or ""):lower()
+  if cmd:sub(1, 1) == "/" then cmd = "-" .. cmd:sub(2) end
   if cmd == "-jtac" then return jtac.report() end
   if cmd == "-jtac smoke" then return jtac.smokeTargets() end
   local digits = cmd:match("^%-jtac (%d+)$")
@@ -193,7 +197,7 @@ function jtac.command(text)
   if code and jtac.setCode(code) then
     return string.format("JTAC laser code is %d.", code)
   end
-  return "JTAC: -jtac checks in. -jtac smoke marks the target. -jtac 1688 or -jtac 1113 sets the code."
+  return "JTAC: /jtac or -jtac checks in. /jtac smoke marks the target. /jtac 1688 or /jtac 1113 sets the code."
 end
 
 -- Start designation for a group that is already on the ground. A second call does not add it again.
@@ -206,10 +210,25 @@ function jtac.adopt(group)
   end
   if jtac.active[name] then return true end
   if CTD.dcs.addJtac and CTD.dcs.addJtac(group, name) == false then return false end
+  if CTD.dcs.asUnarmedHumvee then CTD.dcs.asUnarmedHumvee(name) end
   jtac.active[name] = group
   local call = jtac.assignCallsign(name)
+  jtac.hold(name)
+  jtac.refreshMarks()
   util.log("jtac: %s (%s) is lasing", call, name)
   return true
+end
+
+function jtac.hold(name)
+  if CTD.dcs.calmGround then CTD.dcs.calmGround(name) end
+end
+
+function jtac.refreshMarks()
+  if not CTD.dcs.drawLabel or not CTD.dcs.groupPosition then return end
+  for name in pairs(jtac.active) do
+    local point = CTD.dcs.groupPosition(name)
+    if point then CTD.dcs.drawLabel("jtac-team-" .. name, "blue", point, jtac.callsigns[name] or "JTAC", 14) end
+  end
 end
 
 function jtac.sweep()
@@ -223,11 +242,10 @@ function jtac.sweep()
   return removed
 end
 
--- A practice spot stays 4 statute miles from the airfield, and outside every trigger zone.
--- bearings are tried east first, which is inland from Paphos.
+-- 2200 m is outside the 2 km ring DCS uses to capture an airfield. 2 statute miles is 3219 m.
 function jtac.rangeOpen(point, origin, zones)
   if not point or not origin then return false end
-  if util.distance(point, origin) < 4 * 1609.344 - 1 then return false end
+  if util.distance(point, origin) < 2200 then return false end
   for _, zone in ipairs(zones or {}) do
     local center = zone.point or zone
     local reach = (tonumber(zone.radius) or 0) + 500
@@ -236,19 +254,29 @@ function jtac.rangeOpen(point, origin, zones)
   return true
 end
 
-function jtac.rangePoint(origin, miles, zones, blocked)
-  local want = tonumber(miles) or 6
-  if want < 4 then want = 4 end
+-- shape(point) returns height, rim rise. The flattest spot wins, then the lower one.
+-- East is first, so a tie stays on the inland side of Paphos.
+function jtac.rangePoint(origin, miles, zones, blocked, shape)
+  local want = tonumber(miles) or 2
   local dist = want * 1609.344
-  local bearings = { 0, math.pi / 4, math.pi / 2, -math.pi / 4, math.pi * 0.75 }
-  for _, bearing in ipairs(bearings) do
-    local point = util.offset(origin, bearing, dist)
-    if jtac.rangeOpen(point, origin, zones) and not (blocked and blocked(point)) then return point end
+  if dist < 2200 then dist = 2200 end
+  local best, bestScore
+  for step = 0, 11 do
+    local point = util.offset(origin, step * math.pi / 6, dist)
+    if jtac.rangeOpen(point, origin, zones) and not (blocked and blocked(point)) then
+      local height, rise = 0, 0
+      if shape then height, rise = shape(point) end
+      local score = (rise or 0) * 100000 + (height or 0)
+      if not bestScore or score < bestScore then best, bestScore = point, score end
+    end
   end
+  return best
 end
 
 function jtac.tick()
   jtac.sweep()
+  for name in pairs(jtac.active) do jtac.hold(name) end
+  jtac.refreshMarks()
   if not CTD.dcs.refreshJtacLasers then return end
   local list = {}
   for name, group in pairs(jtac.active) do
@@ -258,6 +286,7 @@ function jtac.tick()
 end
 
 function jtac.start()
+  if CTD.dcs.patchJtacHumveeTemplate then CTD.dcs.patchJtacHumveeTemplate() end
   if CTD.dcs.ensureJtac then CTD.dcs.ensureJtac(cfg()) end
   if cfg().range and CTD.dcs.spawnJtacRange then CTD.dcs.spawnJtacRange(cfg().range) end
   local found = CTD.dcs.jtacGroups and CTD.dcs.jtacGroups() or {}

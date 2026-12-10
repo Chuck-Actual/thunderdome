@@ -2428,6 +2428,66 @@ function dcs.airbasePoint(name)
   end
 end
 
+function dcs.groundShape(point)
+  local h = dcs.terrainHeight(point)
+  local rise = 0
+  for step = 0, 7 do
+    local extra = dcs.terrainHeight(util.offset(point, step * math.pi / 4, 400)) - h
+    if extra > rise then rise = extra end
+  end
+  return h, rise
+end
+
+-- The mission template is the armed M1043. CTLD copies that template, so the copy is changed
+-- before the first build. An armed one already on the ground is replaced with a Hummer.
+function dcs.patchJtacHumveeTemplate()
+  local groups = _DATABASE and _DATABASE.Templates and _DATABASE.Templates.Groups
+  local record = groups and groups["CTD_TPL_BLUE_HMMWV_JTAC"]
+  local units = record and record.Template and record.Template.units
+  if type(units) ~= "table" then return end
+  for _, unit in pairs(units) do
+    if type(unit) == "table" and unit.type ~= "Hummer" then
+      unit.type = "Hummer"
+      util.log("jtac: Humvee template is the unarmed Hummer")
+    end
+  end
+end
+
+function dcs.asUnarmedHumvee(name)
+  dcs.patchJtacHumveeTemplate()
+  local prefix = "CTD_TPL_BLUE_HMMWV_JTAC"
+  if type(name) ~= "string" or name:sub(1, #prefix) ~= prefix then return end
+  if not Group or not Group.getByName then return end
+  local ok, g = pcall(Group.getByName, name)
+  if not ok or not g or not g.isExist or not g:isExist() then return end
+  local listed = g.getUnits and g:getUnits() or {}
+  local unit = listed[1]
+  if not unit or not unit.isExist or not unit:isExist() then return end
+  local typeName = unit.getTypeName and unit:getTypeName()
+  if typeName == "Hummer" then return end
+  local p = unit:getPoint()
+  local heading = 0
+  if unit.getPosition then
+    local pos = unit:getPosition()
+    if type(pos) == "table" and type(pos.x) == "table" then
+      heading = math.deg(math.atan2(pos.x.z or 0, pos.x.x or 1))
+    end
+  end
+  local spot = { x = p.x, y = p.z }
+  dcs.destroyGroup(name)
+  local function place()
+    if dcs.groupAliveCount and dcs.groupAliveCount(name) > 0 then
+      if CTD.after then CTD.after(1, place) end
+      return
+    end
+    if dcs.spawnGround(name, "Hummer", spot, "blue", heading) then
+      dcs.calmGround(name)
+      util.log("jtac: %s replaced with an unarmed Humvee", name)
+    end
+  end
+  if CTD.after then CTD.after(1, place) else place() end
+end
+
 function dcs.calmGround(name)
   if not Group or not Group.getByName or type(name) ~= "string" then return end
   local function calm()
@@ -2451,7 +2511,11 @@ function dcs.spawnJtacRange(spec)
     util.log("jtac range: %s was not found", airfield)
     return
   end
-  local site = CTD.jtac.rangePoint(origin, spec.miles, dcs.allZones(), function(point) return dcs.inWater(point) end)
+  local site = CTD.jtac.rangePoint(origin, spec.miles, dcs.allZones(), function(point)
+    return dcs.inWater(point)
+  end, function(point)
+    return dcs.groundShape(point)
+  end)
   if not site then
     util.log("jtac range: no open ground near %s", airfield)
     return
@@ -2474,7 +2538,7 @@ function dcs.spawnJtacRange(spec)
   end
   dcs.drawLabel("jtac-range", "blue", site, "JTAC targets", 16)
   local miles = util.distance(origin, site) / 1609.344
-  dcs.message("blue", string.format("JTAC targets are %.0f miles from %s, on the F10 mark. They will not shoot.", miles, airfield), 45)
+  dcs.message("blue", string.format("JTAC targets are %.0f miles from %s on the F10 mark. They hold fire. Put the JTAC on a hill within 10 miles. Chat /jtac or -jtac. Each team is marked with its name.", miles, airfield), 45)
   util.log("jtac range: %d vehicles %.1f miles from %s", placed, miles, airfield)
 end
 

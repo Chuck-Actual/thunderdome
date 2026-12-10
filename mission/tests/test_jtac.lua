@@ -136,28 +136,34 @@ T.test("check-in names the team once and smoke marks only a current target", fun
   T.eq(CTD.jtac.command("-jtac smoke"), "Anvil: green smoke on T-72B.")
   T.eq(#w.smokes, 1, "one smoke")
   T.eq(w.smokes[1].color, 0, "green")
+  T.eq(CTD.jtac.command("/jtac"), report, "a slash checks in the same way")
   T.eq(CTD.jtac.command("-jtac 1113"), "JTAC laser code is 1113.")
   T.eq(CTD.jtac.laserCode(), 1113)
   T.ok(CTD.jtac.command("-jtac 9999"):find("checks in", 1, true) ~= nil, "an unknown code is refused")
   T.eq(CTD.jtac.laserCode(), 1113, "the code stays")
 end)
 
-T.test("the practice range sits east of the field, clear of a zone, and is not saved", function()
+T.test("the practice range sits 2 miles out on flat ground, and a bowl is skipped", function()
   T.fresh()
   local origin = { x = 0, y = 0 }
-  local miles = 6 * 1609.344
-  local east = CTD.jtac.rangePoint(origin, 6, {})
+  local miles = 2 * 1609.344
+  local east = CTD.jtac.rangePoint(origin, 2, {})
   T.ok(math.abs(east.x - miles) < 1, "east")
   T.ok(math.abs(east.y) < 1, "on the east line")
-  T.ok(not CTD.jtac.rangeOpen({ x = 2 * 1609.344, y = 0 }, origin, {}), "inside 4 miles is closed")
+  T.ok(not CTD.jtac.rangeOpen({ x = 1000, y = 0 }, origin, {}), "inside the capture ring is closed")
   local blocked = { { point = east, radius = 100 } }
-  local shifted = CTD.jtac.rangePoint(origin, 6, blocked)
-  T.ok(shifted and math.abs(shifted.x - miles / math.sqrt(2)) < 1, "northeast when east is inside a zone")
-  local dry = CTD.jtac.rangePoint(origin, 6, {}, function(point) return math.abs(point.y) < 1 end)
+  local shifted = CTD.jtac.rangePoint(origin, 2, blocked)
+  T.ok(shifted and shifted.y > 1000, "the next bearing when east is inside a zone")
+  local dry = CTD.jtac.rangePoint(origin, 2, {}, function(point) return math.abs(point.y) < 1 end)
   T.ok(dry and dry.y > 1000, "water on the east line moves the row")
+  local bowl = CTD.jtac.rangePoint(origin, 2, {}, nil, function(point)
+    if math.abs(point.y) < 1 then return 20, 400 end
+    return 80, 10
+  end)
+  T.ok(bowl and bowl.y > 1000, "a bowl to the east is not used")
   T.ok(CTD.world.excluded("JTAC Target tank"))
   T.ok(not CTD.world.excluded("Red outpost 1"))
   T.eq(#CTD.config.jtac.range.vehicles, 4, "four vehicles")
-  T.eq(CTD.config.jtac.range.miles, 6)
+  T.eq(CTD.config.jtac.range.miles, 2)
   T.eq(CTD.config.jtac.range.airfield, "Paphos")
 end)

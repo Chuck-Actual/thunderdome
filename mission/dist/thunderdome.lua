@@ -555,8 +555,8 @@ CTD.config = {
   -- DCS type names: Square Pair RPC_5N62V, Tin Shield RLS_19J6, launcher S-200_Launcher.
   -- The launchers do not fire without the Square Pair. The Tin Shield is the search radar.
   sa5 = {
-    -- Raise this to roll every SA-5 again on the next launch, including one whose radar is dead.
     -- 2 spreads each battery across its own zone. 1 had packed every site into the same small ring.
+    -- Every launch already places a full battery, so this is no longer a rebuild switch.
     roll = 2,
     launchers = 6,
     track = "RPC_5N62V",
@@ -568,9 +568,13 @@ CTD.config = {
     -- Meters between the Square Pair and the Tin Shield when the zone can hold it. A 2000 lb bomb
     -- on one radar should not reach the other. A smaller zone uses as much of the middle as it has.
     radarSpacing = 150,
-    -- After a launcher fires its missile, this many seconds pass and the script puts a fresh one on the rail.
-    -- DCS only lets the Ural refill a unit inside 200 m, and that radius cannot be changed.
-    rearmSeconds = 900,
+  },
+
+  -- Testing. 120 is 2 minutes. Put this back to 900 when the short timer is done.
+  -- DCS refills a ground unit only inside 200 m of a supply truck, and that radius cannot be changed.
+  -- Red ground units that have run dry are replaced with a full one after this wait. Blue is not.
+  redRearm = {
+    seconds = 120,
   },
 
   csar = {
@@ -1627,6 +1631,69 @@ function dcs.groupUnits(groupName)
       }
     end)
     if okI and type(info) == "table" then out[#out + 1] = info end
+  end
+  return out
+end
+
+-- Living red ground units. ammo is the sum of weapon counts. armed is false when getAmmo
+-- has no weapon entry, which is a truck or a piece this script should not refill.
+function dcs.redGround()
+  local out = {}
+  if not coalition or not coalition.getGroups or not Group or not Group.Category then return out end
+  local okG, groups = pcall(coalition.getGroups, 1, Group.Category.GROUND)
+  if not okG or type(groups) ~= "table" then return out end
+  for _, g in ipairs(groups) do
+    local ok, rows = pcall(function()
+      if not g:isExist() then return nil end
+      local gname = g:getName()
+      local living = {}
+      for _, u in ipairs(g:getUnits() or {}) do
+        if u:isExist() and u:getLife() > 0 and not (u.getPlayerName and u:getPlayerName()) then
+          living[#living + 1] = u
+        end
+      end
+      local found = {}
+      for _, u in ipairs(living) do
+        local p = u:getPoint()
+        local heading = 0
+        if u.getPosition then
+          local pos = u:getPosition()
+          if type(pos) == "table" and type(pos.x) == "table" then
+            heading = math.deg(math.atan2(pos.x.z or 0, pos.x.x or 1))
+            if heading < 0 then heading = heading + 360 end
+          end
+        end
+        local ammo, armed = nil, false
+        if u.getAmmo then
+          local rounds = u:getAmmo()
+          if type(rounds) == "table" then
+            local n = 0
+            ammo = 0
+            for _, w in pairs(rounds) do
+              if type(w) == "table" and type(w.count) == "number" then
+                n = n + 1
+                ammo = ammo + w.count
+              end
+            end
+            armed = n > 0
+          end
+        end
+        found[#found + 1] = {
+          name = u:getName(),
+          group = gname,
+          type = u:getTypeName(),
+          point = { x = p.x, y = p.z },
+          heading = heading,
+          ammo = ammo,
+          armed = armed,
+          siblings = #living,
+        }
+      end
+      return found
+    end)
+    if ok and type(rows) == "table" then
+      for _, row in ipairs(rows) do out[#out + 1] = row end
+    end
   end
   return out
 end
@@ -7827,8 +7894,8 @@ local util = CTD.util
 
 -- A CTD_SA5 zone is one S-200 / SA-5 Gammon battery. DCS fires it only when the Square Pair
 -- track radar and the launchers are in the same group. The Tin Shield is the search radar.
--- Nothing is drawn on the F10 map. A wiped radar stays down. Raising config.sa5.roll builds
--- every site again.
+-- Nothing is drawn on the F10 map. A wiped radar stays down until the next launch.
+-- Every launch removes the saved battery and places a full one.
 local sa5 = { list = {} }
 CTD.sa5 = sa5
 
@@ -7930,33 +7997,23 @@ function sa5.seed()
     local label = sa5.label(zone.name)
     local site = { name = zone.name, point = zone.point, radius = zone.radius or 0, label = label, groups = {} }
     local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(sa5.groupPrefix(label)) or {}
-    local roll = spec.roll or 0
-    if (st.roll or 0) ~= roll then
-      for _, name in ipairs(existing) do
-        if CTD.outposts and CTD.outposts.suppress then CTD.outposts.suppress(name) end
-        if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(name) end
-      end
-      existing = {}
-      st.cleared = nil
-      st.persistent = nil
-      st.seeded = nil
-      st.radarDead = nil
-      st.roll = roll
-      util.log("sa5 %s rerolled", label)
+    -- Every launch places a full battery. A site that was damaged last mission does not come back that way.
+    for _, name in ipairs(existing) do
+      if CTD.outposts and CTD.outposts.suppress then CTD.outposts.suppress(name) end
+      if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(name) end
     end
-    if st.cleared or st.persistent or #existing > 0 then
-      st.persistent = true
-      st.seeded = true
-      for _, name in ipairs(existing) do site.groups[#site.groups + 1] = name end
-    elseif not st.cleared then
-      local facing = approachDegrees(zone.point)
-      local pieces = sa5.pieces(zone.point, zone.radius, facing)
-      local name = CTD.dcs.spawnBattery and CTD.dcs.spawnBattery("SA-5 " .. label, pieces)
-      if name then site.groups[#site.groups + 1] = name end
-      st.seeded = #site.groups > 0
-      st.persistent = st.seeded
-      util.log("sa5 %s spawned %s", label, tostring(name))
-    end
+    st.cleared = nil
+    st.persistent = nil
+    st.seeded = nil
+    st.radarDead = nil
+    st.rearmAt = nil
+    st.rearming = nil
+    local facing = approachDegrees(zone.point)
+    local pieces = sa5.pieces(zone.point, zone.radius, facing)
+    local name = CTD.dcs.spawnBattery and CTD.dcs.spawnBattery("SA-5 " .. label, pieces)
+    if name then site.groups[#site.groups + 1] = name end
+    st.seeded = #site.groups > 0
+    util.log("sa5 %s spawned %s", label, tostring(name))
     sa5.list[#sa5.list + 1] = site
   end
   util.log("sa5: %d zones", #sa5.list)
@@ -8014,7 +8071,7 @@ end
 
 function sa5.tickRearm()
   local now = CTD.dcs.now and CTD.dcs.now() or 0
-  local wait = (cfg() and cfg().rearmSeconds) or 900
+  local wait = (CTD.config.redRearm and CTD.config.redRearm.seconds) or 120
   for _, site in ipairs(sa5.list or {}) do
     local st = siteState(site.name)
     if st.seeded and not st.cleared and not st.rearming and #site.groups > 0 then
@@ -8074,6 +8131,96 @@ end)
 if not __ok then
   env.error("[CTD] failed while loading sa5.lua: " .. tostring(__err))
   trigger.action.outText("THUNDERDOME failed while loading sa5.lua: " .. tostring(__err), 60)
+  return
+end end
+-- ===== rearm.lua =====
+do local __ok, __err = pcall(function()
+CTD = CTD or {}
+
+local util = CTD.util
+
+-- Red ground that has fired itself dry is replaced after config.redRearm.seconds.
+-- The wait is 2 minutes while that number is 120. Blue is left for a player and a truck.
+-- An SA-5 piece stays in its battery group, which has its own refill. A restart does not
+-- rebuild anything here. Only the SA-5 seed places a fresh site.
+local rearm = { serial = 0 }
+CTD.rearm = rearm
+
+local due = {}
+
+local function waitSeconds()
+  return (CTD.config.redRearm and CTD.config.redRearm.seconds) or 120
+end
+
+-- The hidden template stays in the mission. A built copy has a # in the name and is a real unit.
+local function template(name)
+  return type(name) == "string" and name:sub(1, 8) == "CTD_TPL_" and not string.find(name, "#", 1, true)
+end
+
+local function skipped(unit)
+  local name, group = unit.name or "", unit.group or ""
+  if name:sub(1, 5) == "SA-5 " or group:sub(1, 5) == "SA-5 " then return true end
+  if template(name) or template(group) then return true end
+  return false
+end
+
+local function quiet(name)
+  if type(name) ~= "string" or name == "" then return end
+  if CTD.outposts and CTD.outposts.suppress then CTD.outposts.suppress(name) end
+  if CTD.prisoners and CTD.prisoners.handled then
+    CTD.prisoners.handled[name] = true
+    if CTD.prisoners.hitAt then CTD.prisoners.hitAt[name] = nil end
+  end
+end
+
+function rearm.replace(unit)
+  quiet(unit.name)
+  local alone = (unit.siblings or 1) <= 1
+  if alone then quiet(unit.group) end
+  if alone and CTD.dcs.destroyGroup then
+    CTD.dcs.destroyGroup(unit.group or unit.name)
+  elseif CTD.dcs.destroyUnit then
+    CTD.dcs.destroyUnit(unit.name)
+  end
+  due[unit.name] = nil
+  rearm.serial = rearm.serial + 1
+  local fresh = string.format("%s#R%03d", unit.name, rearm.serial)
+  local spawned = CTD.dcs.spawnGround and CTD.dcs.spawnGround(fresh, unit.type, unit.point, "red", unit.heading)
+  util.log("rearm %s -> %s", unit.name, tostring(spawned))
+  return spawned
+end
+
+function rearm.tick()
+  local now = CTD.dcs.now and CTD.dcs.now() or 0
+  local wait = waitSeconds()
+  local seen = {}
+  for _, unit in ipairs(CTD.dcs.redGround and CTD.dcs.redGround() or {}) do
+    local dry = unit.armed and type(unit.ammo) == "number" and unit.ammo < 1 and unit.point and unit.type
+    if unit.name and dry and not skipped(unit) then
+      seen[unit.name] = true
+      if not due[unit.name] then
+        due[unit.name] = now + wait
+        util.log("rearm %s empty, back in %d s", unit.name, wait)
+      elseif now >= due[unit.name] then
+        rearm.replace(unit)
+      end
+    end
+  end
+  for name in pairs(due) do
+    if not seen[name] then due[name] = nil end
+  end
+end
+
+function rearm.start()
+  CTD.every(30, rearm.tick, 30)
+end
+
+return rearm
+
+end)
+if not __ok then
+  env.error("[CTD] failed while loading rearm.lua: " .. tostring(__err))
+  trigger.action.outText("THUNDERDOME failed while loading rearm.lua: " .. tostring(__err), 60)
   return
 end end
 -- ===== intel.lua =====
@@ -12076,6 +12223,7 @@ function CTD.start()
   CTD.outposts.start()
   CTD.factories.start()
   CTD.sa5.start()
+  CTD.rearm.start()
   CTD.intel.start()
   CTD.prisoners.start()
   CTD.airfields.start()

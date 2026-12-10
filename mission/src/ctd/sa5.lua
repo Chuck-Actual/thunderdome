@@ -4,8 +4,8 @@ local util = CTD.util
 
 -- A CTD_SA5 zone is one S-200 / SA-5 Gammon battery. DCS fires it only when the Square Pair
 -- track radar and the launchers are in the same group. The Tin Shield is the search radar.
--- Nothing is drawn on the F10 map. A wiped radar stays down. Raising config.sa5.roll builds
--- every site again.
+-- Nothing is drawn on the F10 map. A wiped radar stays down until the next launch.
+-- Every launch removes the saved battery and places a full one.
 local sa5 = { list = {} }
 CTD.sa5 = sa5
 
@@ -107,33 +107,23 @@ function sa5.seed()
     local label = sa5.label(zone.name)
     local site = { name = zone.name, point = zone.point, radius = zone.radius or 0, label = label, groups = {} }
     local existing = CTD.dcs.groupNamesWithPrefix and CTD.dcs.groupNamesWithPrefix(sa5.groupPrefix(label)) or {}
-    local roll = spec.roll or 0
-    if (st.roll or 0) ~= roll then
-      for _, name in ipairs(existing) do
-        if CTD.outposts and CTD.outposts.suppress then CTD.outposts.suppress(name) end
-        if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(name) end
-      end
-      existing = {}
-      st.cleared = nil
-      st.persistent = nil
-      st.seeded = nil
-      st.radarDead = nil
-      st.roll = roll
-      util.log("sa5 %s rerolled", label)
+    -- Every launch places a full battery. A site that was damaged last mission does not come back that way.
+    for _, name in ipairs(existing) do
+      if CTD.outposts and CTD.outposts.suppress then CTD.outposts.suppress(name) end
+      if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(name) end
     end
-    if st.cleared or st.persistent or #existing > 0 then
-      st.persistent = true
-      st.seeded = true
-      for _, name in ipairs(existing) do site.groups[#site.groups + 1] = name end
-    elseif not st.cleared then
-      local facing = approachDegrees(zone.point)
-      local pieces = sa5.pieces(zone.point, zone.radius, facing)
-      local name = CTD.dcs.spawnBattery and CTD.dcs.spawnBattery("SA-5 " .. label, pieces)
-      if name then site.groups[#site.groups + 1] = name end
-      st.seeded = #site.groups > 0
-      st.persistent = st.seeded
-      util.log("sa5 %s spawned %s", label, tostring(name))
-    end
+    st.cleared = nil
+    st.persistent = nil
+    st.seeded = nil
+    st.radarDead = nil
+    st.rearmAt = nil
+    st.rearming = nil
+    local facing = approachDegrees(zone.point)
+    local pieces = sa5.pieces(zone.point, zone.radius, facing)
+    local name = CTD.dcs.spawnBattery and CTD.dcs.spawnBattery("SA-5 " .. label, pieces)
+    if name then site.groups[#site.groups + 1] = name end
+    st.seeded = #site.groups > 0
+    util.log("sa5 %s spawned %s", label, tostring(name))
     sa5.list[#sa5.list + 1] = site
   end
   util.log("sa5: %d zones", #sa5.list)
@@ -191,7 +181,7 @@ end
 
 function sa5.tickRearm()
   local now = CTD.dcs.now and CTD.dcs.now() or 0
-  local wait = (cfg() and cfg().rearmSeconds) or 900
+  local wait = (CTD.config.redRearm and CTD.config.redRearm.seconds) or 120
   for _, site in ipairs(sa5.list or {}) do
     local st = siteState(site.name)
     if st.seeded and not st.cleared and not st.rearming and #site.groups > 0 then

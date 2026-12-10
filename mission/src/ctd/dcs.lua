@@ -713,6 +713,69 @@ function dcs.groupUnits(groupName)
   return out
 end
 
+-- Living red ground units. ammo is the sum of weapon counts. armed is false when getAmmo
+-- has no weapon entry, which is a truck or a piece this script should not refill.
+function dcs.redGround()
+  local out = {}
+  if not coalition or not coalition.getGroups or not Group or not Group.Category then return out end
+  local okG, groups = pcall(coalition.getGroups, 1, Group.Category.GROUND)
+  if not okG or type(groups) ~= "table" then return out end
+  for _, g in ipairs(groups) do
+    local ok, rows = pcall(function()
+      if not g:isExist() then return nil end
+      local gname = g:getName()
+      local living = {}
+      for _, u in ipairs(g:getUnits() or {}) do
+        if u:isExist() and u:getLife() > 0 and not (u.getPlayerName and u:getPlayerName()) then
+          living[#living + 1] = u
+        end
+      end
+      local found = {}
+      for _, u in ipairs(living) do
+        local p = u:getPoint()
+        local heading = 0
+        if u.getPosition then
+          local pos = u:getPosition()
+          if type(pos) == "table" and type(pos.x) == "table" then
+            heading = math.deg(math.atan2(pos.x.z or 0, pos.x.x or 1))
+            if heading < 0 then heading = heading + 360 end
+          end
+        end
+        local ammo, armed = nil, false
+        if u.getAmmo then
+          local rounds = u:getAmmo()
+          if type(rounds) == "table" then
+            local n = 0
+            ammo = 0
+            for _, w in pairs(rounds) do
+              if type(w) == "table" and type(w.count) == "number" then
+                n = n + 1
+                ammo = ammo + w.count
+              end
+            end
+            armed = n > 0
+          end
+        end
+        found[#found + 1] = {
+          name = u:getName(),
+          group = gname,
+          type = u:getTypeName(),
+          point = { x = p.x, y = p.z },
+          heading = heading,
+          ammo = ammo,
+          armed = armed,
+          siblings = #living,
+        }
+      end
+      return found
+    end)
+    if ok and type(rows) == "table" then
+      for _, row in ipairs(rows) do out[#out + 1] = row end
+    end
+  end
+  return out
+end
+
 -- land.getHeight reads x and the map's other horizontal. That horizontal is y on a Vec2 and z on a Vec3.
 function dcs.terrainHeight(point)
   if not land or not land.getHeight then return 0 end

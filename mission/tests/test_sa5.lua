@@ -61,7 +61,15 @@ T.test("an SA-5 zone is one group: Square Pair, Tin Shield, six launchers, and a
   T.ok(not CTD.world.excluded("SA-5 Petra#001"), "the hook saves the battery with the other ground units")
   local before = w.spawnCount
   CTD.sa5.seed()
-  T.eq(w.spawnCount, before, "a later launch does not build a second battery")
+  T.ok(w.spawnCount > before, "a later launch places a full battery again")
+  local alive = 0
+  for _, g in pairs(w.groups) do
+    if g.units and g.alive > 0 then
+      alive = alive + 1
+      T.eq(#g.units, 9)
+    end
+  end
+  T.eq(alive, 1)
 end)
 
 T.test("a tight SA-5 zone still holds the whole battery", function()
@@ -106,7 +114,7 @@ T.test("a large SA-5 zone puts the launchers on that zone's border and leaves th
   T.ok(CTD.util.distance(track.point, search.point) >= 140)
 end)
 
-T.test("killing the Square Pair takes the SA-5 down, and it is not rebuilt", function()
+T.test("killing the Square Pair takes the SA-5 down until the next launch", function()
   local w = setup()
   CTD.dcs.mgrsGrid = function() return "WD04" end
   CTD.sa5.seed()
@@ -134,27 +142,49 @@ T.test("killing the Square Pair takes the SA-5 down, and it is not rebuilt", fun
   end
   T.eq(told, 1)
   local before = w.spawnCount
+  CTD.sa5.tickRearm()
+  T.eq(w.spawnCount, before, "it stays down during the mission")
   CTD.sa5.seed()
-  T.eq(w.spawnCount, before, "a dead radar is not replaced")
-  T.eq(w.groups[name].alive > 0, true, "the launchers that are left stay")
+  T.ok(w.spawnCount > before, "a restart places the whole site again")
+  local full, radar = 0, false
+  for _, g in pairs(w.groups) do
+    if g.units and g.alive > 0 then
+      full = full + 1
+      for _, u in ipairs(g.units) do
+        if u.type == "RPC_5N62V" and u.alive then radar = true end
+      end
+    end
+  end
+  T.eq(full, 1)
+  T.ok(radar, "the Square Pair is back")
+  T.eq(CTD.state.sa5.CTD_SA5_Petra.cleared, nil)
+  T.eq(w.groups[name].alive, 0, "the damaged group is gone")
 end)
 
-T.test("raising the SA-5 roll builds the battery again", function()
+T.test("a restart throws the saved battery away and places one full site", function()
   local w = setup()
   CTD.sa5.seed()
   local first
   for name, g in pairs(w.groups) do if g.units and g.alive > 0 then first = name end end
-  CTD.config.sa5.roll = 3
+  w.groups["Tank"] = {
+    side = "red", kind = "ground", alive = 1,
+    units = { { name = "Tank", type = "T-72B", point = { x = 1, y = 2 }, heading = 0, ammo = 0, armed = true, alive = true } },
+  }
   CTD.sa5.seed()
   T.eq(w.groups[first].alive, 0)
+  T.eq(w.groups["Tank"].alive, 1, "a tank is not rebuilt with the site")
+  T.eq(w.groups["Tank"].units[1].alive, true)
   local again = 0
   for _, g in pairs(w.groups) do
-    if g.units and g.alive > 0 then again = again + 1 end
+    if g.units and g.alive > 0 and type(g.alias) == "string" and g.alias:sub(1, 5) == "SA-5 " then
+      again = again + 1
+      T.eq(#g.units, 9)
+    end
   end
   T.eq(again, 1)
 end)
 
-T.test("an empty launcher outside the Ural circle is rearmed after 15 minutes", function()
+T.test("an empty launcher outside the Ural circle is rearmed after 2 minutes", function()
   local w = setup()
   CTD.sa5.seed()
   local group, empty, dead
@@ -172,9 +202,9 @@ T.test("an empty launcher outside the Ural circle is rearmed after 15 minutes", 
   group.alive = group.alive - 1
   local before = w.spawnCount
   CTD.sa5.tickRearm()
-  T.eq(w.spawnCount, before, "it waits the 15 minutes")
+  T.eq(w.spawnCount, before, "it waits the 2 minutes")
   T.eq(CTD.state.sa5.CTD_SA5_Petra.cleared, nil)
-  w.t = w.t + 900
+  w.t = w.t + 120
   CTD.sa5.tickRearm()
   local fresh, rails, kept = nil, 0, false
   for _, g in pairs(w.groups) do

@@ -144,6 +144,26 @@ function fake.new()
     }
     return name
   end
+  function dcs.redGround()
+    local out = {}
+    for gname, g in pairs(w.groups) do
+      if g.side == "red" and (g.kind == nil or g.kind == "ground") and (g.alive or 0) > 0 and g.units then
+        local living = {}
+        for _, u in ipairs(g.units) do
+          if u.alive then living[#living + 1] = u end
+        end
+        for _, u in ipairs(living) do
+          local armed = u.armed
+          if armed == nil and type(u.ammo) == "number" then armed = true end
+          out[#out + 1] = {
+            name = u.name, group = gname, type = u.type, point = u.point, heading = u.heading,
+            ammo = u.ammo, armed = armed == true, siblings = #living,
+          }
+        end
+      end
+    end
+    return out
+  end
   function dcs.groupUnits(name)
     local g = w.groups[name]
     if not g or not g.units then return {} end

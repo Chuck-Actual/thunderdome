@@ -277,8 +277,8 @@ CTD.config = {
   -- DCS type names: Square Pair RPC_5N62V, Tin Shield RLS_19J6, launcher S-200_Launcher.
   -- The launchers do not fire without the Square Pair. The Tin Shield is the search radar.
   sa5 = {
-    -- Raise this to roll every SA-5 again on the next launch, including one whose radar is dead.
     -- 2 spreads each battery across its own zone. 1 had packed every site into the same small ring.
+    -- Every launch already places a full battery, so this is no longer a rebuild switch.
     roll = 2,
     launchers = 6,
     track = "RPC_5N62V",
@@ -290,9 +290,13 @@ CTD.config = {
     -- Meters between the Square Pair and the Tin Shield when the zone can hold it. A 2000 lb bomb
     -- on one radar should not reach the other. A smaller zone uses as much of the middle as it has.
     radarSpacing = 150,
-    -- After a launcher fires its missile, this many seconds pass and the script puts a fresh one on the rail.
-    -- DCS only lets the Ural refill a unit inside 200 m, and that radius cannot be changed.
-    rearmSeconds = 900,
+  },
+
+  -- Testing. 120 is 2 minutes. Put this back to 900 when the short timer is done.
+  -- DCS refills a ground unit only inside 200 m of a supply truck, and that radius cannot be changed.
+  -- Red ground units that have run dry are replaced with a full one after this wait. Blue is not.
+  redRearm = {
+    seconds = 120,
   },
 
   csar = {

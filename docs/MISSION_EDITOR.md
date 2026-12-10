@@ -83,7 +83,7 @@ Troop squads (all infantry). Only build the sizes you need:
 | `CTD_TPL_BLUE_INF_AT_12` / `_6` / `_2` | RPG / Javelin heavy |
 | `CTD_TPL_BLUE_INF_AA_12` / `_6` / `_2` | Stinger MANPADS + M4 |
 | `CTD_TPL_BLUE_INF_MORTAR_10` / `_6` | 2B11 mortars + M4 |
-| `CTD_TPL_BLUE_INF_JTAC_6` / `_2` | M4 + M249. These squads lase. So does `CTD_TPL_BLUE_HMMWV_JTAC`. Other infantry and Humvees do not. F10 > JTAC > Check-IN JTAC ANVIL. |
+| `CTD_TPL_BLUE_INF_JTAC_6` / `_2` | M4 + M249. These squads lase. So does `CTD_TPL_BLUE_HMMWV_JTAC`. Other infantry and Humvees do not. F10 > JTAC > Check-IN JTAC ANVIL. That team's board stays up until Check Out. |
 | `CTD_TPL_BLUE_INF_SOF_6` / `_4` | M249 + RPG + Stinger |
 
 Vehicles built from crates (one group each, see `mission/src/ctd/config.lua` for crate counts):

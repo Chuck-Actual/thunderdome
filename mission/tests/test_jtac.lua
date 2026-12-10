@@ -23,9 +23,18 @@ T.test("JTAC laser codes are 1688 and 1113, with a 10 mile see distance and gree
   T.eq(CTD.config.jtac.laserCodes[2], 1113, "Su-25T code")
   T.eq(#CTD.config.jtac.laserCodes, 2, "code list")
   T.eq(CTD.config.jtac.seeDistance, 10 * 1609.344, "see distance")
+  T.eq(CTD.config.jtac.laserSeconds, 300, "five minute laser")
   T.eq(CTD.config.jtac.smokeColor, "green", "smoke")
+  T.eq(CTD.jtac.smokeColorList()[1].name, "red", "red smoke is first")
   T.eq(#CTD.config.jtac.templates, 3, "three templates")
   T.eq(#CTD.config.jtac.callsigns, 10, "ten callsigns")
+  T.eq(CTD.config.jtac.callsigns[2], "Reaper")
+  local joined = table.concat(CTD.config.jtac.callsigns, ",")
+  T.ok(not joined:find("Pointer", 1, true), "Pointer is gone")
+  T.ok(not joined:find("Eyeball", 1, true), "Eyeball is gone")
+  T.ok(not joined:find("Sundown", 1, true), "Sundown is gone")
+  T.ok(joined:find("Warlock", 1, true) ~= nil)
+  T.ok(joined:find("Spectre", 1, true) ~= nil)
   for _, template in ipairs(CTD.config.jtac.templates) do
     T.ok(listed(template), template .. " is a troop or vehicle template")
   end
@@ -138,7 +147,7 @@ T.test("check-in is one team, and lase and smoke hit only the unit that was clic
   T.ok(not CTD.jtac.adopt(rifle))
   T.ok(not CTD.jtac.adopt(mg))
   T.eq(CTD.jtac.callsigns[squad.name], "Anvil")
-  T.eq(CTD.jtac.callsigns[humvee.name], "Pointer")
+  T.eq(CTD.jtac.callsigns[humvee.name], "Reaper")
   T.eq(CTD.jtac.mapLabel(squad.name), "JTAC Anvil")
   w.groups[squad.name] = { pos = { x = 10, y = 20 } }
   CTD.jtac.refreshMarks()
@@ -156,24 +165,51 @@ T.test("check-in is one team, and lase and smoke hit only the unit that was clic
   local menu = CTD.jtac.radioMenu("pilot-1")
   T.eq(menu[1].label, "Check-IN JTAC ANVIL")
   T.eq(menu[1].action.kind, "in")
-  T.eq(menu[2].label, "Check-IN JTAC POINTER")
+  T.eq(menu[2].label, "Check-IN JTAC REAPER")
   T.eq(menu[1].items, nil)
   T.eq(CTD.jtac.perform("pilot-1", menu[1].action), "Checked in with JTAC ANVIL.")
   menu = CTD.jtac.radioMenu("pilot-1")
-  T.eq(menu[1].label, "Check-IN JTAC ANVIL")
-  T.eq(menu[1].items[1].label, "T-72B (2 mi)")
-  T.eq(menu[1].items[2].label, "BTR-80 (5 mi)")
-  T.eq(menu[1].items[3].label, "Check Out")
-  T.eq(menu[2].action.kind, "in", "Pointer stays checked out")
-  local btr = menu[1].items[2]
+  T.eq(menu[1].label, "T-72B (2 mi)")
+  T.eq(menu[2].label, "BTR-80 (5 mi)")
+  T.eq(menu[3].label, "Check Out")
+  T.eq(menu[4], nil, "the Check-IN list is gone while checked in")
+  local btr = menu[2]
   T.eq(btr.items[1].label, "Display Coordinates")
   T.eq(btr.items[2].label, "Smoke Target")
   T.eq(btr.items[3].label, "Lase Target 1688")
   T.eq(btr.items[4].label, "Lase Target 1113")
   T.eq(#btr.items[2].items, 5, "five smoke colors")
+  T.eq(btr.items[2].items[1].label, "Red")
+  local pulses = {}
+  local halted = {}
+  CTD.dcs.refreshJtacLasers = function(entries)
+    pulses[#pulses + 1] = entries
+    return w.laserOk ~= false
+  end
+  CTD.dcs.stopJtacLaser = function(name) halted[#halted + 1] = name end
+  w.laserOk = true
   T.eq(CTD.jtac.perform("pilot-1", btr.items[3].action), "JTAC ANVIL lasing BTR-80, code 1688.")
   T.eq(CTD.jtac.tasks[squad.name].unitName, "BTR-1")
-  T.eq(CTD.jtac.tasks[humvee.name], nil, "Pointer is not tasked")
+  T.eq(CTD.jtac.tasks[squad.name].code, 1688)
+  T.eq(pulses[1][1].task.unitName, "BTR-1", "the click starts the laser")
+  T.eq(pulses[1][1].task.code, 1688)
+  T.eq(CTD.jtac.tasks[humvee.name], nil, "Reaper is not tasked")
+  local board = CTD.jtac.radioMenu("pilot-1")
+  T.eq(board[3].label, "Stop Lasing")
+  T.eq(board[4].label, "Check Out")
+  T.eq(board[2].items[5].label, "Stop Lasing")
+  local started = CTD.jtac.tasks[squad.name].started
+  w.t = started + 299
+  T.eq(#CTD.jtac.expireLasers(), 0, "still lasing at 4:59")
+  w.t = started + 300
+  CTD.jtac.paintLasers()
+  T.eq(CTD.jtac.tasks[squad.name], nil, "the laser drops at 5 minutes")
+  T.ok(w.lastMessage():find("stopped lasing after 5 minutes", 1, true) ~= nil)
+  T.eq(halted[#halted], squad.name)
+  T.eq(CTD.jtac.perform("pilot-1", btr.items[3].action), "JTAC ANVIL lasing BTR-80, code 1688.")
+  board = CTD.jtac.radioMenu("pilot-1")
+  T.eq(CTD.jtac.perform("pilot-1", board[3].action), "JTAC ANVIL stopped lasing.")
+  T.eq(CTD.jtac.tasks[squad.name], nil)
   local green
   for _, item in ipairs(btr.items[2].items) do
     if item.label == "Green" then green = item end
@@ -182,13 +218,35 @@ T.test("check-in is one team, and lase and smoke hit only the unit that was clic
   T.eq(#w.smokes, 1, "one smoke")
   T.eq(w.smokes[1].point.x, 5)
   T.eq(w.smokes[1].color, 0, "green")
-  T.ok(CTD.jtac.perform("pilot-1", btr.items[1].action):find("BTR-80 at 37S BV 00005 00006.", 1, true) ~= nil)
-  T.eq(CTD.jtac.perform("pilot-1", menu[1].items[3].action), "Checked out from JTAC ANVIL.")
+  CTD.dcs.toLatLon = function() return 34.5, 32.25 end
+  local text, seconds = CTD.jtac.perform("pilot-1", btr.items[1].action)
+  T.eq(seconds, 40, "coordinates stay up another 15 seconds")
+  T.ok(text:find("MGRS: 37S BV 00005 00006", 1, true) ~= nil)
+  T.ok(text:find("Decimal degrees: N 34.500000", 1, true) ~= nil)
+  T.ok(text:find("Degrees decimal minutes:", 1, true) ~= nil)
+  T.ok(text:find("Degrees minutes seconds:", 1, true) ~= nil)
+  w.laserOk = false
+  T.ok(CTD.jtac.perform("pilot-1", btr.items[3].action):find("could not start the laser", 1, true) ~= nil)
+  T.eq(CTD.jtac.tasks[squad.name], nil)
+  T.eq(CTD.jtac.perform("pilot-1", menu[3].action), "Checked out from JTAC ANVIL.")
   T.eq(CTD.jtac.tasks[squad.name], nil)
   menu = CTD.jtac.radioMenu("pilot-1")
+  T.eq(menu[1].label, "Check-IN JTAC ANVIL")
   T.eq(menu[1].action.kind, "in", "Anvil is a check-in command again")
+  T.eq(menu[2].label, "Check-IN JTAC REAPER")
   T.eq(CTD.jtac.command("/jtac"):find("JTAC Anvil: standing by.", 1, true) ~= nil, true)
   T.ok(CTD.jtac.command("-jtac 1113"):find("F10 > JTAC", 1, true) ~= nil)
+end)
+
+T.test("coordinate lines use the DCS lat long formats", function()
+  T.fresh()
+  local lines = CTD.jtac.latLines(34.5, 32.25)
+  T.eq(lines[1], "Decimal degrees: N 34.500000° E 032.250000°")
+  T.eq(lines[2], "Degrees decimal minutes: N 34° 30.000' E 032° 15.000'")
+  T.eq(lines[3], "Degrees minutes seconds: N 34° 30' 00.00\" E 032° 15' 00.00\"")
+  local west = CTD.jtac.latLines(-34.5, -32.25)
+  T.ok(west[1]:find("S 34.500000", 1, true) ~= nil)
+  T.ok(west[1]:find("W 032.250000", 1, true) ~= nil)
 end)
 
 T.test("the practice range sits 4 miles out on flat ground, and a bowl is skipped", function()

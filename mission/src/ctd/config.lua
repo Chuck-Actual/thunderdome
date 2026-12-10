@@ -400,12 +400,13 @@ CTD.config = {
   -- Ground JTAC. The troop and vehicle entries below stay cargo only; this table is what
   -- makes a dropped squad or a built Humvee lase. CTLD names the live group "<template>-<random>#001".
   -- The template group itself does not lase. laserCodes: 1688, and 1113 for the Su-25T.
-  -- seeDistance is meters (10 statute miles). smokeColor is the smoke a -jtac smoke request puts down.
+  -- laserSeconds is the fallback that turns the beam off. seeDistance is meters (10 statute miles).
   jtac = {
     laserCodes = { 1688, 1113 },
+    laserSeconds = 300,
     seeDistance = 10 * 1609.344,
     smokeColor = "green",
-    callsigns = { "Anvil", "Pointer", "Eyeball", "Sundown", "Longbow", "Hammer", "Voodoo", "Outlaw", "Ghost", "Talon" },
+    callsigns = { "Anvil", "Reaper", "Warlock", "Spectre", "Longbow", "Hammer", "Voodoo", "Outlaw", "Ghost", "Talon" },
     -- No practice row. Red targets are spawned in Olympus. A living red unit near Paphos
     -- locks that airfield's parking, so those units stay well clear of it.
     -- Set range to a table of airfield, miles, spacing, and vehicles to place a row again.

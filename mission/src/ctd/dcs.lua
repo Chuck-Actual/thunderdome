@@ -2552,20 +2552,21 @@ local function jtacMenuSign(items)
   return table.concat(parts, "|")
 end
 
-local function tellJtacGroup(groupName, text)
+local function tellJtacGroup(groupName, text, seconds)
   if type(text) ~= "string" or text == "" then return end
+  seconds = tonumber(seconds) or 25
   local okG, g = pcall(Group.getByName, groupName)
   if okG and g and g.isExist and g:isExist() and g.getUnits then
     local okU, units = pcall(function() return g:getUnits() end)
     for _, u in ipairs(okU and units or {}) do
       local named = u.getPlayerName and u:getPlayerName()
       if u.isExist and u:isExist() and named and named ~= "" then
-        dcs.messageToUnit(u:getName(), text, 25)
+        dcs.messageToUnit(u:getName(), text, seconds)
         return
       end
     end
   end
-  dcs.message("blue", text, 25)
+  dcs.message("blue", text, seconds)
 end
 
 local function addJtacItems(moose, parent, items, playerGroup)
@@ -2578,8 +2579,8 @@ local function addJtacItems(moose, parent, items, playerGroup)
       addJtacItems(moose, sub, children, playerGroup)
     else
       MENU_GROUP_COMMAND:New(moose, label, parent, function()
-        local text = CTD.jtac.perform(playerGroup, action)
-        tellJtacGroup(playerGroup, text)
+        local text, seconds = CTD.jtac.perform(playerGroup, action)
+        tellJtacGroup(playerGroup, text, seconds)
         if jtacRuntime.menus then jtacRuntime.menus[playerGroup] = nil end
         dcs.refreshJtacMenu()
       end)
@@ -2670,6 +2671,7 @@ function dcs.laserPoint(point)
 end
 
 function dcs.holdLaser(groupName, source, target, code)
+  code = math.floor(tonumber(code) or 1688)
   local aim = dcs.laserPoint(target.point)
   local held = jtacRuntime.spots[groupName]
   if held and held.code == code and held.spot and held.spot.setPoint then
@@ -2679,8 +2681,12 @@ function dcs.holdLaser(groupName, source, target, code)
   dcs.stopJtacLaser(groupName)
   if not Spot or not Spot.createLaser then return false end
   local created, spot = pcall(Spot.createLaser, source, { x = 0, y = 2, z = 0 }, aim, code)
-  if not created or not spot then return false end
+  if not created or not spot then
+    util.log("jtac: laser failed for %s code %d: %s", groupName, code, tostring(spot))
+    return false
+  end
   jtacRuntime.spots[groupName] = { spot = spot, code = code }
+  util.log("jtac: %s laser %d on %s", groupName, code, target.type or target.name or "target")
   return true
 end
 
@@ -2711,6 +2717,7 @@ function dcs.jtacSeen(groupName)
 end
 
 function dcs.refreshJtacLasers(entries)
+  local ok = true
   for _, entry in ipairs(entries or {}) do
     local task = entry.task
     local unit, point = dcs.jtacEye(entry.name)
@@ -2723,10 +2730,21 @@ function dcs.refreshJtacLasers(entries)
         end
       end
     end
-    local code = task and tonumber(task.code) or 1688
-    if not picked or not unit then
+    local code = math.floor(tonumber(task and task.code) or 1688)
+    if not task or not task.unitName then
       dcs.stopJtacLaser(entry.name)
-    elseif dcs.holdLaser(entry.name, unit, picked, code) then
+    elseif not picked or not unit or not dcs.holdLaser(entry.name, unit, picked, code) then
+      dcs.stopJtacLaser(entry.name)
+      ok = false
+      local why = (not unit and "no living unit to lase from")
+        or (not picked and "lost sight of the target")
+        or "Spot.createLaser failed"
+      local key = entry.name .. ":" .. why
+      if jtacRuntime.laserWhy ~= key then
+        jtacRuntime.laserWhy = key
+        util.log("jtac: %s did not lase (%s)", entry.name, why)
+      end
+    else
       jtacRuntime.current[entry.name] = {
         typeName = picked.type,
         code = code,
@@ -2734,14 +2752,9 @@ function dcs.refreshJtacLasers(entries)
         unitName = picked.name,
         point = picked.point,
       }
-    else
-      jtacRuntime.current[entry.name] = nil
-      if not jtacRuntime.laserWarned then
-        jtacRuntime.laserWarned = true
-        util.log("jtac: Spot.createLaser is not available, so %s cannot lase", entry.name)
-      end
     end
   end
+  return ok
 end
 
 return dcs

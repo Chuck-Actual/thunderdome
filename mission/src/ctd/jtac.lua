@@ -159,14 +159,14 @@ end
 
 function jtac.smokeColorList()
   local have = CTD.config and CTD.config.markers and CTD.config.markers.smokeColors or {}
-  local order = { "green", "red", "white", "orange", "blue" }
+  local order = { "red", "green", "white", "orange", "blue" }
   local out = {}
   for _, name in ipairs(order) do
     if have[name] ~= nil then out[#out + 1] = { name = name, color = have[name] } end
   end
   if #out == 0 then
     out = {
-      { name = "green", color = 0 }, { name = "red", color = 1 }, { name = "white", color = 2 },
+      { name = "red", color = 1 }, { name = "green", color = 0 }, { name = "white", color = 2 },
       { name = "orange", color = 3 }, { name = "blue", color = 4 },
     }
   end
@@ -270,12 +270,69 @@ function jtac.checkInLabel(name)
   return "Check-IN " .. jtac.mapLabel(name):upper()
 end
 
+-- The formats DCS puts on the F10 coordinate list: decimal degrees, degrees decimal
+-- minutes, and degrees minutes seconds. lat and lon are degrees, north and east positive.
+function jtac.latLines(lat, lon)
+  if type(lat) ~= "number" or type(lon) ~= "number" then return {} end
+  local function pad(n, width)
+    return string.format("%0" .. width .. "d", n)
+  end
+  local function split(value)
+    local mag = math.abs(value)
+    local deg = math.floor(mag + 1e-9)
+    local minutes = (mag - deg) * 60
+    local whole = math.floor(minutes + 1e-9)
+    local seconds = (minutes - whole) * 60
+    if seconds >= 59.995 then
+      seconds = 0
+      whole = whole + 1
+    end
+    if whole >= 60 then
+      whole = 0
+      deg = deg + 1
+    end
+    return deg, whole + seconds / 60, whole, seconds
+  end
+  local function frac(value)
+    local mag = math.abs(value)
+    local deg = math.floor(mag + 1e-9)
+    local n = math.floor((mag - deg) * 1000000 + 0.5)
+    if n >= 1000000 then
+      n = 0
+      deg = deg + 1
+    end
+    return deg, n
+  end
+  local ns = lat >= 0 and "N" or "S"
+  local ew = lon >= 0 and "E" or "W"
+  local latDeg, latMin, latWhole, latSec = split(lat)
+  local lonDeg, lonMin, lonWhole, lonSec = split(lon)
+  local latD, latF = frac(lat)
+  local lonD, lonF = frac(lon)
+  return {
+    string.format("Decimal degrees: %s %s.%06d° %s %s.%06d°", ns, pad(latD, 2), latF, ew, pad(lonD, 3), lonF),
+    string.format("Degrees decimal minutes: %s %s° %06.3f' %s %s° %06.3f'", ns, pad(latDeg, 2), latMin, ew, pad(lonDeg, 3), lonMin),
+    string.format("Degrees minutes seconds: %s %s° %02d' %05.2f\" %s %s° %02d' %05.2f\"",
+      ns, pad(latDeg, 2), latWhole, latSec, ew, pad(lonDeg, 3), lonWhole, lonSec),
+  }
+end
+
 function jtac.coordinateText(row)
   local kind = row.type or row.name or "Target"
-  local grid = CTD.dcs.mgrsFull and CTD.dcs.mgrsFull(row.point)
-  if type(grid) == "string" and grid ~= "" then return string.format("%s at %s.", kind, grid) end
-  local point = row.point or {}
-  return string.format("%s at x %.0f, y %.0f.", kind, tonumber(point.x) or 0, tonumber(point.y) or 0)
+  local lines = { kind }
+  local grid = CTD.dcs.mgrsFull and row.point and CTD.dcs.mgrsFull(row.point)
+  if type(grid) == "string" and grid ~= "" then lines[#lines + 1] = "MGRS: " .. grid end
+  local lat, lon
+  if CTD.dcs.toLatLon and row.point then
+    local ok, a, b = pcall(CTD.dcs.toLatLon, row.point)
+    if ok and type(a) == "number" and type(b) == "number" then lat, lon = a, b end
+  end
+  for _, line in ipairs(jtac.latLines(lat, lon)) do lines[#lines + 1] = line end
+  if #lines == 1 then
+    local point = row.point or {}
+    lines[#lines + 1] = string.format("x %.0f, y %.0f", tonumber(point.x) or 0, tonumber(point.y) or 0)
+  end
+  return table.concat(lines, "\n")
 end
 
 function jtac.unitActions(team, row)
@@ -287,16 +344,61 @@ function jtac.unitActions(team, row)
       action = { kind = "smoke", team = team, unit = row.name, color = color.name },
     }
   end
-  return {
+  local items = {
     { label = "Display Coordinates", action = { kind = "coords", team = team, unit = row.name } },
     { label = "Smoke Target", items = smokeItems },
     { label = "Lase Target 1688", action = { kind = "lase", team = team, unit = row.name, code = 1688 } },
     { label = "Lase Target 1113", action = { kind = "lase", team = team, unit = row.name, code = 1113 } },
   }
+  local task = jtac.tasks[team]
+  if task and task.unitName == row.name then
+    items[#items + 1] = { label = "Stop Lasing", action = { kind = "stop", team = team } }
+  end
+  return items
 end
 
--- F10 > JTAC > Check-IN JTAC ANVIL > BTR-80 (5 mi) > the unit commands, and Check Out.
+-- The team this pilot is checked in with. One team at a time. A dead team does not count.
+function jtac.checkedTeam(player)
+  local session = jtac.sessions[player]
+  if type(session) ~= "table" then return nil end
+  local found
+  for name, on in pairs(session) do
+    if on and jtac.active[name] then
+      if not found or jtac.mapLabel(name) < jtac.mapLabel(found) then found = name end
+    end
+  end
+  return found
+end
+
+function jtac.releaseTeam(team)
+  if jtac.anyoneIn(team) then return end
+  jtac.tasks[team] = nil
+  if CTD.dcs.stopJtacLaser then CTD.dcs.stopJtacLaser(team) end
+end
+
+function jtac.teamBoard(name)
+  local children = {}
+  local used = {}
+  local seen = jtac.seen(name)
+  for i = 1, math.min(#seen, 8) do
+    local row = seen[i]
+    children[#children + 1] = { label = jtac.targetLabel(row, used), items = jtac.unitActions(name, row) }
+  end
+  if #seen == 0 then
+    children[#children + 1] = { label = "No targets in sight", action = { kind = "quiet" } }
+  end
+  if jtac.tasks[name] then
+    children[#children + 1] = { label = "Stop Lasing", action = { kind = "stop", team = name } }
+  end
+  children[#children + 1] = { label = "Check Out", action = { kind = "out", team = name } }
+  return children
+end
+
+-- Checked out: F10 > JTAC > Check-IN JTAC ANVIL for every team.
+-- Checked in: the unit list, Stop Lasing while a code is on, and Check Out. No Check-IN line.
 function jtac.radioMenu(player)
+  local open = jtac.checkedTeam(player)
+  if open then return jtac.teamBoard(open) end
   local teams = sortedActive()
   table.sort(teams, function(a, b) return jtac.mapLabel(a) < jtac.mapLabel(b) end)
   if #teams == 0 then
@@ -304,25 +406,55 @@ function jtac.radioMenu(player)
   end
   local items = {}
   for _, name in ipairs(teams) do
-    local label = jtac.checkInLabel(name)
-    if not jtac.isIn(player, name) then
-      items[#items + 1] = { label = label, action = { kind = "in", team = name } }
-    else
-      local children = {}
-      local used = {}
-      local seen = jtac.seen(name)
-      for i = 1, math.min(#seen, 8) do
-        local row = seen[i]
-        children[#children + 1] = { label = jtac.targetLabel(row, used), items = jtac.unitActions(name, row) }
-      end
-      if #seen == 0 then
-        children[#children + 1] = { label = "No targets in sight", action = { kind = "quiet" } }
-      end
-      children[#children + 1] = { label = "Check Out", action = { kind = "out", team = name } }
-      items[#items + 1] = { label = label, items = children }
-    end
+    items[#items + 1] = { label = jtac.checkInLabel(name), action = { kind = "in", team = name } }
   end
   return items
+end
+
+-- Ask the game to put the spot on the tasked unit now. A missing laser function is the
+-- unit-test fake, which has no DCS spot, so the task still counts. A real call that
+-- returns false did not create the spot.
+function jtac.pushLaser(team)
+  if not CTD.dcs.refreshJtacLasers or not jtac.tasks[team] then return true end
+  local ok = CTD.dcs.refreshJtacLasers({
+    { name = team, group = jtac.active[team], callsign = jtac.callsigns[team], task = jtac.tasks[team] },
+  })
+  return ok ~= false
+end
+
+function jtac.laserLimit()
+  return tonumber(cfg().laserSeconds) or 300
+end
+
+function jtac.expireLasers()
+  local now = CTD.dcs.now and CTD.dcs.now() or 0
+  local limit = jtac.laserLimit()
+  local stopped = {}
+  for name, task in pairs(jtac.tasks) do
+    if not task.started then task.started = now end
+    if now - task.started >= limit then
+      jtac.tasks[name] = nil
+      if CTD.dcs.stopJtacLaser then CTD.dcs.stopJtacLaser(name) end
+      stopped[#stopped + 1] = name
+    end
+  end
+  table.sort(stopped)
+  return stopped
+end
+
+function jtac.paintLasers()
+  local stopped = jtac.expireLasers()
+  for _, name in ipairs(stopped) do
+    local text = jtac.mapLabel(name):upper() .. " stopped lasing after 5 minutes."
+    if CTD.dcs.message then CTD.dcs.message("blue", text, 20) end
+    util.log("jtac: %s", text)
+  end
+  if not CTD.dcs.refreshJtacLasers then return end
+  local list = {}
+  for name, group in pairs(jtac.active) do
+    list[#list + 1] = { name = name, group = group, callsign = jtac.callsigns[name], task = jtac.tasks[name] }
+  end
+  CTD.dcs.refreshJtacLasers(list)
 end
 
 function jtac.perform(player, action)
@@ -333,26 +465,42 @@ function jtac.perform(player, action)
   if not team or not jtac.active[team] then return "That JTAC is gone." end
   local shown = jtac.mapLabel(team):upper()
   if action.kind == "in" then
-    jtac.sessions[player] = jtac.sessions[player] or {}
-    jtac.sessions[player][team] = true
+    local previous = jtac.sessions[player]
+    jtac.sessions[player] = { [team] = true }
+    if type(previous) == "table" then
+      for other, on in pairs(previous) do
+        if on and other ~= team then jtac.releaseTeam(other) end
+      end
+    end
     return "Checked in with " .. shown .. "."
   end
   if action.kind == "out" then
     local session = jtac.sessions[player]
     if session then session[team] = nil end
-    if not jtac.anyoneIn(team) then
-      jtac.tasks[team] = nil
-      if CTD.dcs.stopJtacLaser then CTD.dcs.stopJtacLaser(team) end
-    end
+    jtac.releaseTeam(team)
     return "Checked out from " .. shown .. "."
   end
   if not jtac.isIn(player, team) then return "Check in with that JTAC first." end
+  if action.kind == "stop" then
+    jtac.tasks[team] = nil
+    if CTD.dcs.stopJtacLaser then CTD.dcs.stopJtacLaser(team) end
+    return shown .. " stopped lasing."
+  end
   local row = jtac.findSeen(team, action.unit)
   if not row then return "That unit is no longer in sight." end
-  if action.kind == "coords" then return jtac.mapLabel(team) .. ": " .. jtac.coordinateText(row) end
+  if action.kind == "coords" then
+    -- 25 seconds is the usual radio line. Coordinates stay up another 15.
+    return jtac.mapLabel(team) .. ":\n" .. jtac.coordinateText(row), 40
+  end
   if action.kind == "lase" then
     if not jtac.codeAllowed(action.code) then return "That laser code is not available." end
-    jtac.tasks[team] = { unitName = row.name, code = action.code, typeName = row.type }
+    local now = CTD.dcs.now and CTD.dcs.now() or 0
+    jtac.tasks[team] = { unitName = row.name, code = action.code, typeName = row.type, started = now }
+    if not jtac.pushLaser(team) then
+      jtac.tasks[team] = nil
+      if CTD.dcs.stopJtacLaser then CTD.dcs.stopJtacLaser(team) end
+      return string.format("%s could not start the laser on %s.", shown, row.type or "target")
+    end
     return string.format("%s lasing %s, code %d.", shown, row.type or "target", action.code)
   end
   if action.kind == "smoke" then
@@ -462,12 +610,7 @@ function jtac.tick()
   for name in pairs(jtac.active) do jtac.hold(name) end
   jtac.refreshMarks()
   if CTD.dcs.refreshJtacMenu then CTD.dcs.refreshJtacMenu() end
-  if not CTD.dcs.refreshJtacLasers then return end
-  local list = {}
-  for name, group in pairs(jtac.active) do
-    list[#list + 1] = { name = name, group = group, callsign = jtac.callsigns[name], task = jtac.tasks[name] }
-  end
-  CTD.dcs.refreshJtacLasers(list)
+  jtac.paintLasers()
 end
 
 function jtac.start()
@@ -478,6 +621,11 @@ function jtac.start()
   if not jtac.watching and CTD.every then
     jtac.watching = true
     CTD.every(5, jtac.tick)
+  end
+  -- DCS drops a laser spot that is not moved. Once a second keeps the beam on the unit.
+  if not jtac.painting and CTD.every then
+    jtac.painting = true
+    CTD.every(1, jtac.paintLasers)
   end
   util.log("jtac: watching, %d already on the ground", util.count(jtac.active))
 end

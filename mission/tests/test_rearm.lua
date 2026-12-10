@@ -43,6 +43,9 @@ T.test("a red unit out of one weapon gets an ammo truck after 2 minutes and is n
   u.rounds = { shell = 40, mg = 2000 }
   w.t = 130
   CTD.rearm.tick()
+  T.eq(truck.alive, 1, "the truck stays long enough for DCS to reload")
+  w.t = 300
+  CTD.rearm.tick()
   T.eq(truck.alive, 0, "the truck leaves once the unit is full")
 end)
 
@@ -102,11 +105,11 @@ T.test("two dry units close together share one truck", function()
   CTD.rearm.tick()
   T.eq(trucks(w), 1)
   a.rounds = { shell = 40 }
-  w.t = 130
+  w.t = 300
   CTD.rearm.tick()
   T.eq(trucks(w), 1, "the truck stays for the unit still dry")
   b.rounds = { shell = 40 }
-  w.t = 140
+  w.t = 310
   CTD.rearm.tick()
   T.eq(trucks(w), 0)
 end)
@@ -129,4 +132,61 @@ T.test("a rearm truck does not count as red for a capture circle", function()
   local w = T.fresh()
   CTD.dcs.spawnRearmTruck("CTD Rearm 001", "Ural-375", { x = 0, y = 0 }, 0)
   T.eq(#CTD.dcs.groundUnitsInRadius("red", { x = 0, y = 0 }, 500), 0)
+end)
+
+T.test("a launcher whose ammo count never drops is winchester from its own shot", function()
+  local w = T.fresh()
+  local u = tank(w, "Rail", "red", { ["5V28"] = 1 })
+  u.type = "S-200_Launcher"
+  CTD.rearm.tick()
+  CTD.rearm.onShot({ initiatorName = "Rail", groupName = "Rail", initiatorCoalition = "red",
+    initiatorCategory = "ground", weaponType = "5V28", weaponDisplay = "5V28 (SA-5 Gammon)" })
+  CTD.rearm.tick()
+  w.t = 120
+  CTD.rearm.tick()
+  T.eq(trucks(w), 1, "truck after 2 minutes although getAmmo still shows the missile")
+  w.t = 300
+  CTD.rearm.tick()
+  T.eq(trucks(w), 0, "the truck leaves after the reload time")
+  w.t = 500
+  CTD.rearm.tick()
+  T.eq(trucks(w), 0, "the shot count was cleared by the refill")
+end)
+
+T.test("a unit with several rounds of a weapon is not winchester until it fires them all", function()
+  local w = T.fresh()
+  tank(w, "Tor", "red", { ["9M330"] = 8 })
+  CTD.rearm.tick()
+  local shot = { initiatorName = "Tor", groupName = "Tor", initiatorCoalition = "red", initiatorCategory = "ground", weaponType = "9M330" }
+  for _ = 1, 7 do CTD.rearm.onShot(shot) end
+  CTD.rearm.tick()
+  w.t = 300
+  CTD.rearm.tick()
+  T.eq(trucks(w), 0, "one left")
+  CTD.rearm.onShot(shot)
+  CTD.rearm.tick()
+  w.t = 420
+  CTD.rearm.tick()
+  T.eq(trucks(w), 1)
+end)
+
+T.test("a unit DCS gives no ammo table for is rearmed after it fires", function()
+  local w = T.fresh()
+  tank(w, "Odd", "red", nil)
+  CTD.rearm.tick()
+  CTD.rearm.onShot({ initiatorName = "Odd", groupName = "Odd", initiatorCoalition = "red", initiatorCategory = "ground", weaponType = "x" })
+  CTD.rearm.tick()
+  w.t = 120
+  CTD.rearm.tick()
+  T.eq(trucks(w), 1)
+end)
+
+T.test("a blue shot is ignored", function()
+  local w = T.fresh()
+  tank(w, "Blue", "blue", { shell = 1 })
+  CTD.rearm.onShot({ initiatorName = "Blue", initiatorCoalition = "blue", initiatorCategory = "ground", weaponType = "shell" })
+  CTD.rearm.tick()
+  w.t = 300
+  CTD.rearm.tick()
+  T.eq(trucks(w), 0)
 end)

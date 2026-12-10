@@ -164,6 +164,9 @@ function dcs.normalize(event)
     end
   elseif id == "shot" then
     e.weapon = event.weapon
+    e.weaponType = call(event.weapon, "getTypeName")
+    local wdesc = call(event.weapon, "getDesc")
+    if type(wdesc) == "table" then e.weaponDisplay = wdesc.displayName end
   elseif id == "land" and event.place then
     local okP, placeName = pcall(event.place.getName, event.place)
     if okP then e.place = placeName end
@@ -801,7 +804,7 @@ function dcs.redGround()
             if heading < 0 then heading = heading + 360 end
           end
         end
-        local rounds = nil
+        local rounds, display = nil, {}
         if u.getAmmo then
           local list = u:getAmmo()
           if type(list) == "table" then
@@ -811,6 +814,7 @@ function dcs.redGround()
                 local desc = type(w.desc) == "table" and w.desc or {}
                 local key = desc.typeName or desc.displayName or tostring(i)
                 rounds[key] = (rounds[key] or 0) + w.count
+                if desc.displayName then display[desc.displayName] = key end
               end
             end
           end
@@ -822,6 +826,7 @@ function dcs.redGround()
           point = { x = p.x, y = p.z },
           heading = heading,
           rounds = rounds,
+          display = display,
         }
       end
       return found

@@ -184,30 +184,32 @@ T.test("a restart throws the saved battery away and places one full site", funct
   T.eq(again, 1)
 end)
 
-T.test("an empty SA-5 launcher gets an ammo truck after 2 minutes and the battery is not rebuilt", function()
+T.test("each SA-5 launcher is rearmed on its own after it fires, and the battery is not rebuilt", function()
   local w = setup()
   CTD.sa5.seed()
-  local groupName, rail
+  local groupName, rails = nil, {}
   for gname, g in pairs(w.groups) do
     for _, u in ipairs(g.units or {}) do
-      if u.type == "S-200_Launcher" then groupName, rail = gname, u end
+      if u.type == "S-200_Launcher" then groupName = gname; rails[#rails + 1] = u end
     end
   end
   CTD.rearm.tick()
-  rail.ammo = 0
+  local rail = rails[1]
+  CTD.rearm.onShot({ initiatorName = rail.name, groupName = groupName, initiatorCoalition = "red",
+    initiatorCategory = "ground", weaponType = "5V28" })
   local before = w.spawnCount
   CTD.rearm.tick()
   w.t = w.t + 120
   CTD.rearm.tick()
   T.eq(w.spawnCount, before, "no new battery")
   T.eq(w.groups[groupName].alive, 9, "the same group, every piece still there")
-  local truck
-  for name, g in pairs(w.groups) do
-    if g.kind == "rearm" and g.alive > 0 then truck = g end
+  local placed = {}
+  for _, g in pairs(w.groups) do
+    if g.kind == "rearm" and g.alive > 0 then placed[#placed + 1] = g end
   end
-  T.ok(truck ~= nil, "a truck is beside the launcher")
-  T.ok(CTD.util.distance(truck.pos, rail.point) <= 70)
-  T.eq(CTD.state.sa5.CTD_SA5_Petra.cleared, nil)
+  T.eq(#placed, 1, "one truck, for the launcher that fired")
+  T.ok(CTD.util.distance(placed[1].pos, rail.point) <= 70)
+  T.ok(CTD.util.distance(placed[1].pos, rails[2].point) > 150, "the other rails were not dry")
   CTD.sa5.tick()
   T.eq(CTD.state.sa5.CTD_SA5_Petra.cleared, nil)
 end)

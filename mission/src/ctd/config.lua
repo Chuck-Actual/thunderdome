@@ -299,8 +299,10 @@ CTD.config = {
     -- Testing. 120 is 2 minutes. Raise it later.
     seconds = 120,
     truck = "Ural-375",
-    -- The truck is this far from the unit and leaves once the unit is full, or after truckSeconds.
+    -- The truck is this far from the unit. It stays at least refillSeconds so DCS can reload,
+    -- leaves once the unit is full after that, and leaves anyway after truckSeconds.
     truckDistance = 30,
+    refillSeconds = 180,
     truckSeconds = 600,
     -- A truck already this close to a dry unit covers it, so a second one is not placed.
     shareRadius = 150,

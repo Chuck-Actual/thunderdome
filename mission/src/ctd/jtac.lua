@@ -250,10 +250,14 @@ function jtac.sweep()
   return removed
 end
 
--- 2200 m is outside the 2 km ring DCS uses to capture an airfield. 2 statute miles is 3219 m.
+-- A living red vehicle inside about 2 km captures the airfield and DCS then reports every
+-- parking spot occupied. A row at 2 miles still did that at Paphos. 4 statute miles stays clear.
+local RANGE_MILES = 4
+local RANGE_CLEAR = RANGE_MILES * 1609.344
+
 function jtac.rangeOpen(point, origin, zones)
   if not point or not origin then return false end
-  if util.distance(point, origin) < 2200 then return false end
+  if util.distance(point, origin) < RANGE_CLEAR - 1 then return false end
   for _, zone in ipairs(zones or {}) do
     local center = zone.point or zone
     local reach = (tonumber(zone.radius) or 0) + 500
@@ -265,9 +269,9 @@ end
 -- shape(point) returns height, rim rise. The flattest spot wins, then the lower one.
 -- East is first, so a tie stays on the inland side of Paphos.
 function jtac.rangePoint(origin, miles, zones, blocked, shape)
-  local want = tonumber(miles) or 2
+  local want = tonumber(miles) or RANGE_MILES
   local dist = want * 1609.344
-  if dist < 2200 then dist = 2200 end
+  if dist < RANGE_CLEAR then dist = RANGE_CLEAR end
   local best, bestScore
   for step = 0, 11 do
     local point = util.offset(origin, step * math.pi / 6, dist)

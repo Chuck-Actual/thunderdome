@@ -407,11 +407,11 @@ CTD.config = {
     smokeColor = "green",
     callsigns = { "Anvil", "Warrior", "Pointer", "Eyeball", "Sundown" },
     -- Practice targets. Spawned every launch, holding fire, and left out of the campaign file.
-    -- 2 statute miles is 3.2 km, outside the 2 km ring that captures an airfield.
+    -- 4 statute miles keeps them outside the ring that locks Paphos dynamic spawn.
     -- The spot is the flattest low ground on that ring, so a JTAC on a hill can see it.
     range = {
       airfield = "Paphos",
-      miles = 2,
+      miles = 4,
       spacing = 80,
       vehicles = {
         { label = "tank", type = "T-72B" },

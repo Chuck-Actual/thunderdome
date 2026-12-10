@@ -681,7 +681,32 @@ function dcs.groupUnits(groupName)
   for _, u in ipairs(units) do
     local okI, info = pcall(function()
       if not u:isExist() or u:getLife() <= 0 then return nil end
-      return { name = u:getName(), type = u:getTypeName() }
+      local p = u:getPoint()
+      local heading = 0
+      if u.getPosition then
+        local pos = u:getPosition()
+        if type(pos) == "table" and type(pos.x) == "table" then
+          heading = math.deg(math.atan2(pos.x.z or 0, pos.x.x or 1))
+          if heading < 0 then heading = heading + 360 end
+        end
+      end
+      local ammo = nil
+      if u.getAmmo then
+        local rounds = u:getAmmo()
+        if type(rounds) == "table" then
+          ammo = 0
+          for _, w in pairs(rounds) do
+            if type(w) == "table" and type(w.count) == "number" then ammo = ammo + w.count end
+          end
+        end
+      end
+      return {
+        name = u:getName(),
+        type = u:getTypeName(),
+        point = { x = p.x, y = p.z },
+        heading = heading,
+        ammo = ammo,
+      }
     end)
     if okI and type(info) == "table" then out[#out + 1] = info end
   end

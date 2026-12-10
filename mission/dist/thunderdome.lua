@@ -568,6 +568,9 @@ CTD.config = {
     -- Meters between the Square Pair and the Tin Shield when the zone can hold it. A 2000 lb bomb
     -- on one radar should not reach the other. A smaller zone uses as much of the middle as it has.
     radarSpacing = 150,
+    -- After a launcher fires its missile, this many seconds pass and the script puts a fresh one on the rail.
+    -- DCS only lets the Ural refill a unit inside 200 m, and that radius cannot be changed.
+    rearmSeconds = 900,
   },
 
   csar = {
@@ -1596,7 +1599,32 @@ function dcs.groupUnits(groupName)
   for _, u in ipairs(units) do
     local okI, info = pcall(function()
       if not u:isExist() or u:getLife() <= 0 then return nil end
-      return { name = u:getName(), type = u:getTypeName() }
+      local p = u:getPoint()
+      local heading = 0
+      if u.getPosition then
+        local pos = u:getPosition()
+        if type(pos) == "table" and type(pos.x) == "table" then
+          heading = math.deg(math.atan2(pos.x.z or 0, pos.x.x or 1))
+          if heading < 0 then heading = heading + 360 end
+        end
+      end
+      local ammo = nil
+      if u.getAmmo then
+        local rounds = u:getAmmo()
+        if type(rounds) == "table" then
+          ammo = 0
+          for _, w in pairs(rounds) do
+            if type(w) == "table" and type(w.count) == "number" then ammo = ammo + w.count end
+          end
+        end
+      end
+      return {
+        name = u:getName(),
+        type = u:getTypeName(),
+        point = { x = p.x, y = p.z },
+        heading = heading,
+        ammo = ammo,
+      }
     end)
     if okI and type(info) == "table" then out[#out + 1] = info end
   end
@@ -7940,11 +7968,78 @@ local function gridOf(site)
   return site.label
 end
 
+local function launchersDry(groupName)
+  local launcher = cfg() and cfg().launcher
+  local saw = false
+  for _, u in ipairs(CTD.dcs.groupUnits(groupName) or {}) do
+    if u.type == launcher then
+      saw = true
+      -- getAmmo is missing in some builds. Nil means we do not know, so we do not rebuild the site.
+      if type(u.ammo) == "number" and u.ammo < 1 then return true end
+    end
+  end
+  return false, saw
+end
+
+-- DCS refills a ground unit only inside 200 m of a supply truck. That radius is the engine's.
+-- A launcher outside it is given a new missile by replacing the living pieces of the group.
+function sa5.rearm(site)
+  local st = siteState(site.name)
+  local spec = cfg()
+  local living = {}
+  for _, name in ipairs(site.groups) do
+    for _, u in ipairs(CTD.dcs.groupUnits(name) or {}) do
+      if u.point and u.type then
+        living[#living + 1] = { type = u.type, point = u.point, heading = u.heading or 0 }
+      end
+    end
+  end
+  local hasRadar = false
+  for _, u in ipairs(living) do
+    if u.type == spec.track then hasRadar = true end
+  end
+  if not hasRadar or #living == 0 then return end
+  st.rearming = true
+  for _, name in ipairs(site.groups) do
+    if CTD.outposts and CTD.outposts.suppress then CTD.outposts.suppress(name) end
+    if CTD.dcs.destroyGroup then CTD.dcs.destroyGroup(name) end
+  end
+  local name = CTD.dcs.spawnBattery and CTD.dcs.spawnBattery("SA-5 " .. site.label, living)
+  site.groups = name and { name } or {}
+  st.rearming = false
+  st.rearmAt = nil
+  st.seeded = #site.groups > 0
+  util.log("sa5 %s rearmed", site.label)
+end
+
+function sa5.tickRearm()
+  local now = CTD.dcs.now and CTD.dcs.now() or 0
+  local wait = (cfg() and cfg().rearmSeconds) or 900
+  for _, site in ipairs(sa5.list or {}) do
+    local st = siteState(site.name)
+    if st.seeded and not st.cleared and not st.rearming and #site.groups > 0 then
+      local dry = false
+      for _, name in ipairs(site.groups) do
+        if launchersDry(name) then dry = true end
+      end
+      if dry and not st.rearmAt then
+        st.rearmAt = now + wait
+        util.log("sa5 %s empty, rearm in %d s", site.label, wait)
+      elseif not dry then
+        st.rearmAt = nil
+      end
+      if st.rearmAt and now >= st.rearmAt then sa5.rearm(site) end
+    end
+  end
+end
+
 function sa5.tick()
   local track = cfg() and cfg().track
   for _, site in ipairs(sa5.list or {}) do
     local st = siteState(site.name)
-    if st.seeded and not st.cleared and #site.groups > 0 then
+    if st.rearming then
+      -- Taking the group down to put missiles back is not the site being destroyed.
+    elseif st.seeded and not st.cleared and #site.groups > 0 then
       local alive, radar = false, false
       for _, name in ipairs(site.groups) do
         if CTD.dcs.groupAliveCount(name) > 0 then alive = true end
@@ -7970,6 +8065,7 @@ end
 function sa5.start()
   sa5.seed()
   CTD.events.on("dead", sa5.onDead)
+  CTD.every(30, sa5.tickRearm, 30)
 end
 
 return sa5

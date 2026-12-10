@@ -135,6 +135,7 @@ function fake.new()
         point = util.toVec2(src.point),
         heading = src.heading,
         alive = true,
+        ammo = src.ammo ~= nil and src.ammo or (src.type == "S-200_Launcher" and 1 or nil),
       }
     end
     w.groups[name] = {
@@ -148,7 +149,9 @@ function fake.new()
     if not g or not g.units then return {} end
     local out = {}
     for _, u in ipairs(g.units) do
-      if u.alive then out[#out + 1] = { name = u.name, type = u.type } end
+      if u.alive then
+        out[#out + 1] = { name = u.name, type = u.type, point = u.point, heading = u.heading, ammo = u.ammo }
+      end
     end
     return out
   end

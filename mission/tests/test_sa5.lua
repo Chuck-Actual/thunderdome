@@ -154,6 +154,46 @@ T.test("raising the SA-5 roll builds the battery again", function()
   T.eq(again, 1)
 end)
 
+T.test("an empty launcher outside the Ural circle is rearmed after 15 minutes", function()
+  local w = setup()
+  CTD.sa5.seed()
+  local group, empty, dead
+  for _, g in pairs(w.groups) do
+    if g.units then
+      group = g
+      for _, u in ipairs(g.units) do
+        if u.type == "S-200_Launcher" and not empty then empty = u
+        elseif u.type == "S-200_Launcher" and not dead then dead = u end
+      end
+    end
+  end
+  empty.ammo = 0
+  dead.alive = false
+  group.alive = group.alive - 1
+  local before = w.spawnCount
+  CTD.sa5.tickRearm()
+  T.eq(w.spawnCount, before, "it waits the 15 minutes")
+  T.eq(CTD.state.sa5.CTD_SA5_Petra.cleared, nil)
+  w.t = w.t + 900
+  CTD.sa5.tickRearm()
+  local fresh, rails, kept = nil, 0, false
+  for _, g in pairs(w.groups) do
+    if g.alive > 0 and g.units then
+      fresh = g
+      for _, u in ipairs(g.units) do
+        if u.type == "S-200_Launcher" then
+          rails = rails + 1
+          T.eq(u.ammo, 1)
+          if CTD.util.distance(u.point, empty.point) < 1 then kept = true end
+        end
+      end
+    end
+  end
+  T.eq(rails, 5, "a destroyed launcher stays down")
+  T.ok(kept, "the empty rail comes back where it was")
+  T.eq(CTD.state.sa5.CTD_SA5_Petra.cleared, nil)
+end)
+
 T.test("intel treats an SA-5 like a site and drops the ring when its radar is dead", function()
   setup()
   CTD.sa5.seed()

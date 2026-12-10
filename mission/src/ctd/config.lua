@@ -290,6 +290,9 @@ CTD.config = {
     -- Meters between the Square Pair and the Tin Shield when the zone can hold it. A 2000 lb bomb
     -- on one radar should not reach the other. A smaller zone uses as much of the middle as it has.
     radarSpacing = 150,
+    -- After a launcher fires its missile, this many seconds pass and the script puts a fresh one on the rail.
+    -- DCS only lets the Ural refill a unit inside 200 m, and that radius cannot be changed.
+    rearmSeconds = 900,
   },
 
   csar = {

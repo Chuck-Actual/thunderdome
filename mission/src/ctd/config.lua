@@ -406,20 +406,10 @@ CTD.config = {
     seeDistance = 10 * 1609.344,
     smokeColor = "green",
     callsigns = { "Anvil", "Warrior", "Pointer", "Eyeball", "Sundown" },
-    -- Practice targets. Spawned every launch, holding fire, and left out of the campaign file.
-    -- 4 statute miles keeps them outside the ring that locks Paphos dynamic spawn.
-    -- The spot is the flattest low ground on that ring, so a JTAC on a hill can see it.
-    range = {
-      airfield = "Paphos",
-      miles = 4,
-      spacing = 80,
-      vehicles = {
-        { label = "tank", type = "T-72B" },
-        { label = "BMP", type = "BMP-2" },
-        { label = "BTR", type = "BTR-80" },
-        { label = "truck", type = "Ural-375" },
-      },
-    },
+    -- No practice row. Red targets are spawned in Olympus. A living red unit near Paphos
+    -- locks that airfield's parking, so those units stay well clear of it.
+    -- Set range to a table of airfield, miles, spacing, and vehicles to place a row again.
+    range = nil,
     templates = {
       "CTD_TPL_BLUE_INF_JTAC_6",
       "CTD_TPL_BLUE_INF_JTAC_2",

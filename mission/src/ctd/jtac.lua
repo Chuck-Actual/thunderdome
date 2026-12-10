@@ -16,13 +16,19 @@ end
 -- The late-activated template name has neither marker, so the editor group does not lase.
 function jtac.qualifies(name)
   if type(name) ~= "string" or name == "" then return false end
+  -- The practice-target names start with this. They are red units, not a laser team.
+  if name:sub(1, 12) == "JTAC Target " then return false end
   for _, template in ipairs(cfg().templates or {}) do
-    if type(template) == "string" and template ~= "" and name:sub(1, #template) == template then
-      local mark = name:sub(#template + 1, #template + 1)
-      if mark == "-" or mark == "#" then return true end
+    if type(template) == "string" and template ~= "" then
+      if name == template then return false end
+      if name:sub(1, #template) == template then
+        local mark = name:sub(#template + 1, #template + 1)
+        if mark == "-" or mark == "#" then return true end
+      end
     end
   end
-  return false
+  -- A group spawned in Olympus lases when its name contains JTAC.
+  return name:upper():find("JTAC", 1, true) ~= nil
 end
 
 function jtac.groupName(group)
@@ -153,7 +159,7 @@ end
 function jtac.report()
   local contacts = CTD.dcs.jtacContacts and CTD.dcs.jtacContacts() or {}
   local names = sortedActive()
-  if #names == 0 then return "No JTAC is on the ground. Drop a JTAC squad or the JTAC Humvee." end
+  if #names == 0 then return "No JTAC is on the ground. Drop a JTAC squad or Humvee, or name the Olympus group with JTAC in it." end
   local miles = (tonumber(cfg().seeDistance) or (10 * 1609.344)) / 1609.344
   local lines = {}
   for _, name in ipairs(names) do
@@ -285,7 +291,13 @@ function jtac.rangePoint(origin, miles, zones, blocked, shape)
   return best
 end
 
+function jtac.discover()
+  local found = CTD.dcs.jtacGroups and CTD.dcs.jtacGroups() or {}
+  for _, group in ipairs(found) do jtac.adopt(group) end
+end
+
 function jtac.tick()
+  jtac.discover()
   jtac.sweep()
   for name in pairs(jtac.active) do jtac.hold(name) end
   jtac.refreshMarks()
@@ -302,8 +314,7 @@ function jtac.start()
   if CTD.dcs.patchJtacHumveeTemplate then CTD.dcs.patchJtacHumveeTemplate() end
   if CTD.dcs.ensureJtac then CTD.dcs.ensureJtac(cfg()) end
   if cfg().range and CTD.dcs.spawnJtacRange then CTD.dcs.spawnJtacRange(cfg().range) end
-  local found = CTD.dcs.jtacGroups and CTD.dcs.jtacGroups() or {}
-  for _, group in ipairs(found) do jtac.adopt(group) end
+  jtac.discover()
   if not jtac.watching and CTD.every then
     jtac.watching = true
     CTD.every(5, jtac.tick)

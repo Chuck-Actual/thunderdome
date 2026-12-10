@@ -2385,7 +2385,8 @@ function dcs.jtacGroups()
     return out
   end
   if not CTD.jtac or not CTD.jtac.qualifies then return out end
-  for _, sideId in ipairs({ 0, 1, 2 }) do
+  -- Blue only. A red group is a target, including one whose name happens to contain JTAC.
+  for _, sideId in ipairs({ 2 }) do
     local okG, groups = pcall(coalition.getGroups, sideId, Group.Category.GROUND)
     if okG and type(groups) == "table" then
       for _, g in ipairs(groups) do

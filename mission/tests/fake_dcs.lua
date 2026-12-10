@@ -381,6 +381,7 @@ function fake.new()
   end
   function dcs.removeJtac(group, name) table.insert(w.jtacRemoved, name) end
   function dcs.jtacGroups() return w.jtacOnGround end
+  function dcs.jtacContacts() return w.jtacContacts or {} end
   function dcs.spawnOutpost(name, point)
     table.insert(w.outpostsSpawned, name)
     w.statics[name] = {

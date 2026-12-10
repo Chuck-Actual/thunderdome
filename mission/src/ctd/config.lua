@@ -397,15 +397,15 @@ CTD.config = {
     { unit = "Theodore Roosevelt", length = 330, width = 76 },
   },
 
-  -- Ground JTAC. MOOSE DESIGNATE lasers for these groups. The troop and vehicle entries below
-  -- stay cargo only; this table is what makes a dropped squad or a built Humvee lase.
-  -- CTLD names the live group "<template>-<random>#001". The template group itself does not lase.
-  -- laserCodes: 1688, and 1113 for the Su-25T. DESIGNATE takes that list.
-  -- seeDistance is meters. smokeColor is the mark to call; the F10 list still shows every MOOSE color.
+  -- Ground JTAC. The troop and vehicle entries below stay cargo only; this table is what
+  -- makes a dropped squad or a built Humvee lase. CTLD names the live group "<template>-<random>#001".
+  -- The template group itself does not lase. laserCodes: 1688, and 1113 for the Su-25T.
+  -- seeDistance is meters (10 statute miles). smokeColor is the smoke a -jtac smoke request puts down.
   jtac = {
     laserCodes = { 1688, 1113 },
-    seeDistance = 8000,
+    seeDistance = 10 * 1609.344,
     smokeColor = "green",
+    callsigns = { "Anvil", "Warrior", "Pointer", "Eyeball", "Sundown" },
     templates = {
       "CTD_TPL_BLUE_INF_JTAC_6",
       "CTD_TPL_BLUE_INF_JTAC_2",

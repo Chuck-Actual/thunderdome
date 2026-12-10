@@ -468,8 +468,8 @@ function CTDHook.onPlayerTrySendChat(playerID, msg, all)
   if cmd == "-time" then
     net.send_chat_to("Time until server restart: " .. fmt(secondsLeft()), playerID)
   elseif cmd == "-help" then
-    net.send_chat_to("Chat: -time -lives -farps -mash | F10 markers: -smoke,<color> -illumination -wpzone -farp? -extract", playerID)
-  elseif cmd == "-lives" or cmd == "-farps" or cmd == "-mash" then
+    net.send_chat_to("Chat: -time -lives -farps -mash -jtac | F10 markers: -smoke,<color> -illumination -wpzone -farp? -extract", playerID)
+  elseif cmd == "-lives" or cmd == "-farps" or cmd == "-mash" or cmd == "-jtac" or cmd:sub(1, 6) == "-jtac " then
     toMission(string.format("CTD.chat.handle(%q, %q)", name, cmd))
   elseif cmd == "-save" then
     local ucid = net.get_player_info(playerID, "ucid")

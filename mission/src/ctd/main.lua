@@ -29,6 +29,9 @@ function chat.handle(playerName, text)
       end
     end
     CTD.dcs.message("blue", CTD.logistics.mashStatus(from), 15)
+  elseif cmd == "-jtac" or cmd:sub(1, 6) == "-jtac " then
+    local text = CTD.jtac and CTD.jtac.command and CTD.jtac.command(cmd) or "No JTAC is on the ground."
+    CTD.dcs.message("blue", text, 20)
   elseif cmd == "-save" then
     CTD.persistence.save()
     CTD.dcs.message("all", "Campaign saved. The server writes td_syria_a.miz or td_syria_b.miz beside your mission. That file is the next launch and the one the Mission Editor opens.", 12)
@@ -85,7 +88,7 @@ function CTD.start()
   CTD.persistence.start()
 
   CTD.persistence.save()
-  CTD.dcs.message("all", CTD.config.campaignName .. " is live. F10 > CSAR > Report on duty to hear downed pilots. F10 > Designation for JTAC lases once a JTAC squad or Humvee is on the ground. Chat: -lives, -farps, -mash", 30)
+  CTD.dcs.message("all", CTD.config.campaignName .. " is live. F10 > CSAR > Report on duty to hear downed pilots. A JTAC squad or Humvee lasers on its own out to 10 miles. Chat -jtac for the report. Chat: -lives, -farps, -mash", 30)
 end
 
 return CTD

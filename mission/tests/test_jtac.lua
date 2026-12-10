@@ -17,12 +17,12 @@ local function listed(template)
   return false
 end
 
-T.test("JTAC laser codes are 1688 and 1113, with an 8 km see distance and green smoke", function()
+T.test("JTAC laser codes are 1688 and 1113, with a 10 mile see distance and green smoke", function()
   T.fresh()
   T.eq(CTD.config.jtac.laserCodes[1], 1688, "default code")
   T.eq(CTD.config.jtac.laserCodes[2], 1113, "Su-25T code")
   T.eq(#CTD.config.jtac.laserCodes, 2, "code list")
-  T.eq(CTD.config.jtac.seeDistance, 8000, "see distance")
+  T.eq(CTD.config.jtac.seeDistance, 10 * 1609.344, "see distance")
   T.eq(CTD.config.jtac.smokeColor, "green", "smoke")
   T.eq(#CTD.config.jtac.templates, 3, "three templates")
   for _, template in ipairs(CTD.config.jtac.templates) do
@@ -103,4 +103,41 @@ T.test("prisoners, downed pilots, friendlies, aircraft, and rearm trucks are not
   T.ok(CTD.jtac.rejectedTarget("MiG-29-1", "MiG", "red", "air"))
   T.ok(CTD.jtac.rejectedTarget("CTD Rearm 001-1", "CTD Rearm 001", "red", "ground"))
   T.ok(not CTD.jtac.rejectedTarget("T-72B-1", "Armor", "red", "ground"))
+end)
+
+T.test("a JTAC keeps its target, and a second JTAC takes the next nearest", function()
+  T.fresh()
+  local near = { name = "T-72-1", type = "T-72B", distance = 4000 }
+  local far = { name = "BMP-1", type = "BMP-2", distance = 9000 }
+  local held = CTD.jtac.pick({ unitName = "BMP-1" }, { near, far }, {})
+  T.eq(held.name, "BMP-1", "keeps the unit it already has")
+  local taken = { ["BMP-1"] = true }
+  local other = CTD.jtac.pick(nil, { near, far }, taken)
+  T.eq(other.name, "T-72-1", "the next JTAC does not share it")
+  local lost = CTD.jtac.pick({ unitName = "gone" }, { near, far }, {})
+  T.eq(lost.name, "T-72-1", "a dead target is replaced by the nearest")
+end)
+
+T.test("check-in names the team once and smoke marks only a current target", function()
+  local w = T.fresh()
+  T.eq(CTD.jtac.command("-jtac"), "No JTAC is on the ground. Drop a JTAC squad or the JTAC Humvee.")
+  local squad = group("CTD_TPL_BLUE_INF_JTAC_6-48291#001", true)
+  local humvee = group("CTD_TPL_BLUE_HMMWV_JTAC-3#001", true)
+  T.ok(CTD.jtac.adopt(squad))
+  T.ok(CTD.jtac.adopt(humvee))
+  T.eq(CTD.jtac.callsigns[squad.name], "Anvil")
+  T.eq(CTD.jtac.callsigns[humvee.name], "Warrior")
+  w.jtacContacts = {
+    [squad.name] = { typeName = "T-72B", code = 1688, distance = 2 * 1609.344, point = { x = 10, y = 20 } },
+  }
+  local report = CTD.jtac.command("-jtac")
+  T.ok(report:find("Anvil %(squad%): lasing T%-72B, code 1688, 2%.0 miles.", 1, false) ~= nil, report)
+  T.ok(report:find("Warrior %(Humvee%): no target within 10 miles.", 1, false) ~= nil, report)
+  T.eq(CTD.jtac.command("-jtac smoke"), "Anvil: green smoke on T-72B.")
+  T.eq(#w.smokes, 1, "one smoke")
+  T.eq(w.smokes[1].color, 0, "green")
+  T.eq(CTD.jtac.command("-jtac 1113"), "JTAC laser code is 1113.")
+  T.eq(CTD.jtac.laserCode(), 1113)
+  T.ok(CTD.jtac.command("-jtac 9999"):find("checks in", 1, true) ~= nil, "an unknown code is refused")
+  T.eq(CTD.jtac.laserCode(), 1113, "the code stays")
 end)

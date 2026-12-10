@@ -135,25 +135,25 @@ Not in this build, and not to be assumed: an "all crates or one crate" menu.
 
 ### JTAC
 
-A blue JTAC on the ground lasers red ground units for blue players. `jtac.lua` decides which groups qualify. `dcs.lua` is the only file that calls MOOSE. The class is `DESIGNATE`, on a `DETECTION_UNITS` set of those groups (`DESIGNATE:New` in MOOSE 435e663; the first argument is unused). Ciribob's CTLD and `JTACAutoLase` are not loaded. `Moose_.lua` already defines `DESIGNATE` before the campaign script runs.
+A blue JTAC on the ground lasers red ground units for blue players. `jtac.lua` decides which groups qualify, which target each one keeps, and the check-in text. `dcs.lua` holds the laser with `Spot.createLaser`. Ciribob's CTLD is not loaded. His JTAC now lives inside that script, and loading it would start a second cargo system beside MOOSE CTLD.
 
 Three templates qualify. The live group does not keep the template name. MOOSE CTLD builds the alias `<template>-<random>` and `SPAWN` appends `#001`, so the group is `CTD_TPL_BLUE_INF_JTAC_6-48291#001`. A match is that template followed by `-` or `#`. The late-activated template group itself does not lase. Standard infantry, mortars, anti-tank, anti-air, special ops, and every other vehicle do not.
 
-| Template | Cargo name |
-| --- | --- |
-| `CTD_TPL_BLUE_INF_JTAC_6` | JTAC (6) |
-| `CTD_TPL_BLUE_INF_JTAC_2` | JTAC (2) |
-| `CTD_TPL_BLUE_HMMWV_JTAC` | HMMWV M1025 JTAC |
+| Template | Cargo name | Callsign kind |
+| --- | --- | --- |
+| `CTD_TPL_BLUE_INF_JTAC_6` | JTAC (6) | squad |
+| `CTD_TPL_BLUE_INF_JTAC_2` | JTAC (2) | squad |
+| `CTD_TPL_BLUE_HMMWV_JTAC` | HMMWV M1025 JTAC | Humvee |
 
 A squad starts lasing from `OnAfterTroopsDeployed`, after that same hook walks it to a `-wpzone` mark. The Humvee starts when CTLD finishes building it (`OnAfterCratesBuild`). A JTAC already in the mission at launch, including one the campaign file brought back, starts too. The group stays mortal and visible. Nothing here calls `SetImmortal` or `SetInvisible`.
 
-One JTAC lasers one target. MOOSE skips a recce that is already lasing, and `SetMaximumMarkings(1)` keeps a second laser off that same target. A dead or missing group is removed from the recce set and its laser is dropped, including the laser code, so another JTAC can use it. The check runs every 5 seconds.
+Each live group gets the next name from `config.jtac.callsigns`: Anvil, Warrior, Pointer, Eyeball, Sundown, then Anvil 2. The laser itself does not print anything. Chat `-jtac` sends one report of every team on the ground: who is lasing what, the code, and the range, or that the team has no target. `-jtac smoke` puts one green smoke on each current target. `-jtac 1688` and `-jtac 1113` set the code. 1113 is the Su-25T code. The hook forwards those lines into the mission. The server's chat prefix is `-`, the same as `-lives`.
 
-Laser codes are `config.jtac.laserCodes`: 1688, and 1113 for the Su-25T. `SetLaserCodes` takes that list. Autolase is on, so a free JTAC picks one of the two. MOOSE will not use a code twice at the same time, so two JTACs can lase at once. See distance is `config.jtac.seeDistance` (8000 m), applied as the designation distance and as the detection accept range. Smoke color is `config.jtac.smokeColor` (green).
+One JTAC lasers one target, and two JTACs do not share a target. A team keeps its target until that unit is dead, out of range, or out of line of sight. A dead or missing group drops its laser. The check runs every 5 seconds. The spot is moved onto the target rather than rebuilt while the code stays the same.
 
-Blue player aircraft, planes and helicopters, get a root F10 menu named `Designation for JTAC`. It is not under CTLD. The entries are lase (1688, and 1113 for the Su-25T), smoke, and status. The smoke list is MOOSE's: red, blue, green, white, and orange. Green is the color set for this campaign. AI aircraft do not get the menu. That includes the Mi-26 that flies in to repair a factory.
+The default code is 1688. `config.jtac.laserCodes` is that code and 1113. See distance is `config.jtac.seeDistance`, 10 statute miles (`10 * 1609.344` m). The search is every living red ground unit inside that range with terrain line of sight (`land.isVisible`), not the soldier's DCS sensor bubble. A unit closer than 50 m is skipped. Smoke color is `config.jtac.smokeColor` (green).
 
-Targets are red ground units inside the see distance. Aircraft, ships, blue and neutral units, groups named `CTD Prisoner`, downed pilots named `CTD Pilot` or `Downed Pilot`, and the hidden `CTD Rearm` trucks are left out. The laser does not mark the F10 map.
+Targets are red ground units. Aircraft, ships, blue and neutral units, groups named `CTD Prisoner`, downed pilots named `CTD Pilot` or `Downed Pilot`, and the hidden `CTD Rearm` trucks are left out. The laser does not mark the F10 map and does not call `knowTarget`.
 
 ### FARPs and logistics
 
@@ -221,7 +221,7 @@ A located site gets a dotted black ring on the blue F10 map only (`dcs.drawIntel
 
 The offset is saved in `CTD.state.intel`, keyed by zone name, so the ring comes back in the same place on every launch and follows the zone if it is moved in the editor. Leaving the area does not remove it. The ring comes down, and the saved entry is deleted, when the site is destroyed: a factory that is no longer active, an outpost that is no longer intact, or a roadblock or an SA-5 marked cleared. A factory or outpost that red rebuilds has to be located again. The capture circles and the `Factory destroyed` and `Outpost destroyed` marks are separate and unchanged. Launch writes `intel: watching 33 factories, outposts, roadblocks, and SA-5 sites, 0 already located` to `dcs.log`, and each find writes `intel: CTD_FACTORY_1 located`.
 
-The red unit icons on F10 are DCS fog of war, not this script. No CTD module calls `knowTarget` or changes a red group's `hidden` flag after spawn. The JTAC laser reads what DCS already sees, through MOOSE DETECTION, and does not put icons on the map. Fog of war is forced in the campaign files (`forcedOptions.optionsView = "optview_allies"`). Eagle Dynamics treats an AI aircraft's sightings differently from a ground unit's: they stay on the map until that aircraft is about 60 nm away, lands, or dies, even without line of sight. Icons for stationary units can take several more minutes to fade after that. A player-flown aircraft does not put contacts on F10. On 2026-12-09 the icons that stayed up came from AI AH-1W helicopters spawned with DCS Olympus (`Olympus-1`, `Olympus-3` in `dcs.log`). Test fog of war with a player in the aircraft, or expect AI aircraft to keep what they saw.
+The red unit icons on F10 are DCS fog of war, not this script. No CTD module calls `knowTarget` or changes a red group's `hidden` flag after spawn. The JTAC laser searches red ground inside its own range and checks terrain line of sight. It does not put icons on the map. Fog of war is forced in the campaign files (`forcedOptions.optionsView = "optview_allies"`). Eagle Dynamics treats an AI aircraft's sightings differently from a ground unit's: they stay on the map until that aircraft is about 60 nm away, lands, or dies, even without line of sight. Icons for stationary units can take several more minutes to fade after that. A player-flown aircraft does not put contacts on F10. On 2026-12-09 the icons that stayed up came from AI AH-1W helicopters spawned with DCS Olympus (`Olympus-1`, `Olympus-3` in `dcs.log`). Test fog of war with a player in the aircraft, or expect AI aircraft to keep what they saw.
 
 The zone size is read from `zoneRadius` or `radius`, because the host's installed build keeps it under a different field than this branch. The first check at launch runs inside `pcall`, and a failure there logs `intel: first check failed` and leaves the rest of `CTD.start` running. Before that guard, `attempt to compare number with nil` in the intel module stopped startup after the red FARPs, so airfields, red air, CTLD, CSAR, and the autosave never started.
 

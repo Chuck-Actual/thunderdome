@@ -187,7 +187,7 @@ and restart the mission.
 
 ## Later: moving to the dedicated server
 
-The PC where you host LAN tests is your personal computer. The dedicated server is a different computer, and it is not in use yet. The hook finds every path from the Saved Games folder it runs in, so the same files work there when the project moves.
+The PC where you host LAN tests is your personal computer. The live war now runs on the dedicated server in `Chucks_Win_VM`. Its profile is `C:\Users\chuck\Saved Games\DCS.dcs_serverrelease`. The hook finds every path from the Saved Games folder it runs in. The steps below are how that copy was put in place.
 
 1. On the server PC, install the DCS dedicated server and the map, clone this project, and run the install script
    as Administrator with `-Server -Desanitize`. That targets `Saved Games\DCS.dcs_serverrelease\`. Run

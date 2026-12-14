@@ -9,14 +9,14 @@ Read `docs/FRAMEWORK.md` before editing. It is how this server is built and what
 
 New work starts from `main`. That is the copy the game runs. A branch is a separate copy, and an open pull request is not in the running mission. Every agent's build was merged into `main` on 2026-12-09. Work on `main`, or on a short branch merged back the same day. Do not merge an old branch over `main`.
 
-The owner hosts LAN tests from the DCS client on a personal PC. The dedicated server is a different computer and is not in use yet. The project moves there later. One DCS install cannot host and edit at the same time. Stop the mission before opening the Mission Editor.
+The owner hosts LAN tests from the DCS client on a personal PC. The live war runs on the dedicated server in the QEMU VM `Chucks_Win_VM` (Windows user `chuck`). Do not stop `DCS_server.exe` unless the owner said to. One DCS install cannot host and edit at the same time. Stop the mission before opening the Mission Editor.
 
 The server, missions, scripts, and docs are named Chuck's Thunderdome. Do not bring back the old name or the `RH` tag in a file, folder, message, log line, or editor name. The tag is `CTD`. Only `tools/migrate/ctd_migrate.lua` names the old files, because it converts them. Naming is in `docs/FRAMEWORK.md` under Names.
 
 ## Paths
 
 - These paths are the personal LAN test PC. Game install: `D:\Games\DCS World`. Saved Games: `C:\Users\Hill\Saved Games\DCS`.
-- The dedicated server is another computer. Its install path and Saved Games path are not set. Do not treat a second install on the test PC as that server.
+- Dedicated server install: `C:\Program Files\Eagle Dynamics\DCS World Server`. Its running profile is `C:\Users\chuck\Saved Games\DCS.dcs_serverrelease` on `Chucks_Win_VM`. Do not treat a second install on the test PC as that server.
 - `Missions\Thunderdome` holds the scripts (`thunderdome.lua`, `Moose_.lua`, `ctd_loader.lua`). Do not delete it. Replacing `thunderdome.lua` does nothing until DCS is fully quit and the mission is launched again.
 - `Saved Games\DCS\thunderdome` is the campaign save (`campaign.lua`, `world.lua`). Deleting this folder resets the war to the units in the hosted mission. Deleting only `world.lua` does not reset it, because the unit list is also inside `campaign.lua`.
 - Host the newest of `Missions\td_syria_a.miz` and `Missions\td_syria_b.miz`. The hook writes the war into the one that is not hosted, and the restart hosts it. `td_syria_start.miz` starts a fresh war.

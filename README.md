@@ -87,9 +87,11 @@ Tune any number (lives, restart time, crate counts, capture radii, airframe capa
 
 ## Discord factory guess
 
-The mission reads grids from `Saved Games\DCS\thunderdome\intel_inbox.jsonl`. A small bot on the same PC copies one Discord channel into that file and posts the mission's replies back. It does not decide whether a grid is close to a factory.
+The mission reads grids from `thunderdome\intel_inbox.jsonl` under the Saved Games profile that is running. A small bot on that same machine copies one Discord channel into that file and posts the mission's replies back. It does not decide whether a grid is close to a factory or an outpost.
 
-On the host PC, in PowerShell:
+The live bot runs on `Chucks_Win_VM`, next to `DCS_server.exe`. `THUNDERDOME_DIR` there is `C:\Users\chuck\Saved Games\DCS.dcs_serverrelease\thunderdome`. A scheduled task named `CTD Intel Bot` starts it at logon. Replacing `thunderdome.lua` on that server does nothing until `DCS_server.exe` is fully quit and the mission is launched again.
+
+On the LAN test PC, in PowerShell:
 
 ```powershell
 cd tools\intel-bot
@@ -101,9 +103,9 @@ Put the three values in `.env`, or set them in the shell. Leave the token out of
 
 - `DISCORD_TOKEN` is the bot token. In the Discord developer portal, turn on the Message Content intent or the bot cannot read the grid.
 - `DISCORD_CHANNEL_ID` is the one channel it watches.
-- `THUNDERDOME_DIR` is `C:\Users\Hill\Saved Games\DCS\thunderdome`.
+- `THUNDERDOME_DIR` on the test PC is `C:\Users\Hill\Saved Games\DCS\thunderdome`. On the dedicated server it is `C:\Users\chuck\Saved Games\DCS.dcs_serverrelease\thunderdome`.
 
-Then run `node index.js` and leave the window open. The bot and the mission each wait 180 seconds before the same Discord user can send another grid. Quit is closing that window. Do not run the bot on a different computer.
+Then run `node index.js` and leave the window open. The bot and the mission each wait 180 seconds before the same Discord user can send another grid. Only one process may use the bot token. Quit is closing that window.
 
 ## Develop the scripts
 

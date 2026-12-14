@@ -80,6 +80,7 @@ T.test("seeing a roadblock vehicle locates the roadblock", function()
   w.addUnit("blue", { x = 0, y = 60000 + 8 * MILE })
   w.advance(11)
   T.eq(ring(w, "CTD_ROADBLOCK_1").text, "Roadblock Located YE72")
+  T.eq(w.drawings["intel-exact-CTD_ROADBLOCK_1"], nil)
   T.eq(ring(w, "CTD_FACTORY_1"), nil)
 end)
 
@@ -204,6 +205,26 @@ T.test("the written grid forms parse as one coordinate", function()
   T.eq(CTD.intel.parseGrid("37S BV 12345 67890 and 36S BV 11111 22222"), nil)
 end)
 
+T.test("a grid on a live outpost uses the same square, and a roadblock does not", function()
+  local w = guessSetup({ { name = "CTD_ROADBLOCK_1", point = { x = 0, y = 80000 }, radius = 200 } })
+  CTD.dcs.pointFromMGRS = function() return { x = 60200, y = 0 } end
+  CTD.dcs.pointFromLatLon = function() return nil end
+  post(w, "outpost", "user-o", "37S BV 12345 67890")
+  w.advance(6)
+  local square = w.drawings["intel-exact-CTD_OUTPOST_1"]
+  T.ok(square, "outpost square")
+  T.eq(square.half, 40)
+  T.eq(square.point.x, 60000)
+  T.eq(w.drawings["intel-exact-CTD_FACTORY_1"], nil)
+  T.eq(w.drawings["intel-exact-CTD_ROADBLOCK_1"], nil)
+  T.eq(replies(w)[1], "Marked. The black square is on the blue map until that outpost is destroyed.")
+  CTD.dcs.pointFromMGRS = function() return { x = 0, y = 80100 } end
+  post(w, "block", "user-r", "37S BV 12345 67890")
+  w.advance(6)
+  T.eq(w.drawings["intel-exact-CTD_ROADBLOCK_1"], nil)
+  T.eq(replies(w)[2], "No factory or outpost there.")
+end)
+
 T.test("a grid 400 m from a live factory pinpoints it once", function()
   local w = guessSetup()
   CTD.dcs.pointFromMGRS = function(zone, digraph, easting, northing)
@@ -232,13 +253,13 @@ T.test("a grid 600 m from a factory and a destroyed factory are not a hit", func
   w.advance(6)
   T.eq(w.drawings["intel-exact-CTD_FACTORY_1"], nil)
   T.eq(w.drawings["intel-exact-CTD_OUTPOST_1"], nil)
-  T.eq(replies(w)[1], "No factory there.")
+  T.eq(replies(w)[1], "No factory or outpost there.")
   CTD.state.factories.CTD_FACTORY_1.status = "destroyed"
   CTD.dcs.pointFromMGRS = function() return { x = 100, y = 0 } end
   post(w, "dead", "user-c", "37S BV 12345 67890")
   w.advance(6)
   T.eq(w.drawings["intel-exact-CTD_FACTORY_1"], nil)
-  T.eq(replies(w)[2], "No factory there.")
+  T.eq(replies(w)[2], "No factory or outpost there.")
   T.eq(discordMessages(w), 0)
 end)
 
@@ -302,7 +323,7 @@ T.test("a message that is not one grid is refused, and a zone-less grid tries 37
   T.ok(w.drawings["intel-exact-CTD_FACTORY_1"])
   post(w, "ll", "user-h", "35.1234 36.0789")
   w.advance(6)
-  T.eq(replies(w)[4], "No factory there.")
+  T.eq(replies(w)[4], "No factory or outpost there.")
 end)
 
 T.test("the exact square is filled black and the label is one larger line", function()

@@ -9102,6 +9102,7 @@ function intel.drawExact(site, rec)
 end
 
 function intel.pinpoint(site, source)
+  if site.kind ~= "factory" and site.kind ~= "outpost" then return end
   local p = intel.objectPoint(site)
   local rec = { x = p.x, y = p.y }
   intel.exactSaved()[site.name] = rec
@@ -9206,11 +9207,19 @@ end
 
 local REPLIES = {
   hit = "Marked. The black square is on the blue map until that factory is destroyed.",
+  hitOutpost = "Marked. The black square is on the blue map until that outpost is destroyed.",
   already = "That factory is already marked.",
-  miss = "No factory there.",
+  alreadyOutpost = "That outpost is already marked.",
+  miss = "No factory or outpost there.",
   bad = "Send one MGRS grid or one latitude and longitude.",
   wait = "Wait before the next grid.",
 }
+
+local function replyText(kind, site)
+  if kind == "hit" and site and site.kind == "outpost" then return REPLIES.hitOutpost end
+  if kind == "already" and site and site.kind == "outpost" then return REPLIES.alreadyOutpost end
+  return REPLIES[kind]
+end
 local LOG_KIND = { hit = "hit", already = "hit", miss = "miss", bad = "miss", wait = "cooldown" }
 
 local function zoneLetter(c)
@@ -9344,15 +9353,15 @@ function intel.judge(entry)
   if not point then return "miss" end
   local best, bestDist
   for _, site in ipairs(intel.sites()) do
-    if site.kind == "factory" and not site.gone then
+    if (site.kind == "factory" or site.kind == "outpost") and not site.gone then
       local d = util.distance(point, site.point)
       if d <= cfg().guessRadius and (not bestDist or d < bestDist) then best, bestDist = site, d end
     end
   end
   if not best then return "miss" end
-  if intel.exactSaved()[best.name] then return "already" end
+  if intel.exactSaved()[best.name] then return "already", best end
   intel.pinpoint(best, "Discord intel")
-  return "hit"
+  return "hit", best
 end
 
 local function inboxLines(raw)
@@ -9374,9 +9383,9 @@ function intel.readInbox()
   for _, line in ipairs(inboxLines(raw)) do
     local entry = util.fromJSON(line)
     if type(entry) == "table" and type(entry.id) == "string" and entry.id ~= "" then
-      local kind = intel.judge(entry)
+      local kind, site = intel.judge(entry)
       handled[entry.id] = true
-      replies[#replies + 1] = util.toJSON({ id = entry.id, text = REPLIES[kind] })
+      replies[#replies + 1] = util.toJSON({ id = entry.id, text = replyText(kind, site) })
       util.log("intel: guess %s %s", entry.id, LOG_KIND[kind])
     else
       drop[line] = true
@@ -9404,6 +9413,7 @@ function intel.tick()
   local statics, blue
   for _, site in ipairs(intel.sites()) do
     local rec = saved[site.name]
+    if site.kind ~= "factory" and site.kind ~= "outpost" then exact[site.name] = nil end
     if site.gone then
       if drawn[site.name] then CTD.dcs.removeDrawing("intel-" .. site.name) end
       if drawnExact[site.name] then CTD.dcs.removeDrawing("intel-exact-" .. site.name) end

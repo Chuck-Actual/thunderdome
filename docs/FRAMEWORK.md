@@ -241,13 +241,15 @@ A player posts one MGRS grid or one latitude and longitude in a Discord channel.
 
 Every 5 seconds (`config.intel.guessInterval`) `intel.readInbox` reads the inbox through `CTD.persistence.path` and `dcs.readFile`. A missing inbox is normal and the mission keeps running with the bot shut down. The text is parsed in the mission. Accepted forms, and nothing else: `37S BV 12345 67890`, `37SBV1234567890`, and the same with 6, 8, or 10 digits; `BV 12345 67890` with no zone, tried as UTM zone 37S and then 36S, keeping the first that `dcs.pointFromMGRS` places on the map (`coord.MGRStoLL`, then `coord.LLtoLO`); `35.1234, 36.0789` or `35.1234 36.0789`; and `N 35 12.345 E 36 07.890`. Extra words around one grid are fine. Two grids in one message are not one grid.
 
-The point is compared with `util.distance` to every factory from `intel.sites` whose kind is factory and whose gone flag is false. `config.intel.guessRadius` is 500. The closest factory inside that radius is the only candidate. A hit that is not already in `CTD.state.intelExact` calls `intel.pinpoint(site, "Discord intel")`, the same black square as a prisoner pinpoint (`dcs.drawIntelSquare`, `squareHalf` 40 m, an 80 m square filled black). The square sits on the factory building, not on the typed coordinate. `intel.tick` takes it off when the factory is no longer active, and a red rebuild clears it, so a new guess can mark the rebuilt factory. A factory that is already exact is not pinpointed again. A destroyed, captured, or missing factory is not a hit. Outposts, roadblocks, and SA-5 sites are never a hit. Ground spotting still gives only the dotted ring. Prisoners and document cases stay on their own ladder in `intel.nextFromPrisoner`.
+The point is compared with `util.distance` to every factory and outpost from `intel.sites` whose gone flag is false. `config.intel.guessRadius` is 500. The closest one inside that radius is the only candidate. A hit that is not already in `CTD.state.intelExact` calls `intel.pinpoint(site, "Discord intel")`. That is the same filled black square a prisoner pinpoint draws (`dcs.drawIntelSquare`, `squareHalf` 40 m, an 80 m square). The square sits on the building, not on the typed coordinate. `intel.tick` takes it off when that factory is no longer active or that outpost is no longer intact, and a red rebuild clears it, so a new guess can mark it again. One that is already exact is not pinpointed again. A destroyed, captured, or missing site is not a hit. Roadblocks and SA-5 sites are never a hit. `intel.pinpoint` returns without drawing when the kind is neither factory nor outpost, and `intel.tick` drops a saved exact mark for those kinds. Ground spotting still gives only the dotted ring, including a roadblock. Prisoners and document cases stay on their own ladder in `intel.nextFromPrisoner`, which already pinpoints an outpost with this same square before it pinpoints the factory.
 
 Handled lines are removed from the inbox and one reply line is written to `intel_replies.jsonl` through `dcs.writeFile`. The reply is one of these sentences and nothing else:
 
 - `Marked. The black square is on the blue map until that factory is destroyed.`
+- `Marked. The black square is on the blue map until that outpost is destroyed.`
 - `That factory is already marked.`
-- `No factory there.`
+- `That outpost is already marked.`
+- `No factory or outpost there.`
 - `Send one MGRS grid or one latitude and longitude.`
 - `Wait before the next grid.`
 

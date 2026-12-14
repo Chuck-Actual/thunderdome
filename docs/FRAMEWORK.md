@@ -93,6 +93,8 @@ It never overwrites a new-name file or folder that already exists, and it leaves
 | `Saved Games\DCS\thunderdome\campaign.lua` | The war: FARPs, factories, pad stock, held CSAR pilots. Lives in it are cleared on every launch. |
 | `Saved Games\DCS\thunderdome\world.lua` | Ground units and statics captured from the running mission. |
 
+On 2026-12-14 the trigger zones in `td_syria_start.miz` were copied from the running campaign, which is where the editor additions had landed. The fresh file has 4 factories, 8 outposts, 21 roadblocks, 7 red airfields, 2 red FARPs, the SA-5 zone, the Paphos FARP, and the Cyprus area as a four-corner quad. `CTD_SAVE_COPY` stays out of the start file. Units, player FARPs, and airfield owners were left as the start file already had them.
+
 `static1-4` and `static1-5` are the editor FARP pads (unit ids 1000011 and 1000023). The mission editor names statics that way. They are heliports, not a script group. Their warehouse entries must keep `dynamicSpawn = true` and `unlimitedFuel`, `unlimitedMunitions`, and `unlimitedAircrafts` false. `mission/tools/patch_farp_warehouses.py` rewrites those two entries. Writing `0` with `setLiquidAmount` or `setItem` does not turn an unlimited warehouse into an empty one.
 
 ## Campaign files

@@ -124,8 +124,8 @@ CTD.config = {
     ringRadius = 2.5 * 1609.344,
     -- The site sits up to this fraction of the radius away from the ring centre. 0 centres it.
     offset = 0.6,
-    -- Half the side of the black square drawn on an exact location.
-    squareHalf = 100,
+    -- Half the side of the filled black square drawn on an exact location. 40 m is an 80 m square.
+    squareHalf = 40,
     -- A Discord grid this close to a live factory marks that factory exactly.
     guessRadius = 500,
     -- Seconds before the same Discord user can send another grid.

@@ -1727,17 +1727,26 @@ function dcs.drawIntelRing(id, side, point, radius, text)
   dcs.drawIds[id] = { circleId, textId }
 end
 
--- Exact intel: a small black square on the object, with the grid in black beside it.
+-- Exact intel: a filled black square on the object, with the grid in black beside it.
+-- textToAll has no bold. The same words are drawn again a few meters away so the letters read heavier.
 function dcs.drawIntelSquare(id, side, point, half, text)
   dcs.removeDrawing(id)
   local sideId = SIDE_IDS[side] or -1
   local p = util.toVec2(point)
-  local rectId, textId = dcs.nextDrawId, dcs.nextDrawId + 1
-  dcs.nextDrawId = dcs.nextDrawId + 2
+  local rectId = dcs.nextDrawId
+  dcs.nextDrawId = dcs.nextDrawId + 1
   trigger.action.rectToAll(sideId, rectId, vec3({ x = p.x - half, y = p.y - half }), vec3({ x = p.x + half, y = p.y + half }),
-    { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 1, true, "")
-  trigger.action.textToAll(sideId, textId, vec3({ x = p.x, y = p.y + half * 1.5 }), { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, 12, true, text)
-  dcs.drawIds[id] = { rectId, textId }
+    { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, 1, true, "")
+  local ids = { rectId }
+  local font, gap = 16, half + 20
+  for _, shift in ipairs({ { 0, 0 }, { 3, 1 } }) do
+    local textId = dcs.nextDrawId
+    dcs.nextDrawId = dcs.nextDrawId + 1
+    trigger.action.textToAll(sideId, textId, vec3({ x = p.x + shift[1], y = p.y + gap + shift[2] }),
+      { 0, 0, 0, 1 }, { 0, 0, 0, 0 }, font, true, text)
+    ids[#ids + 1] = textId
+  end
+  dcs.drawIds[id] = ids
 end
 
 -- Closed or open chain. Hoggit DCS_func_lineToAll: one mark per segment, lineType 2 dashed.

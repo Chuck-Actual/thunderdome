@@ -218,6 +218,7 @@ T.test("a grid 400 m from a live factory pinpoints it once", function()
   T.eq(square.kind, "intelSquare")
   T.eq(square.point.x, 0)
   T.eq(square.point.y, 0)
+  T.eq(square.half, 40)
   T.eq(discordMessages(w), 1)
   T.eq(replies(w)[1], "Marked. The black square is on the blue map until that factory is destroyed.")
   T.eq(w.files["save/intel_inbox.jsonl"], "")
@@ -302,6 +303,38 @@ T.test("a message that is not one grid is refused, and a zone-less grid tries 37
   post(w, "ll", "user-h", "35.1234 36.0789")
   w.advance(6)
   T.eq(replies(w)[4], "No factory there.")
+end)
+
+T.test("the exact square is filled black and the label is drawn twice at a larger size", function()
+  T.fresh()
+  local rects, texts = {}, {}
+  trigger = { action = {
+    rectToAll = function(_, _, _, _, color, fill, lineType)
+      rects[#rects + 1] = { color = color, fill = fill, lineType = lineType }
+    end,
+    textToAll = function(_, _, point, color, fill, fontSize, _, text)
+      texts[#texts + 1] = { point = point, color = color, fill = fill, fontSize = fontSize, text = text }
+    end,
+    removeMark = function() end,
+  } }
+  land = { getHeight = function() return 0 end }
+  world = { event = {
+    S_EVENT_BIRTH = 1, S_EVENT_DEAD = 2, S_EVENT_UNIT_LOST = 3, S_EVENT_PILOT_DEAD = 4,
+    S_EVENT_EJECTION = 5, S_EVENT_CRASH = 6, S_EVENT_PLAYER_LEAVE_UNIT = 7, S_EVENT_KILL = 8,
+    S_EVENT_SHOT = 9, S_EVENT_LAND = 10, S_EVENT_MARK_ADDED = 11, S_EVENT_MARK_CHANGE = 12,
+    S_EVENT_MARK_REMOVED = 13,
+  } }
+  dofile("src/ctd/dcs.lua")
+  CTD.dcs.drawIntelSquare("intel-exact-CTD_FACTORY_1", "blue", { x = 10, y = 20 }, 40, "Factory 36S VE 99811 10887")
+  T.eq(#rects, 1)
+  T.eq(rects[1].fill[1], 0)
+  T.eq(rects[1].fill[4], 1)
+  T.eq(rects[1].color[4], 1)
+  T.eq(#texts, 2)
+  T.eq(texts[1].fontSize, 16)
+  T.eq(texts[2].fontSize, 16)
+  T.eq(texts[1].text, texts[2].text)
+  T.ok(texts[2].point.x ~= texts[1].point.x or texts[2].point.z ~= texts[1].point.z)
 end)
 
 T.test("a failing first check does not stop the campaign from starting", function()

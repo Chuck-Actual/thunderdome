@@ -458,6 +458,7 @@ local function vehicleGroup(obj, ids)
   for i, unit in ipairs(obj.units or {}) do units[i] = vehicleUnit(unit, obj, ids) end
   if #units == 0 then units[1] = vehicleUnit({}, obj, ids) end
   local x, y = units[1].x, units[1].y
+  local red = obj.coalition == "red"
   return {
     name = obj.name,
     task = "Ground Nothing",
@@ -466,7 +467,7 @@ local function vehicleGroup(obj, ids)
     x = x,
     y = y,
     visible = false,
-    hidden = false,
+    hidden = red,
     lateActivation = false,
     uncontrollable = false,
     probability = 1,
@@ -1037,6 +1038,37 @@ local function surroundedByLockedTime(points, index)
   return before and after
 end
 
+-- The slot screen draws every vehicle whose group is visible. Hidden keeps it off that map and
+-- off F10 until DCS spots it. Airfields are not groups, so their icons stay.
+function miz.hideRedGround(mission)
+  local red = mission.coalition and mission.coalition.red
+  local countries = red and red.country
+  if type(countries) ~= "table" then return end
+  for _, country in pairs(countries) do
+    if type(country) == "table" then
+      local groups = country.vehicle and country.vehicle.group
+      if type(groups) == "table" then
+        for _, group in pairs(groups) do
+          if type(group) == "table" then
+            group.hidden = true
+            group.visible = false
+          end
+        end
+      end
+    end
+  end
+end
+
+-- Rewrites only the mission entry, so a fresh-war file hides red ground before the first export.
+function miz.hideRedBytes(mizBytes)
+  return miz.rewriteBytes(mizBytes, function(name) return name == "mission" end, function(_, text)
+    local mission, err = miz.loadMission(text)
+    if not mission then return nil, err end
+    miz.hideRedGround(mission)
+    return "mission = " .. serialize(mission) .. "\n"
+  end)
+end
+
 -- The editor opens a file that is missing these, then refuses to save. The dialog lists every
 -- ground group whose probability is not a number, and every last waypoint whose speed and time
 -- are both unlocked.
@@ -1260,6 +1292,7 @@ function miz.patch(mission, world)
   local first = (world.farps or {})[1]
   ensureMarker(mission, first and { x = first.x, y = first.y } or nil, world.savedAt)
   repairEditorGroups(mission)
+  miz.hideRedGround(mission)
   return mission, result
 end
 

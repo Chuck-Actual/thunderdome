@@ -75,6 +75,48 @@ T.test("editor patch adds a Humvee, moves a tank, and deletes a dead one", funct
   T.eq(statics[1].units[1].category, "Heliports")
 end)
 
+T.test("red ground groups are hidden from the slot map and blue groups are left as they were", function()
+  local miz = loadMiz()
+  local mission = sampleMission()
+  mission.coalition.blue.country[1].vehicle.group[1].visible = true
+  mission.coalition.blue.country[1].vehicle.group[1].hidden = false
+  mission.coalition.red = {
+    country = {
+      {
+        id = 0,
+        name = "Russia",
+        vehicle = { group = {
+          { name = "SA-6", visible = true, hidden = false, x = 1, y = 2, groupId = 50,
+            units = { { name = "SA-6", type = "Kub 1S91 str", x = 1, y = 2, unitId = 51 } } },
+        } },
+        static = { group = {
+          { name = "Red Shed", hidden = false, x = 3, y = 4,
+            units = { { name = "Red Shed", type = "Shelter", x = 3, y = 4, unitId = 52 } } },
+        } },
+      },
+    },
+  }
+  miz.patch(mission, {
+    baseline = {},
+    seen = {},
+    objects = {
+      { name = "Red Tank", kind = "vehicle", coalition = "red", country = 0, x = 9, y = 9,
+        units = { { name = "Red Tank", type = "T-72B", x = 9, y = 9 } } },
+    },
+  })
+  local redGroups = {}
+  for _, g in pairs(mission.coalition.red.country[1].vehicle.group) do redGroups[g.name] = g end
+  T.eq(redGroups["SA-6"].hidden, true)
+  T.eq(redGroups["SA-6"].visible, false)
+  T.eq(redGroups["Red Tank"].hidden, true)
+  T.eq(redGroups["Red Tank"].visible, false)
+  T.eq(mission.coalition.red.country[1].static.group[1].hidden, false)
+  local blue = {}
+  for _, g in pairs(mission.coalition.blue.country[1].vehicle.group) do blue[g.name] = g end
+  T.eq(blue["Tank 1"].hidden, false)
+  T.eq(blue["Tank 1"].visible, true)
+end)
+
 T.test("miz round trip keeps a deflated options file and the patched mission", function()
   local miz = loadMiz()
   local builder = os.tmpname() .. ".py"

@@ -1284,16 +1284,18 @@ function dcs.spawnStatic(name, typeName, point, headingDeg, shapeName)
   return nil
 end
 
--- A red or blue ground object, visible on the map. The road outpost is a unit of type "outpost".
+-- A red or blue ground object. Red stays off the map until DCS spots it. Blue is visible.
+-- The road outpost is a unit of type "outpost".
 function dcs.spawnGround(name, typeName, point, side, headingDeg)
   if type(name) ~= "string" or name == "" or not coalition or not coalition.addGroup then return nil end
   if dcs.unitExists(name) then return name end
   if dcs.groupAliveCount and dcs.groupAliveCount(name) > 0 then return name end
   local vec = util.toVec2(point)
   local countryId = country and country.id and (side == "blue" and country.id.USA or country.id.RUSSIA) or 0
+  local red = side == "red"
   local groupData = {
-    visible = true,
-    hidden = false,
+    visible = not red,
+    hidden = red,
     task = "Ground Nothing",
     name = name,
     x = vec.x,
@@ -1351,7 +1353,7 @@ function dcs.spawnPrisoners(name, typeName, point, count, headingDeg)
   end
   local groupData = {
     visible = false,
-    hidden = false,
+    hidden = true,
     task = "Ground Nothing",
     name = name,
     x = vec.x,
@@ -1561,9 +1563,9 @@ function dcs.spawnGroup(template, point, alias, headingDeg, routeTo, onRoad, tas
     points[#points + 1] = { x = dest.x, y = dest.y, type = action, action = action, speed = onRoad and routeSpeed(80) or 8, speed_locked = false }
   end
   local groupData = {
-    visible = true,
+    visible = false,
     lateActivation = false,
-    hidden = false,
+    hidden = true,
     task = taskName or (onRoad and "Ground Nothing") or tpl.task or "Ground Nothing",
     name = groupName,
     x = vec.x,
@@ -1621,9 +1623,9 @@ function dcs.spawnBattery(alias, units)
   end
   for _, u in ipairs(placed) do dcs.skills[u.name] = u.skill end
   local groupData = {
-    visible = true,
+    visible = false,
     lateActivation = false,
-    hidden = false,
+    hidden = true,
     task = "Ground Nothing",
     name = groupName,
     x = first.x,
@@ -2929,8 +2931,10 @@ function dcs.spawnSnapshot(obj)
   else
     points = { { x = x, y = y, type = "Off Road", action = "Off Road", speed = 0 } }
   end
+  local hide = obj.coalition == "red" and obj.kind ~= "ship"
   local groupData = {
-    visible = true,
+    visible = not hide,
+    hidden = hide,
     task = "Ground Nothing",
     name = obj.name,
     x = x,

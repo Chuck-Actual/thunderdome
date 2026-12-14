@@ -305,7 +305,7 @@ T.test("a message that is not one grid is refused, and a zone-less grid tries 37
   T.eq(replies(w)[4], "No factory there.")
 end)
 
-T.test("the exact square is filled black and the label is drawn twice at a larger size", function()
+T.test("the exact square is filled black and the label is one larger line", function()
   T.fresh()
   local rects, texts = {}, {}
   trigger = { action = {
@@ -330,11 +330,9 @@ T.test("the exact square is filled black and the label is drawn twice at a large
   T.eq(rects[1].fill[1], 0)
   T.eq(rects[1].fill[4], 1)
   T.eq(rects[1].color[4], 1)
-  T.eq(#texts, 2)
+  T.eq(#texts, 1)
   T.eq(texts[1].fontSize, 16)
-  T.eq(texts[2].fontSize, 16)
-  T.eq(texts[1].text, texts[2].text)
-  T.ok(texts[2].point.x ~= texts[1].point.x or texts[2].point.z ~= texts[1].point.z)
+  T.eq(texts[1].text, "Factory 36S VE 99811 10887")
 end)
 
 T.test("a failing first check does not stop the campaign from starting", function()

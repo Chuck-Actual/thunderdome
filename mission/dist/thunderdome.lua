@@ -9214,6 +9214,33 @@ function intel.nextFromPrisoner(source)
   return nil
 end
 
+function intel.uncovered(site, step)
+  if step == "ring" and site then
+    return intel.text(site) .. ". The dotted ring on the blue map is its rough area."
+  end
+  if step == "exact" and site then
+    local point = intel.exactSaved()[site.name] or site.point
+    return intel.exactText(site, point) .. ". The black square on the blue map is on it."
+  end
+  return "Nothing new. Every factory and outpost still standing is already marked."
+end
+
+-- The intel bot posts each new line of intel_replies.jsonl. A handover uses that same file.
+function intel.reportReturn(player, cargo, site, step)
+  local who = type(player) == "string" and player ~= "" and player or "A pilot"
+  local brought = cargo == "documents" and "a document case" or "a prisoner"
+  local text = who .. " brought back " .. brought .. ". " .. intel.uncovered(site, step)
+  util.log("intel: return %s %s %s", who, cargo == "documents" and "documents" or "prisoner", step or "none")
+  if not CTD.persistence or not CTD.persistence.path or not CTD.dcs.writeFile then return text end
+  local path = CTD.persistence.path("intel_replies.jsonl")
+  if not path then return text end
+  local prev = CTD.dcs.readFile and CTD.dcs.readFile(path) or ""
+  if type(prev) ~= "string" then prev = "" end
+  if prev ~= "" and prev:sub(-1) ~= "\n" then prev = prev .. "\n" end
+  CTD.dcs.writeFile(path, prev .. util.toJSON({ text = text }) .. "\n")
+  return text
+end
+
 local REPLIES = {
   hit = "Marked. The black square stays on the blue map until blue captures that factory.",
   hitOutpost = "Marked. The black square stays on the blue map until blue captures that outpost.",
@@ -9684,8 +9711,11 @@ function prisoners.deliver(heli, base)
   CTD.dcs.messageToUnit(heli.unitName, string.format("Handed over %s at %s.", table.concat(parts, " and "), base), 10)
   util.log("prisoners: %s delivered %d prisoners, %d documents at %s", heli.unitName, c.prisoners, c.documents, base)
   for i = 1, c.prisoners + c.documents do
-    local source = i <= c.prisoners and "Prisoner intel" or "Captured documents"
-    if not CTD.intel.nextFromPrisoner(source) then break end
+    local cargo = i <= c.prisoners and "prisoners" or "documents"
+    local source = cargo == "prisoners" and "Prisoner intel" or "Captured documents"
+    local site, step = CTD.intel.nextFromPrisoner(source)
+    if CTD.intel.reportReturn then CTD.intel.reportReturn(heli.name, cargo, site, step) end
+    if not site then break end
   end
 end
 

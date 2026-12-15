@@ -200,6 +200,43 @@ T.test("the closest set gives rings, then exact outposts, then the factory, then
   T.eq(rings(w), 4, "next set")
 end)
 
+T.test("a handover tells discord who brought it back and what it uncovered", function()
+  local w = setup()
+  CTD.prisoners.cargo["Huey-1"] = { prisoners = 1, documents = 0 }
+  heli(w, { x = 100, y = 0 }, true)
+  w.players[1].name = "Chuck"
+  w.advance(3)
+  local first = CTD.util.fromJSON((w.files["save/intel_replies.jsonl"] or ""):match("([^\n]+)"))
+  T.ok(first and first.text:find("Chuck brought back a prisoner.", 1, true), first and first.text)
+  T.ok(first.text:find("dotted ring", 1, true), first.text)
+  for _ = 1, 20 do
+    CTD.prisoners.cargo["Huey-1"] = { prisoners = 0, documents = 1 }
+    heli(w, { x = 100, y = 0 }, true)
+    w.players[1].name = "TJL"
+    w.advance(3)
+    if CTD.state.intelExact["CTD_FACTORY_A"] then break end
+  end
+  T.ok(CTD.state.intelExact["CTD_FACTORY_A"], "factory square")
+  local last
+  for line in ((w.files["save/intel_replies.jsonl"] or "") .. "\n"):gmatch("([^\n]*)\n") do
+    if line ~= "" then last = CTD.util.fromJSON(line) end
+  end
+  T.ok(last and last.text:find("TJL brought back a document case.", 1, true), last and last.text)
+  T.ok(last.text:find("black square", 1, true), last.text)
+  CTD.state.intelExact["CTD_FACTORY_B"] = { x = 1, y = 1 }
+  CTD.state.intelExact["CTD_OUTPOST_B-1"] = { x = 1, y = 1 }
+  CTD.state.intel["CTD_FACTORY_B"] = { dx = 0, dy = 0 }
+  CTD.state.intel["CTD_OUTPOST_B-1"] = { dx = 0, dy = 0 }
+  CTD.prisoners.cargo["Huey-1"] = { prisoners = 1, documents = 0 }
+  heli(w, { x = 100, y = 0 }, true)
+  w.advance(3)
+  local spent
+  for line in ((w.files["save/intel_replies.jsonl"] or "") .. "\n"):gmatch("([^\n]*)\n") do
+    if line ~= "" then spent = CTD.util.fromJSON(line) end
+  end
+  T.ok(spent and spent.text:find("Nothing new.", 1, true), spent and spent.text)
+end)
+
 T.test("sites already marked are skipped and a spent map says nothing new", function()
   local w = setup()
   CTD.state.intel["CTD_OUTPOST_A-1"] = { dx = 0, dy = 0 }

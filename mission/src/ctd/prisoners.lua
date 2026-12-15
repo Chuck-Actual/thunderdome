@@ -196,8 +196,11 @@ function prisoners.deliver(heli, base)
   CTD.dcs.messageToUnit(heli.unitName, string.format("Handed over %s at %s.", table.concat(parts, " and "), base), 10)
   util.log("prisoners: %s delivered %d prisoners, %d documents at %s", heli.unitName, c.prisoners, c.documents, base)
   for i = 1, c.prisoners + c.documents do
-    local source = i <= c.prisoners and "Prisoner intel" or "Captured documents"
-    if not CTD.intel.nextFromPrisoner(source) then break end
+    local cargo = i <= c.prisoners and "prisoners" or "documents"
+    local source = cargo == "prisoners" and "Prisoner intel" or "Captured documents"
+    local site, step = CTD.intel.nextFromPrisoner(source)
+    if CTD.intel.reportReturn then CTD.intel.reportReturn(heli.name, cargo, site, step) end
+    if not site then break end
   end
 end
 

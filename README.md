@@ -107,6 +107,8 @@ Put the three values in `.env`, or set them in the shell. Leave the token out of
 
 Then run `node index.js` and leave the window open. The bot and the mission each wait 180 seconds before the same Discord user can send another grid. Only one process may use the bot token. Quit is closing that window.
 
+When a pilot hands prisoners or a document case over at a blue FARP or airfield, the bot also posts who brought them back and what that turn uncovered. The same reply file carries both.
+
 ## Develop the scripts
 
 The campaign logic is plain Lua 5.1 (the DCS scripting version). All DCS and MOOSE calls go through

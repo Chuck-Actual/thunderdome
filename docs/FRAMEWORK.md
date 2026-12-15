@@ -111,6 +111,8 @@ The owner's own server scripts are in `C:\Scripts`. The scheduled task `DCS Watc
 
 Those scheduled tasks open no lasting console. `restart_dcs.bat` hands off to `run_hidden.vbs` and exits, and the PowerShell scripts hide their window as soon as they start. `restart_now.bat` still shows a window, because that one is started by hand.
 
+On 2026-12-15 at 5:24 PM America/Chicago the dedicated server was restarted onto `td_syria_b.miz` with `thunderdome.lua` taken from Origin `hill-code/dcs-home-base` commit `e9a9433`. That file's SHA1 is `a8616a57c1ca94def75bb0f4a663a1ca31eb5bb3`. The previous file is `thunderdome.lua.bak-20261215-172137` beside it. This machine cannot `git fetch` Origin, so the bytes were read from that commit's blob and checked for LF, blob id `bd568e7c`, and that SHA1.
+
 The same scripts also keep SRS beside the dedicated server. The program is `C:\Program Files\DCS-SimpleRadio-Standalone\Server\SRS-Server.exe`, and it listens on TCP and UDP port 5002. A scheduled restart stops SRS and starts it again with DCS. The watchdog starts SRS when that port is down and leaves DCS running. `restart_now.bat` restarts both. Players point the SRS client at this machine's LAN address, port 5002.
 
 State on 2026-12-03: none of the Rotorheads files are installed on this server (no `Missions\Rotorheads`, campaign `.miz`, `rh_hooks.lua`, or `rotorheads` save folder). The owner approved desanitizing, and `MissionScripting.lua` now has `sanitizeModule('os')`, `sanitizeModule('io')`, and `sanitizeModule('lfs')` commented out. The untouched copy is `MissionScripting.lua.rh-backup` beside it. `lua5.1` is not installed on this VM, so `tests/run.lua` cannot run here yet.

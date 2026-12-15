@@ -470,8 +470,10 @@ function intel.tick()
       if drawnExact[site.name] then CTD.dcs.removeDrawing("intel-exact-" .. site.name) end
       drawn[site.name], saved[site.name] = nil, nil
       drawnExact[site.name], exact[site.name] = nil, nil
-    elseif rec then
-      if not drawn[site.name] then
+    else
+      -- A Discord pinpoint saves the square and no ring. The ring used to be the only way back
+      -- onto the map after a restart, so the square stayed in the save and never got drawn.
+      if rec and not drawn[site.name] then
         intel.draw(site, rec)
         drawn[site.name] = true
       end
@@ -479,15 +481,16 @@ function intel.tick()
         intel.drawExact(site, exact[site.name])
         drawnExact[site.name] = true
       end
-    else
-      if not statics then
-        statics = {}
-        for _, s in ipairs(CTD.dcs.staticObjects()) do
-          if s.side == "red" then statics[#statics + 1] = s end
+      if not rec and not exact[site.name] then
+        if not statics then
+          statics = {}
+          for _, s in ipairs(CTD.dcs.staticObjects()) do
+            if s.side == "red" then statics[#statics + 1] = s end
+          end
+          blue = CTD.dcs.groundUnitsInRadius("blue", nil, nil)
         end
-        blue = CTD.dcs.groundUnitsInRadius("blue", nil, nil)
+        if intel.spotted(site, statics, blue) then intel.locate(site) end
       end
-      if intel.spotted(site, statics, blue) then intel.locate(site) end
     end
   end
 end

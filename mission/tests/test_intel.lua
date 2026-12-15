@@ -263,6 +263,23 @@ T.test("a grid 600 m from a factory and a destroyed factory are not a hit", func
   T.eq(discordMessages(w), 0)
 end)
 
+T.test("a discord square with no ring is drawn again on the next launch", function()
+  local w = guessSetup()
+  CTD.dcs.pointFromMGRS = function() return { x = 100, y = 0 } end
+  CTD.dcs.pointFromLatLon = function() return nil end
+  post(w, "first", "user-a", "37S BV 12345 67890")
+  w.advance(6)
+  T.ok(w.drawings["intel-exact-CTD_FACTORY_1"])
+  T.eq(CTD.state.intel and CTD.state.intel.CTD_FACTORY_1, nil)
+  w.drawings["intel-exact-CTD_FACTORY_1"] = nil
+  CTD.intel.start()
+  local square = w.drawings["intel-exact-CTD_FACTORY_1"]
+  T.ok(square, "square restored")
+  T.eq(square.point.x, 0)
+  T.eq(square.point.y, 0)
+  T.eq(square.half, 40)
+end)
+
 T.test("a second guess on a factory that is already exact does not pinpoint again", function()
   local w = guessSetup()
   CTD.dcs.pointFromMGRS = function() return { x = 100, y = 0 } end

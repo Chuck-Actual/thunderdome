@@ -5,8 +5,9 @@ local util = CTD.util
 -- A dotted black ring on the blue map once a blue ground unit has seen a factory Shelter, an
 -- outpost building, a roadblock vehicle, or an SA-5 vehicle. Planes and helicopters do not locate a site: from
 -- above the hills they can see into every valley inside the range. The ring is not centred on
--- the site, so it gives the area and not the spot. It is saved, drawn again on every launch,
--- and removed when that site is destroyed. A site that red rebuilds has to be located again.
+-- the site, so it gives the area and not the spot. A factory or outpost ring is saved and drawn
+-- again on every launch until blue captures that site. A destroyed building or a red rebuild
+-- does not clear it. A roadblock or an SA-5 ring comes off when that site is cleared.
 local intel = {}
 CTD.intel = intel
 
@@ -33,7 +34,7 @@ end
 
 function intel.sites()
   local out = {}
-  -- gone: the building is down, so the ring comes off. captured: blue owns it, so the square comes off too.
+  -- gone: the building is down. captured: blue owns it, so the ring and the square come off.
   for _, f in ipairs(CTD.factories and CTD.factories.list or {}) do
     local status = CTD.factories.status(f)
     out[#out + 1] = { name = f.name, point = f.point, radius = radiusOf(f, 500), kind = "factory",
@@ -498,20 +499,22 @@ function intel.tick()
   for _, site in ipairs(intel.sites()) do
     local rec = saved[site.name]
     if site.kind ~= "factory" and site.kind ~= "outpost" then exact[site.name] = nil end
-    if site.gone then
-      if drawn[site.name] then CTD.dcs.removeDrawing("intel-" .. site.name) end
-      drawn[site.name], saved[site.name] = nil, nil
-    elseif rec and not drawn[site.name] then
-      intel.draw(site, rec)
-      drawn[site.name] = true
-    end
-    -- The square outlives a destroyed building, a red rebuild, and a restart. Only a blue capture ends it.
+    -- A factory or outpost keeps its ring and its square through a destroyed building, a red
+    -- rebuild, and a restart. Blue capture clears both. A cleared roadblock or SA-5 counts as captured.
     if site.captured then
+      if drawn[site.name] then CTD.dcs.removeDrawing("intel-" .. site.name) end
       if drawnExact[site.name] then CTD.dcs.removeDrawing("intel-exact-" .. site.name) end
+      drawn[site.name], saved[site.name] = nil, nil
       drawnExact[site.name], exact[site.name] = nil, nil
-    elseif exact[site.name] and not drawnExact[site.name] then
-      intel.drawExact(site, exact[site.name])
-      drawnExact[site.name] = true
+    else
+      if rec and not drawn[site.name] then
+        intel.draw(site, rec)
+        drawn[site.name] = true
+      end
+      if exact[site.name] and not drawnExact[site.name] then
+        intel.drawExact(site, exact[site.name])
+        drawnExact[site.name] = true
+      end
     end
     if not site.gone then
       if not rec and not exact[site.name] then

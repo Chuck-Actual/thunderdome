@@ -100,17 +100,22 @@ T.test("the ring stays when blue leaves and comes back in the same place after a
   T.eq(again.point.y, first.point.y)
 end)
 
-T.test("destroying the site takes the ring down and forgets it", function()
+T.test("a destroyed factory keeps its ring through a restart until blue captures it", function()
   local w = setup()
   w.addUnit("blue", { x = 1000, y = 0 })
   w.advance(11)
   T.ok(ring(w, "CTD_FACTORY_1"))
+  local saved = CTD.state.intel.CTD_FACTORY_1
   CTD.state.factories.CTD_FACTORY_1.status = "destroyed"
   w.advance(11)
-  T.eq(ring(w, "CTD_FACTORY_1"), nil)
-  T.eq(CTD.state.intel.CTD_FACTORY_1, nil)
+  T.ok(ring(w, "CTD_FACTORY_1"), "ring stays while the building is down")
+  T.eq(CTD.state.intel.CTD_FACTORY_1, saved)
   local w2 = setup({ intel = CTD.state.intel, factories = { CTD_FACTORY_1 = { status = "destroyed" } } })
+  T.ok(ring(w2, "CTD_FACTORY_1"), "ring drawn on launch")
+  CTD.state.factories.CTD_FACTORY_1.status = "captured"
+  w2.advance(11)
   T.eq(ring(w2, "CTD_FACTORY_1"), nil)
+  T.eq(CTD.state.intel.CTD_FACTORY_1, nil)
 end)
 
 T.test("a cleared roadblock loses its ring", function()

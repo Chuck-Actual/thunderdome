@@ -125,8 +125,7 @@ CTD.config = {
     -- The site sits up to this fraction of the radius away from the ring centre. 0 centres it.
     offset = 0.6,
     -- Half the side of the precise square. 5 m is a 10 m square, centered on the building,
-    -- so a coordinate taken from its middle is the aimpoint. A second square is map text
-    -- and follows the F10 zoom the way the label does.
+    -- so a coordinate taken from its middle is the aimpoint.
     squareHalf = 5,
     -- A Discord grid this close to a live factory marks that factory exactly.
     guessRadius = 500,

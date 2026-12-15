@@ -522,8 +522,7 @@ CTD.config = {
     -- The site sits up to this fraction of the radius away from the ring centre. 0 centres it.
     offset = 0.6,
     -- Half the side of the precise square. 5 m is a 10 m square, centered on the building,
-    -- so a coordinate taken from its middle is the aimpoint. A second square is map text
-    -- and follows the F10 zoom the way the label does.
+    -- so a coordinate taken from its middle is the aimpoint.
     squareHalf = 5,
     -- A Discord grid this close to a live factory marks that factory exactly.
     guessRadius = 500,
@@ -2810,23 +2809,21 @@ function dcs.drawIntelRing(id, side, point, radius, text)
   dcs.drawIds[id] = { circleId, textId }
 end
 
--- Exact intel: a 10 m black square centered on the object, a zooming black square, and one label.
--- rectToAll is a fixed size on the ground. textToAll scales with the F10 zoom (Hoggit
--- DCS_func_textToAll), the same way the label does, so that square covers less ground up
--- close and more when the map is pulled back. textToAll has a font size and no bold.
+-- Exact intel: one filled black square centered on the object, and one label beside it.
+-- The square is a fixed size on the ground, so it stays on the aimpoint at every F10 zoom.
+-- textToAll has a font size and no bold.
 function dcs.drawIntelSquare(id, side, point, half, text)
   dcs.removeDrawing(id)
   local sideId = SIDE_IDS[side] or -1
   local p = util.toVec2(point)
-  local rectId, scaleId, textId = dcs.nextDrawId, dcs.nextDrawId + 1, dcs.nextDrawId + 2
-  dcs.nextDrawId = dcs.nextDrawId + 3
+  local rectId, textId = dcs.nextDrawId, dcs.nextDrawId + 1
+  dcs.nextDrawId = dcs.nextDrawId + 2
   local ink = { 0, 0, 0, 1 }
   trigger.action.rectToAll(sideId, rectId, vec3({ x = p.x - half, y = p.y - half }), vec3({ x = p.x + half, y = p.y + half }),
     ink, ink, 1, true, "")
-  trigger.action.textToAll(sideId, scaleId, vec3(p), ink, ink, 8, true, "#")
   trigger.action.textToAll(sideId, textId, vec3({ x = p.x, y = p.y + half + 20 }),
     ink, { 0, 0, 0, 0 }, 16, true, text)
-  dcs.drawIds[id] = { rectId, scaleId, textId }
+  dcs.drawIds[id] = { rectId, textId }
 end
 
 -- Closed or open chain. Hoggit DCS_func_lineToAll: one mark per segment, lineType 2 dashed.

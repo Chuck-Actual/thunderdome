@@ -217,7 +217,7 @@ T.test("a grid on a live outpost uses the same square, and a roadblock does not"
   T.eq(square.point.x, 60000)
   T.eq(w.drawings["intel-exact-CTD_FACTORY_1"], nil)
   T.eq(w.drawings["intel-exact-CTD_ROADBLOCK_1"], nil)
-  T.eq(replies(w)[1], "Marked. The black square is on the blue map until that outpost is destroyed.")
+  T.eq(replies(w)[1], "Marked. The black square stays on the blue map until blue captures that outpost.")
   CTD.dcs.pointFromMGRS = function() return { x = 0, y = 80100 } end
   post(w, "block", "user-r", "37S BV 12345 67890")
   w.advance(6)
@@ -241,7 +241,7 @@ T.test("a grid 400 m from a live factory pinpoints it once", function()
   T.eq(square.point.y, 0)
   T.eq(square.half, 40)
   T.eq(discordMessages(w), 1)
-  T.eq(replies(w)[1], "Marked. The black square is on the blue map until that factory is destroyed.")
+  T.eq(replies(w)[1], "Marked. The black square stays on the blue map until blue captures that factory.")
   T.eq(w.files["save/intel_inbox.jsonl"], "")
 end)
 
@@ -278,6 +278,29 @@ T.test("a discord square with no ring is drawn again on the next launch", functi
   T.eq(square.point.x, 0)
   T.eq(square.point.y, 0)
   T.eq(square.half, 40)
+end)
+
+T.test("a discord square outlasts a destroyed building, a restart rebuild, and goes on capture", function()
+  local w = guessSetup()
+  CTD.dcs.pointFromMGRS = function() return { x = 60100, y = 0 } end
+  CTD.dcs.pointFromLatLon = function() return nil end
+  post(w, "mark", "user-a", "37S BV 12345 67890")
+  w.advance(6)
+  T.ok(w.drawings["intel-exact-CTD_OUTPOST_1"], "square drawn")
+  CTD.state.outposts.CTD_OUTPOST_1.status = "contested"
+  w.advance(11)
+  T.ok(w.drawings["intel-exact-CTD_OUTPOST_1"], "square stays while the building is down")
+  post(w, "again", "user-b", "37S BV 12345 67890")
+  w.advance(6)
+  T.eq(replies(w)[2], "That outpost is already marked.")
+  CTD.state.outposts.CTD_OUTPOST_1.status = "intact"
+  w.drawings["intel-exact-CTD_OUTPOST_1"] = nil
+  CTD.intel.start()
+  T.ok(w.drawings["intel-exact-CTD_OUTPOST_1"], "square back after a restart rebuilt the outpost")
+  CTD.state.outposts.CTD_OUTPOST_1.status = "captured"
+  w.advance(11)
+  T.eq(w.drawings["intel-exact-CTD_OUTPOST_1"], nil)
+  T.eq(CTD.state.intelExact.CTD_OUTPOST_1, nil)
 end)
 
 T.test("a second guess on a factory that is already exact does not pinpoint again", function()

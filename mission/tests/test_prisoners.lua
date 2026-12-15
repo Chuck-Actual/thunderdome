@@ -225,15 +225,20 @@ T.test("a destroyed set is passed over", function()
   T.ok(site.name ~= "CTD_FACTORY_A", "not the destroyed factory: " .. site.name)
 end)
 
-T.test("exact squares come back after a restart and go when the site falls", function()
+T.test("exact squares come back after a restart, outlast a destroyed building, and go on capture", function()
   local w = setup()
   CTD.state.intel["CTD_OUTPOST_A-1"] = { dx = 0, dy = 0 }
   CTD.state.intelExact = { ["CTD_OUTPOST_A-1"] = { x = 10000, y = 0 } }
   CTD.intel.start()
   T.ok(w.drawings["intel-exact-CTD_OUTPOST_A-1"], "redrawn")
+  local status = "contested"
   for _, o in ipairs(CTD.outposts.list) do
-    if o.name == "CTD_OUTPOST_A-1" then CTD.outposts.status = function(x) return x == o and "destroyed" or "intact" end end
+    if o.name == "CTD_OUTPOST_A-1" then CTD.outposts.status = function(x) return x == o and status or "intact" end end
   end
+  w.advance(11)
+  T.ok(w.drawings["intel-exact-CTD_OUTPOST_A-1"], "square stays while the building is down")
+  T.ok(CTD.state.intelExact["CTD_OUTPOST_A-1"], "square stays saved")
+  status = "captured"
   w.advance(11)
   T.eq(w.drawings["intel-exact-CTD_OUTPOST_A-1"], nil)
   T.eq(CTD.state.intelExact["CTD_OUTPOST_A-1"], nil)

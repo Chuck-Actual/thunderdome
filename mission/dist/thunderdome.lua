@@ -8986,22 +8986,27 @@ end
 
 function intel.sites()
   local out = {}
+  -- gone: the building is down, so the ring comes off. captured: blue owns it, so the square comes off too.
   for _, f in ipairs(CTD.factories and CTD.factories.list or {}) do
+    local status = CTD.factories.status(f)
     out[#out + 1] = { name = f.name, point = f.point, radius = radiusOf(f, 500), kind = "factory",
-      gone = CTD.factories.status(f) ~= "active" }
+      gone = status ~= "active", captured = status == "captured" }
   end
   for _, o in ipairs(CTD.outposts and CTD.outposts.list or {}) do
+    local status = CTD.outposts.status(o)
     out[#out + 1] = { name = o.name, point = o.point, radius = radiusOf(o, 500), kind = "outpost",
-      gone = CTD.outposts.status(o) ~= "intact" }
+      gone = status ~= "intact", captured = status == "captured" }
   end
   for _, rb in ipairs(CTD.outposts and CTD.outposts.roadblocks or {}) do
+    local cleared = roadblockCleared(rb.name)
     out[#out + 1] = { name = rb.name, point = rb.point, radius = radiusOf(rb, 200), kind = "roadblock",
-      gone = roadblockCleared(rb.name) }
+      gone = cleared, captured = cleared }
   end
   for _, site in ipairs(CTD.sa5 and CTD.sa5.list or {}) do
     local st = CTD.state.sa5 and CTD.state.sa5[site.name]
+    local cleared = st ~= nil and st.cleared == true
     out[#out + 1] = { name = site.name, point = site.point, radius = radiusOf(site, 250), kind = "sa5",
-      gone = st ~= nil and st.cleared == true }
+      gone = cleared, captured = cleared }
   end
   local valid = {}
   for _, site in ipairs(out) do
@@ -9210,8 +9215,8 @@ function intel.nextFromPrisoner(source)
 end
 
 local REPLIES = {
-  hit = "Marked. The black square is on the blue map until that factory is destroyed.",
-  hitOutpost = "Marked. The black square is on the blue map until that outpost is destroyed.",
+  hit = "Marked. The black square stays on the blue map until blue captures that factory.",
+  hitOutpost = "Marked. The black square stays on the blue map until blue captures that outpost.",
   already = "That factory is already marked.",
   alreadyOutpost = "That outpost is already marked.",
   miss = "No factory or outpost there.",
@@ -9357,7 +9362,8 @@ function intel.judge(entry)
   if not point then return "miss" end
   local best, bestDist
   for _, site in ipairs(intel.sites()) do
-    if (site.kind == "factory" or site.kind == "outpost") and not site.gone then
+    local live = not site.gone or intel.exactSaved()[site.name] ~= nil
+    if (site.kind == "factory" or site.kind == "outpost") and live and not site.captured then
       local d = util.distance(point, site.point)
       if d <= cfg().guessRadius and (not bestDist or d < bestDist) then best, bestDist = site, d end
     end
@@ -9420,20 +9426,20 @@ function intel.tick()
     if site.kind ~= "factory" and site.kind ~= "outpost" then exact[site.name] = nil end
     if site.gone then
       if drawn[site.name] then CTD.dcs.removeDrawing("intel-" .. site.name) end
-      if drawnExact[site.name] then CTD.dcs.removeDrawing("intel-exact-" .. site.name) end
       drawn[site.name], saved[site.name] = nil, nil
+    elseif rec and not drawn[site.name] then
+      intel.draw(site, rec)
+      drawn[site.name] = true
+    end
+    -- The square outlives a destroyed building, a red rebuild, and a restart. Only a blue capture ends it.
+    if site.captured then
+      if drawnExact[site.name] then CTD.dcs.removeDrawing("intel-exact-" .. site.name) end
       drawnExact[site.name], exact[site.name] = nil, nil
-    else
-      -- A Discord pinpoint saves the square and no ring. The ring used to be the only way back
-      -- onto the map after a restart, so the square stayed in the save and never got drawn.
-      if rec and not drawn[site.name] then
-        intel.draw(site, rec)
-        drawn[site.name] = true
-      end
-      if exact[site.name] and not drawnExact[site.name] then
-        intel.drawExact(site, exact[site.name])
-        drawnExact[site.name] = true
-      end
+    elseif exact[site.name] and not drawnExact[site.name] then
+      intel.drawExact(site, exact[site.name])
+      drawnExact[site.name] = true
+    end
+    if not site.gone then
       if not rec and not exact[site.name] then
         if not statics then
           statics = {}

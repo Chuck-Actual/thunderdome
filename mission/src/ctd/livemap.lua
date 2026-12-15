@@ -80,7 +80,7 @@ function livemap.snapshot()
   for _, p in ipairs(CTD.dcs.players()) do
     table.insert(snap.players, withLL({
       name = p.name, type = p.typeName, coalition = p.coalition, heading = p.heading, altitude = p.altitude,
-      lives = CTD.lives and not CTD.lives.isUnlimited(p.typeName) and CTD.lives.remaining(p.name) or nil,
+      lives = CTD.lives and not CTD.lives.isUnlimited(p.typeName) and CTD.lives.remaining(p.name, p.typeName) or nil,
     }, p.pos))
   end
   for _, c in ipairs(CTD.csar and CTD.csar.list() or {}) do

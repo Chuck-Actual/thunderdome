@@ -178,6 +178,22 @@ T.test("a held pilot shows only as a circle and appears when a helicopter lands 
   COORDINATE = nil
 end)
 
+T.test("a utility aircraft crash leaves no CSAR", function()
+  place()
+  CTD.state.csarCache = {}
+  EVENTS = { PilotDead = 9, Ejection = 10, Dead = 8, Crash = 11 }
+  local calls = 0
+  local inst = { downedPilots = {}, ScheduleOnce = function() end, _EventHandler = function() calls = calls + 1 end, _AddCsar = function() end }
+  CTD.csar.installHooks(inst)
+  inst:_EventHandler({ id = EVENTS.PilotDead, IniPlayerName = "Hill", IniTypeName = "CH-47Fbl1", IniCategory = 1,
+    IniUnit = { GetVec2 = function() return { x = 4000, y = 4000 } end } })
+  T.eq(calls, 0, "MOOSE never sees the Chinook crash")
+  inst:_AddCsar(2, 2, { x = 4000, y = 0, z = 4000 }, "CH-47Fbl1", "Hill-1", "Hill")
+  T.eq(#CTD.csar.cache(), 0, "chinook")
+  inst:_AddCsar(2, 2, { x = 4000, y = 0, z = 4000 }, "OH58D", "Hill-2", "Hill")
+  T.eq(#CTD.csar.cache(), 1, "a Kiowa is still a CSAR")
+end)
+
 T.test("a pilot over water or after a reslot is not held", function()
   place()
   CTD.state.csarCache = {}

@@ -97,7 +97,7 @@ A Windows VM (hostname `Chucks_Win_VM`, user `chuck`) runs a DCS dedicated serve
 | --- | --- |
 | Repo | `C:\rotorheads`. GitHub is `Chuck-Actual/thunderdome` (the old `rotorheads` address redirects there). The DCS server list name is separate and is `Rotorheads Private`. |
 | Server install | `C:\Program Files\Eagle Dynamics\DCS World Server` (registry `HKCU:\Software\Eagle Dynamics\DCS World Server`) |
-| Server exe | `bin\DCS_server.exe`. 2.9.32.30490 on 2026-12-03, branch `dcs_server.release`. Syria is installed. |
+| Server exe | `bin\DCS_server.exe`. 2.9.34.31370 after the 2026-12-17 update, branch `dcs_server.release`. Syria is installed. |
 | MissionScripting.lua | `C:\Program Files\Eagle Dynamics\DCS World Server\Scripts\MissionScripting.lua` |
 | Saved Games (`lfs.writedir()`) | `C:\Users\chuck\Saved Games\DCS.dcs_serverrelease`. `DCS.release_server` beside it is unused and holds only `Config`. |
 | Server config | `DCS.dcs_serverrelease\Config\serverSettings.lua`. Port 10308, password unchanged, server name left as it was. The mission list is `Missions\td_syria_start.miz`. `serverSettings.lua.rh-backup` is an older mission list. Leave that backup where it is. |
@@ -107,7 +107,9 @@ A Windows VM (hostname `Chucks_Win_VM`, user `chuck`) runs a DCS dedicated serve
 
 The Cursor worker on this VM is `agent worker start --name dcs-test-vm`, run from `C:\Users\chuck\AppData\Local\cursor-agent\cursor-agent.ps1`. It is a personal My Machines worker. An idle worker exits after an hour, which drops the chat. The desktop shortcut `Connect Cursor Agent` runs `C:\Scripts\connect-cursor-agent.ps1`: if that worker is already running it says so, otherwise it starts one and stays up until the window is closed. The scheduled task `Cursor dcs-test-vm` is the same start command at logon, and it had never run as of 2026-12-03. Do not start a second worker while one is running.
 
-The owner's own server scripts are in `C:\Scripts`. The scheduled task `DCS Watchdog` runs every 2 minutes and relaunches DCS when port 10308 is down. `DCS Auto Restart` kills and relaunches DCS at 6:00, 12:00, and 18:00 local time. Both do nothing while `C:\Scripts\dcs_enabled.txt` is missing. The flag is present, so those tasks are live. Check it before a test, or the watchdog relaunches the server you stopped and pings Discord. Do not create or delete that flag; it belongs to the owner. Do not copy those scripts into the repo: they contain a Discord webhook.
+The owner's own server scripts are in `C:\Scripts`. The scheduled task `DCS Watchdog` runs every 2 minutes and relaunches DCS when port 10308 is down. `DCS Auto Restart` kills and relaunches DCS at 6:00, 12:00, and 18:00 local time. Both do nothing while `C:\Scripts\dcs_enabled.txt` is missing. On 2026-12-17 at 12:12 PM America/Chicago that flag was missing, so those tasks were idle. The server was started anyway after the DCS update. Do not create or delete that flag; it belongs to the owner. Do not copy those scripts into the repo: they contain a Discord webhook.
+
+On 2026-12-17 the dedicated server was updated from 2.9.33.31054 to 2.9.34.31370. The update put `sanitizeModule('os')`, `sanitizeModule('io')`, and `sanitizeModule('lfs')` back. They were commented out again before launch. DCS came back as pid 11472 at 12:12 PM, hosting `td_syria_b.miz`. The log shows `DCS/2.9.34.31370` and `[CTD] starting Chuck's Thunderdome, build 3fcaa72d` at 12:14 PM, with no `[CTD] failed` line. SRS came back on port 5002.
 
 Those scheduled tasks open no lasting console. `restart_dcs.bat` hands off to `run_hidden.vbs` and exits, and the PowerShell scripts hide their window as soon as they start. `restart_now.bat` still shows a window, because that one is started by hand.
 
